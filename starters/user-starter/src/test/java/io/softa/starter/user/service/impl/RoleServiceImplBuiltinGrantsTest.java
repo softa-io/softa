@@ -9,6 +9,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 import io.softa.framework.base.exception.BusinessException;
+import io.softa.starter.user.config.RoleProperties;
 import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 
@@ -19,8 +20,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 /**
- * A built-in business role takes the access its wizard writes and keeps what names it; the administrator roles
- * stay immutable.
+ * With built-in grants editable, a built-in business role takes the access its wizard writes and keeps what
+ * names it; the administrator roles stay immutable, and with the switch off nothing changes.
  */
 class RoleServiceImplBuiltinGrantsTest {
 
@@ -28,7 +29,9 @@ class RoleServiceImplBuiltinGrantsTest {
 
     @BeforeEach
     void setUp() {
-        svc = spy(new RoleServiceImpl(mock(ApplicationEventPublisher.class)));
+        RoleProperties properties = new RoleProperties();
+        properties.setBuiltinGrantsEditable(true);
+        svc = spy(new RoleServiceImpl(mock(ApplicationEventPublisher.class), properties));
         doReturn(Optional.of(stored(10L, "EMPLOYEE", "Employee", "Every employee", true))).when(svc).getById(10L);
         doReturn(Optional.of(stored(2L, RoleConstant.CODE_TENANT_ADMIN, "Tenant Admin", null, true))).when(svc).getById(2L);
     }
@@ -91,6 +94,18 @@ class RoleServiceImplBuiltinGrantsTest {
         patch.setDynamicFilter(JsonNodeFactory.instance.arrayNode());
 
         assertThatThrownBy(() -> svc.guardSystemMutation(patch))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Cannot edit system role");
+    }
+
+    @Test
+    void withTheSwitchOffABuiltinRoleStaysImmutable() {
+        RoleServiceImpl fixed = spy(new RoleServiceImpl(mock(ApplicationEventPublisher.class)));
+        doReturn(Optional.of(stored(10L, "EMPLOYEE", "Employee", "Every employee", true))).when(fixed).getById(10L);
+        Role patch = patch(10L);
+        patch.setDynamicFilter(JsonNodeFactory.instance.arrayNode());
+
+        assertThatThrownBy(() -> fixed.guardSystemMutation(patch))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Cannot edit system role");
     }

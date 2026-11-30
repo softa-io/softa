@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import lombok.extern.slf4j.Slf4j;
@@ -15,6 +16,7 @@ import io.softa.framework.base.context.ContextUtils;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.impl.EntityServiceImpl;
+import io.softa.starter.user.config.RoleProperties;
 import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.event.RoleNavigationChangedEvent;
@@ -24,8 +26,7 @@ import io.softa.starter.user.service.RoleService;
  * Role Model Service Implementation.
  *
  * <p>Guards system-reserved roles (code='SUPER_ADMIN', etc.) against
- * destructive mutations — delete / rename / set inactive / clear code; a
- * built-in business role's grants stay editable through the wizard.
+ * destructive mutations — delete / rename / set inactive / clear code.
  * Catches both Entity and Map-shaped writes since admin UI may send either.
  *
  * <p>Reserved role codes are owned by the system (seeded via SQL / app
@@ -44,8 +45,17 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
 
     private final ApplicationEventPublisher events;
 
-    public RoleServiceImpl(ApplicationEventPublisher events) {
+    private final RoleProperties properties;
+
+    @Autowired
+    public RoleServiceImpl(ApplicationEventPublisher events, RoleProperties properties) {
         this.events = events;
+        this.properties = properties;
+    }
+
+    /** Built-in roles fixed as their seed defines them, as by default. */
+    public RoleServiceImpl(ApplicationEventPublisher events) {
+        this(events, new RoleProperties());
     }
 
     @Override
@@ -157,20 +167,18 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
      * What may change on a built-in (system-reserved) role. Associating users is a separate path
      * ({@code UserRoleRel}) and is never blocked here.
      *
-     * <p>A built-in business role takes the grants its wizard writes — the department grant and the member rule
-     * on this row (its pages, data scopes and sensitive field sets are rows of their own) — while what names it
-     * stays fixed: code, name, description and status. A field sent unchanged is no change; the wizard sends them
-     * back as it read them. The administrator roles, SUPER_ADMIN and TENANT_ADMIN, refuse every field: their
-     * access is computed at runtime.
-     *
-     * <p>An application seeding the built-in roles must therefore not reload that seed over a tenant that ran it,
-     * or the tenant's edits are undone.
+     * <p>By default a built-in role is immutable — any field edit is refused (name, description, active, code,
+     * dynamicFilter, …). With {@link RoleProperties#isBuiltinGrantsEditable()} on, a built-in business role
+     * takes the grants its wizard writes — the department grant and the member rule on this row (its pages,
+     * data scopes and sensitive field sets are rows of their own) — while what names it stays fixed: code,
+     * name, description and status. A field sent unchanged is no change; the wizard sends them back as it
+     * read them. The administrator roles stay immutable either way.
      */
     void guardSystemMutation(Role patch) {
         if (patch == null || patch.getId() == null) return;
         Role persisted = getById(patch.getId()).orElse(null);
         if (!RoleConstant.isSystemRole(persisted)) return;
-        if (RoleConstant.isAdminRole(persisted)) {
+        if (!properties.isBuiltinGrantsEditable() || RoleConstant.isAdminRole(persisted)) {
             throw new BusinessException(
                     "Cannot edit system role '" + persisted.getName() + "' (code=" + persisted.getCode()
                             + "); built-in roles are managed by ops. Only user assignment is allowed.");
