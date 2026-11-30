@@ -45,16 +45,17 @@ class SendRecordTimingFieldsTest {
     }
 
     @Test
-    void mailSentWriteCarriesTheSendDuration() {
+    void mailSentWriteCarriesTheSendDurationAndSender() {
         ModelService<Long> modelService = modelService();
         MailSendRecordServiceImpl service = new MailSendRecordServiceImpl();
         ReflectionTestUtils.setField(service, "modelService", modelService);
 
-        service.markSent(7L, 4L, "MSG-1", "smtp", 842);
+        service.markSent(7L, 4L, "MSG-1", "smtp", "notify@example.com", 842);
 
         Map<String, Object> patch = capturePatch(modelService, "MailSendRecord");
         assertEquals(MailSendStatus.SENT, patch.get("status"));
         assertEquals(842, patch.get("sendDurationMs"));
+        assertEquals("notify@example.com", patch.get("fromAddress"));
     }
 
     @Test

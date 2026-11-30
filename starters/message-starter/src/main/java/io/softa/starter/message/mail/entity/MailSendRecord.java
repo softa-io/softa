@@ -99,8 +99,8 @@ public class MailSendRecord extends AuditableModel {
             + "same owner. Empty until the record is prepared.")
     private MailServerOwner serverOwner;
 
-    @Field(length = 255, description = "Sender address, fixed by the first delivery attempt from the "
-            + "server config; empty until then")
+    @Field(length = 255, description = "Sender address from the server config: written by the first "
+            + "delivery attempt, then by each SMTP attempt with its outcome (sent, or the error); empty until then")
     private String fromAddress;
 
     @Field

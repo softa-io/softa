@@ -54,9 +54,12 @@ public interface MailSendRecordService extends EntityService<MailSendRecord, Lon
 
     /**
      * Mark a record as terminally SENT with the SMTP Message-ID, transport name,
-     * and how long the SMTP call took. Bumps version; no-op if version mismatches.
+     * how long the SMTP call took, and the sender address the server accepted —
+     * read from the server config at send time, so it replaces the one preparation
+     * wrote when the config changed in between. Bumps version; no-op if version mismatches.
      */
-    void markSent(Long id, long expectedVersion, String messageId, String providerName, int sendDurationMs);
+    void markSent(Long id, long expectedVersion, String messageId, String providerName,
+                  String fromAddress, int sendDurationMs);
 
     /**
      * Mark a record for retry (status=RETRY, retryCount++, nextRetryAt set,
@@ -64,6 +67,14 @@ public interface MailSendRecordService extends EntityService<MailSendRecord, Lon
      */
     boolean markRetry(Long id, long expectedVersion, String errorCode, String errorMessage,
                       LocalDateTime nextRetryAt);
+
+    /**
+     * As {@link #markRetry(Long, long, String, String, LocalDateTime)}, for an SMTP attempt that failed:
+     * also records the sender address the attempt used, so the record shows which address the error is
+     * about. A blank {@code fromAddress} leaves the stored one.
+     */
+    boolean markRetry(Long id, long expectedVersion, String errorCode, String errorMessage,
+                      LocalDateTime nextRetryAt, String fromAddress);
 
     /**
      * Put a claimed record off to {@code nextRetryAt} without spending a retry: RETRY, {@code retryCount}
@@ -97,10 +108,16 @@ public interface MailSendRecordService extends EntityService<MailSendRecord, Lon
      */
     boolean markFailed(Long id, long expectedVersion, String errorCode, String errorMessage);
 
+    /** As {@link #markFailed(Long, long, String, String)}, also recording the sender the failed attempt used. */
+    boolean markFailed(Long id, long expectedVersion, String errorCode, String errorMessage, String fromAddress);
+
     /**
      * Move a record to DEAD_LETTER after exhausting retries. Bumps version.
      */
     boolean markDeadLetter(Long id, long expectedVersion, String errorCode, String errorMessage);
+
+    /** As {@link #markDeadLetter(Long, long, String, String)}, also recording the sender the failed attempt used. */
+    boolean markDeadLetter(Long id, long expectedVersion, String errorCode, String errorMessage, String fromAddress);
 
     /**
      * Record an inbound bounce against a sent message. Flips {@code bounced=true},

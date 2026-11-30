@@ -40,22 +40,36 @@ public abstract class AbstractCasSendRecordServiceImpl<E extends AbstractModel>
     protected boolean markRetryStatus(Long id, long expectedVersion, Object status,
                                       int nextRetryCount, String errorCode, String errorMessage,
                                       LocalDateTime nextRetryAt) {
+        return updateVersioned(retryPatch(id, expectedVersion, status, nextRetryCount,
+                errorCode, errorMessage, nextRetryAt));
+    }
+
+    /** The write {@link #markRetryStatus} makes, for a subclass that adds channel fields to it. */
+    protected Map<String, Object> retryPatch(Long id, long expectedVersion, Object status,
+                                             int nextRetryCount, String errorCode, String errorMessage,
+                                             LocalDateTime nextRetryAt) {
         Map<String, Object> patch = versionedPatch(id, expectedVersion);
         patch.put("status", status);
         patch.put("retryCount", nextRetryCount);
         patch.put("errorCode", ErrorText.clip(errorCode, ErrorText.CODE_LENGTH));
         patch.put("errorMessage", ErrorText.clip(errorMessage, ErrorText.MESSAGE_LENGTH));
         patch.put("nextRetryAt", nextRetryAt);
-        return updateVersioned(patch);
+        return patch;
     }
 
     protected boolean markTerminalStatus(Long id, long expectedVersion, Object status,
                                          String errorCode, String errorMessage) {
+        return updateVersioned(terminalPatch(id, expectedVersion, status, errorCode, errorMessage));
+    }
+
+    /** The write {@link #markTerminalStatus} makes, for a subclass that adds channel fields to it. */
+    protected Map<String, Object> terminalPatch(Long id, long expectedVersion, Object status,
+                                                String errorCode, String errorMessage) {
         Map<String, Object> patch = versionedPatch(id, expectedVersion);
         patch.put("status", status);
         patch.put("errorCode", ErrorText.clip(errorCode, ErrorText.CODE_LENGTH));
         patch.put("errorMessage", ErrorText.clip(errorMessage, ErrorText.MESSAGE_LENGTH));
-        return updateVersioned(patch);
+        return patch;
     }
 
     protected Map<String, Object> versionedPatch(Long id, long expectedVersion) {

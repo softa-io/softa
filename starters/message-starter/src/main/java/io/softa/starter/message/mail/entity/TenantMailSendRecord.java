@@ -51,8 +51,8 @@ public class TenantMailSendRecord extends AuditableModel {
     @Field(length = 100, description = "Template code the caller asked for")
     private String templateCode;
 
-    @Field(length = 255, description = "Sender address, fixed by the first delivery attempt from the "
-            + "server config; empty until then")
+    @Field(length = 255, description = "Sender address from the server config: written by the first "
+            + "delivery attempt, then by each SMTP attempt with its outcome (sent, or the error); empty until then")
     private String fromAddress;
 
     @Field

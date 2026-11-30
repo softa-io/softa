@@ -117,8 +117,9 @@ public class MailDeliveryProcessor {
     }
 
     /**
-     * Only preparation writes {@code fromAddress} — a caller cannot set it — so a record that has one
-     * was prepared, and its content, server and sender are fixed.
+     * Preparation is the first to write {@code fromAddress} — a caller cannot set it — so a record that
+     * has one was prepared, and its content and server are fixed. The sender is not: each attempt reads
+     * it from the server config and writes back the one it used, with its outcome — SENT or the error.
      */
     private static boolean isPrepared(MailSendRecord record) {
         return StringUtils.hasText(record.getFromAddress());
@@ -318,17 +319,21 @@ public class MailDeliveryProcessor {
             // reaching this catch is unexpected — keep the stack in the log.
             log.error("MailDeliveryProcessor: unexpected send failure for record id={}",
                     record.getId(), e);
-            handleFailure(record, version, null, e.getMessage());
+            handleFailure(record, version, null, e.getMessage(), request.getFromAddress());
             return;
         }
         if (!result.isSuccess()) {
-            handleFailure(record, version, result.getErrorCode(), result.getErrorMessage());
+            handleFailure(record, version, result.getErrorCode(), result.getErrorMessage(),
+                    request.getFromAddress());
             return;
         }
         if (metrics != null) metrics.sent("mail", SmtpMailTransport.NAME);
         try {
-            recordService.markSent(record.getId(), version,
-                    result.getMessageId(), SmtpMailTransport.NAME, sendDurationMs);
+            // The sender comes from the server config as it is now, not from the record: a retry
+            // after the config was corrected must use the corrected address. Record the one used
+            // (a failed attempt records its sender with its error, in handleFailure).
+            recordService.markSent(record.getId(), version, result.getMessageId(),
+                    SmtpMailTransport.NAME, request.getFromAddress(), sendDurationMs);
         } catch (RuntimeException e) {
             // The server has accepted the mail, so this is not a send failure: routing
             // it through handleFailure would schedule a retry and send the mail again.
@@ -341,11 +346,22 @@ public class MailDeliveryProcessor {
     }
 
     private void handleFailure(MailSendRecord record, long version, String errorCode, String errorMessage) {
+        handleFailure(record, version, errorCode, errorMessage, null);
+    }
+
+    /**
+     * {@code sender} is the from address of a failed SMTP attempt, written with its error so the record
+     * names the address a refusal is about; {@code null} for a failure before anything was sent.
+     */
+    private void handleFailure(MailSendRecord record, long version, String errorCode, String errorMessage,
+                               String sender) {
         int currentAttempts = record.getRetryCount() != null ? record.getRetryCount() : 0;
         sendFailureHandler.handle("mail", SmtpMailTransport.NAME,
                 record.getId(), version, currentAttempts, errorCode, errorMessage,
                 new SendFailureHandler.RecordTransitions(
-                        recordService::markRetry, recordService::markFailed, recordService::markDeadLetter));
+                        (id, v, code, message, next) -> recordService.markRetry(id, v, code, message, next, sender),
+                        (id, v, code, message) -> recordService.markFailed(id, v, code, message, sender),
+                        (id, v, code, message) -> recordService.markDeadLetter(id, v, code, message, sender)));
     }
 
     /** Map service-layer DTO + server config onto an SMTP send request. */
