@@ -115,7 +115,7 @@ class RoleControllerTest {
                 java.util.Set.of(), java.util.Set.of(), java.util.Set.of(), java.util.Map.of());
         when(roleGrantCeiling.roleGrants(5L)).thenReturn(roleBefore);
 
-        controller.saveWizard(5L, new WizardSaveDTO(roleUpdate, null, null, null, null));
+        controller.saveWizard(5L, new WizardSaveDTO(roleUpdate, null, JsonNodeFactory.instance.arrayNode(), null, null));
 
         // Judged against the caller's grants and the role as they were before the save rewrote the role.
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(roleGrantCeiling, roleDataScopeService);
@@ -350,6 +350,30 @@ class RoleControllerTest {
 
         verify(roleGrantCeiling, never()).assignmentViolation(any());
         verify(roleService).updateOne(any(Role.class), eq(true));
+    }
+
+    @Test
+    void saveWizard_leavesOutWhatTheBodyDoesNotName() {
+        ObjectNode basics = JSON.objectNode();
+        basics.put("name", "Renamed");
+
+        controller.saveWizard(500L, new WizardSaveDTO(basics, null, null, null, null));
+
+        // Only the basics are written: no grant and no member is deleted or rewritten.
+        verify(roleNavigationService, never()).deleteByFilters(any(Filters.class));
+        verify(roleDataScopeService, never()).deleteByFilters(any(Filters.class));
+        verify(roleSensitiveFieldSetService, never()).deleteByFilters(any(Filters.class));
+        verify(userRoleRelService, never()).deleteByFilters(any(Filters.class));
+        verify(roleService).updateOne(any(Role.class), eq(true));
+        verify(dynamicRoleSyncJob).syncRole(500L);
+    }
+
+    @Test
+    void saveWizard_anEmptyListClearsThatPart() {
+        controller.saveWizard(500L, new WizardSaveDTO(JSON.objectNode(), JSON.arrayNode(), null, null, null));
+
+        verify(roleNavigationService).deleteByFilters(any(Filters.class));
+        verify(roleDataScopeService, never()).deleteByFilters(any(Filters.class));
     }
 
     @Test

@@ -39,7 +39,7 @@ import tools.jackson.databind.JsonNode;
  *       (DYNAMIC rows are rebuilt by DynamicRoleSyncJob in the same tx)</li>
  * </ul>
  */
-@Schema(description = "Wizard save body — Role basics + role_navigation (menu/permission) + role_data_scope + role_sensitive_field_set + manual member ids")
+@Schema(description = "Wizard save body — Role basics + role_navigation (menu/permission) + role_data_scope + role_sensitive_field_set + manual member ids. On an update, each list given replaces that part of the role (an empty list clears it); a list left out or null leaves that part as it is.")
 public record WizardSaveDTO(
         @Schema(description = "Role basic info update (name / description / active / dynamicFilter)")
         JsonNode roleUpdate,

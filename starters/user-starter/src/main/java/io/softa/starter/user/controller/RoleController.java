@@ -211,15 +211,24 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
             if (clearDepartments) clearFields.put(DepartmentGrants.FIELD, null);
             modelService.updateOne("Role", clearFields);
         }
-        roleNavigationService.deleteByFilters(new Filters().eq(RoleNavigation::getRoleId, id));
-        writeRoleNavigations(id, body.roleNavigations());
+        // Each part of the role the body names is replaced; a part it leaves out — absent or null — stays as
+        // it is. An empty array is a statement (none) and clears it. Without this, a body carrying only the
+        // basics wiped every grant the role had.
+        if (named(body.roleNavigations())) {
+            roleNavigationService.deleteByFilters(new Filters().eq(RoleNavigation::getRoleId, id));
+            writeRoleNavigations(id, body.roleNavigations());
+        }
         // Rewrite the data-dimension grants (scope + SFS). Same delete-then-
         // insert pattern, each scoped to THIS role's rows only. Whole save is
         // one @Transactional so observers never see the empty intermediate state.
-        roleDataScopeService.deleteByFilters(new Filters().eq(RoleDataScope::getRoleId, id));
-        writeRoleDataScopes(id, body.roleDataScopes());
-        roleSensitiveFieldSetService.deleteByFilters(new Filters().eq(RoleSensitiveFieldSet::getRoleId, id));
-        writeRoleSensitiveFieldSets(id, body.roleSensitiveFieldSetIds());
+        if (named(body.roleDataScopes())) {
+            roleDataScopeService.deleteByFilters(new Filters().eq(RoleDataScope::getRoleId, id));
+            writeRoleDataScopes(id, body.roleDataScopes());
+        }
+        if (named(body.roleSensitiveFieldSetIds())) {
+            roleSensitiveFieldSetService.deleteByFilters(new Filters().eq(RoleSensitiveFieldSet::getRoleId, id));
+            writeRoleSensitiveFieldSets(id, body.roleSensitiveFieldSetIds());
+        }
         // Judged on what was written, inside this transaction: a refusal rolls the whole save back. A save that
         // keeps the members judges only what it adds to the role; one that gives the role to someone new — a
         // member named, or the rule picking members changed — judges all of it, as an assignment does.
@@ -236,13 +245,21 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
         // trivially correct: no "what about old rows that should be
         // upgraded/downgraded" branches. The whole save is in one
         // @Transactional so external observers never see the empty state.
-        RoleGrantCeiling.withRoleCleared(id, () -> {
-            userRoleRelService.deleteByFilters(
-                    new Filters().eq(UserRoleRel::getRoleId, id));
-            writeManualUserRoleRels(id, body.userIds());
-        });
+        // Left out, the members stay as they are too; the rule's members are still brought up to date below.
+        if (named(body.userIds())) {
+            RoleGrantCeiling.withRoleCleared(id, () -> {
+                userRoleRelService.deleteByFilters(
+                        new Filters().eq(UserRoleRel::getRoleId, id));
+                writeManualUserRoleRels(id, body.userIds());
+            });
+        }
         dynamicRoleSyncJob.syncRole(id);
         return ApiResponse.success();
+    }
+
+    /** Whether the wizard body names this part of the role: present and not null. */
+    private static boolean named(JsonNode part) {
+        return part != null && !part.isNull();
     }
 
     @PutMapping("/{id}/active")
