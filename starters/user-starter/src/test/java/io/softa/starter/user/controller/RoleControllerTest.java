@@ -323,6 +323,25 @@ class RoleControllerTest {
     }
 
     @Test
+    void saveWizard_onABuiltinRole_isRefusedBeforeAnythingIsWritten() {
+        Role employee = new Role();
+        employee.setId(10L);
+        employee.setName("Employee");
+        employee.setCode("EMPLOYEE");
+        when(roleService.getById(10L)).thenReturn(java.util.Optional.of(employee));
+        ObjectNode statusOnly = JSON.objectNode();
+        statusOnly.put("active", true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.saveWizard(10L,
+                        new WizardSaveDTO(statusOnly, JSON.arrayNode(), JSON.arrayNode(), JSON.arrayNode(), null)))
+                .isInstanceOf(io.softa.framework.base.exception.BusinessException.class)
+                .hasMessageContaining("Cannot edit system role");
+        verify(roleService, never()).updateOne(any(Role.class), anyBoolean());
+        verify(roleNavigationService, never()).deleteByFilters(any(Filters.class));
+        verify(roleDataScopeService, never()).deleteByFilters(any(Filters.class));
+    }
+
+    @Test
     void saveWizard_emptyRoleNavigations_wipesButNoCreate() {
         WizardSaveDTO body = wizardBody(JSON.objectNode(), JSON.arrayNode(), arrOf(1L));
 

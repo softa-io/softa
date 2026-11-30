@@ -169,6 +169,14 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
     @Transactional
     @Operation(summary = "Wizard update — refresh Role basics, rewrite role_navigation rows and user_role rows (Manual + Dynamic) in one transaction")
     public ApiResponse<Void> saveWizard(@PathVariable Long id, @RequestBody @Valid WizardSaveDTO body) {
+        // A built-in role's grants are fixed: only its members change, through UserRoleRel, and its status,
+        // through /active. Refused here before anything is written — the Role update below would let a body
+        // naming only the status through, and the rest of the save rewrites every grant the role has.
+        Role stored = roleService.getById(id).orElse(null);
+        if (RoleConstant.isSystemRole(stored)) {
+            throw new BusinessException("Cannot edit system role '" + stored.getName() + "' (code=" + stored.getCode()
+                    + "); built-in roles are managed by ops. Only user assignment and status are allowed.");
+        }
         // Before anything is rewritten: when the caller holds this role, it is the role as it was that
         // bounds what the role may become.
         List<RoleGrantCeiling.Grants> callerBefore = roleGrantCeiling.callerGrants();
@@ -176,7 +184,7 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
         RoleGrantCeiling.Grants roleBefore = roleGrantCeiling.roleGrants(id);
         // Who holds it now, and by what rule: a save that gives the role to anyone new is an assignment.
         Set<Long> membersBefore = memberIdsOf(id);
-        JsonNode dynamicFilterBefore = roleService.getById(id).map(Role::getDynamicFilter).orElse(null);
+        JsonNode dynamicFilterBefore = stored == null ? null : stored.getDynamicFilter();
         roleTenantFacingGuard.assertTenantFacing(id, body.roleNavigations());
         Role role = parseRole(body.roleUpdate());
         role.setId(id);
@@ -248,9 +256,10 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
         patch.setId(id);
         patch.setActive(body.active());
         // ignoreNull=true → writes only `active`, leaving name / code / tenantId
-        // untouched. The typed updateOne runs guardSystemMutation (blocks
-        // deactivating a system role) and publishRoleGrantChange, whose
-        // AFTER_COMMIT listener evicts every holder's PermissionInfo snapshot.
+        // untouched. The typed updateOne runs guardSystemMutation (a built-in
+        // business role may be disabled; the administrator roles may not) and
+        // publishRoleGrantChange, whose AFTER_COMMIT listener evicts every
+        // holder's PermissionInfo snapshot.
         return ApiResponse.success(roleService.updateOne(patch, true));
     }
 

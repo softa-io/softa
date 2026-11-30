@@ -85,6 +85,8 @@ public class FlowOrgService implements OrganizationService {
     private static final String ROLE_CODE_FIELD = "code";
     /** Field on the role model that holds the role name. */
     private static final String ROLE_NAME_FIELD = "name";
+    /** Field on the role model that says whether the role is in force. */
+    private static final String ROLE_ACTIVE_FIELD = "active";
 
     /** Login account model (user-starter's), whose status says whether an account signs in. */
     public static final String ACCOUNT_MODEL = "UserAccount";
@@ -137,7 +139,13 @@ public class FlowOrgService implements OrganizationService {
         if (roleIds == null || roleIds.isEmpty()) {
             return List.of();
         }
-        FlexQuery query = new FlexQuery(Filters.of(ROLE_ID_FIELD, Operator.IN, roleIds));
+        // A disabled role grants nothing to the people holding it, so it makes none of them an approver either:
+        // its holders keep the role, ready for when it is enabled again, but a step naming it finds nobody.
+        List<Long> inForce = rolesInForce(roleIds);
+        if (inForce.isEmpty()) {
+            return List.of();
+        }
+        FlexQuery query = new FlexQuery(Filters.of(ROLE_ID_FIELD, Operator.IN, inForce));
         query.setFields(List.of(ROLE_USER_ID_FIELD));
         List<Long> holders = read(() -> modelService.searchList(ROLE_MODEL, query)).stream()
                 .map(row -> toLong(row.get(ROLE_USER_ID_FIELD)))
@@ -150,6 +158,17 @@ public class FlowOrgService implements OrganizationService {
         getUsersByIds(accountIds).forEach(user -> employees.put(user.getUserId(), user));
         return accountIds.stream()
                 .map(accountId -> employees.getOrDefault(accountId, new ApproverInfo(accountId, null)))
+                .toList();
+    }
+
+    /** The roles among these that are enabled; a role whose flag is unset counts as enabled. */
+    private List<Long> rolesInForce(List<Long> roleIds) {
+        FlexQuery query = new FlexQuery(Filters.of(ModelConstant.ID, Operator.IN, roleIds));
+        query.setFields(List.of(ModelConstant.ID, ROLE_ACTIVE_FIELD));
+        return read(() -> modelService.searchList(ROLE_DEFINITION_MODEL, query)).stream()
+                .filter(row -> !Boolean.FALSE.equals(row.get(ROLE_ACTIVE_FIELD)))
+                .map(row -> toLong(row.get(ModelConstant.ID)))
+                .filter(Objects::nonNull)
                 .toList();
     }
 

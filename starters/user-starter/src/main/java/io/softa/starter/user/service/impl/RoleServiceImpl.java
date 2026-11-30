@@ -23,7 +23,8 @@ import io.softa.starter.user.service.RoleService;
  * Role Model Service Implementation.
  *
  * <p>Guards system-reserved roles (code='SUPER_ADMIN', etc.) against
- * destructive mutations — delete / rename / set inactive / clear code.
+ * destructive mutations — delete / rename / clear code; a built-in business
+ * role may only be disabled and enabled.
  * Catches both Entity and Map-shaped writes since admin UI may send either.
  *
  * <p>Reserved role codes are owned by the system (seeded via SQL / app
@@ -78,7 +79,7 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
 
     @Override
     public boolean updateOne(Role entity) {
-        guardSystemMutation(entity);
+        guardSystemMutation(entity, false);
         boolean ok = super.updateOne(entity);
         if (ok) publishRoleGrantChange(idsOf(entity));
         return ok;
@@ -86,7 +87,7 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
 
     @Override
     public boolean updateOne(Role entity, boolean ignoreNull) {
-        guardSystemMutation(entity);
+        guardSystemMutation(entity, ignoreNull);
         boolean ok = super.updateOne(entity, ignoreNull);
         if (ok) publishRoleGrantChange(idsOf(entity));
         return ok;
@@ -94,7 +95,7 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
 
     @Override
     public boolean updateList(List<Role> entities) {
-        if (entities != null) entities.forEach(this::guardSystemMutation);
+        if (entities != null) entities.forEach(entity -> guardSystemMutation(entity, false));
         boolean ok = super.updateList(entities);
         if (ok) publishRoleGrantChange(idsOf(entities));
         return ok;
@@ -102,7 +103,7 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
 
     @Override
     public boolean updateList(List<Role> entities, boolean ignoreNull) {
-        if (entities != null) entities.forEach(this::guardSystemMutation);
+        if (entities != null) entities.forEach(entity -> guardSystemMutation(entity, ignoreNull));
         boolean ok = super.updateList(entities, ignoreNull);
         if (ok) publishRoleGrantChange(idsOf(entities));
         return ok;
@@ -151,16 +152,47 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
         }
     }
 
-    /** Built-in (system-reserved) roles are IMMUTABLE via the API — reject ANY field edit (name,
-     *  description, active, code, dynamicFilter, …). Associating users is a separate path
-     *  ({@code UserRoleRel}), so this does NOT block assigning members to a built-in role. */
-    private void guardSystemMutation(Role patch) {
+    /**
+     * Built-in (system-reserved) roles are immutable via the API — any field edit is refused (name, description,
+     * code, dynamicFilter, …) — with one exception: a built-in business role may be disabled and enabled again.
+     * Associating users is a separate path ({@code UserRoleRel}), so this does NOT block assigning members.
+     *
+     * <p>A disabled role keeps everything it had — its grants, its members, the members its rule and the
+     * application's own assignment keep adding — and only stops granting: the permission snapshot reads active
+     * roles alone, and an approval step naming it finds nobody. Enabled again, every holder has it at once.
+     * The administrator roles, SUPER_ADMIN and TENANT_ADMIN, cannot be disabled.
+     *
+     * <p>The status change is let through only on a write that leaves unset fields alone ({@code ignoreNull}):
+     * a full-row write of an id and a status would clear the rest of the row.
+     */
+    void guardSystemMutation(Role patch, boolean ignoreNull) {
         if (patch == null || patch.getId() == null) return;
         Role persisted = getById(patch.getId()).orElse(null);
         if (!RoleConstant.isSystemRole(persisted)) return;
+        if (ignoreNull && onlySetsStatus(patch)) {
+            if (RoleConstant.isAdminRole(persisted)) {
+                throw new BusinessException("The " + persisted.getName() + " role cannot be disabled.");
+            }
+            return;
+        }
         throw new BusinessException(
                 "Cannot edit system role '" + persisted.getName() + "' (code=" + persisted.getCode()
                         + "); built-in roles are managed by ops. Only user assignment is allowed.");
+    }
+
+    /** Whether the patch names the status and nothing else. */
+    private static boolean onlySetsStatus(Role patch) {
+        return patch.getActive() != null
+                && patch.getTenantId() == null
+                && patch.getName() == null
+                && patch.getDescription() == null
+                && patch.getCode() == null
+                && patch.getDynamicFilter() == null
+                && patch.getDepartmentGrant() == null
+                && patch.getUsers() == null
+                && patch.getRoleNavigations() == null
+                && patch.getRoleDataScopes() == null
+                && patch.getRoleSensitiveFieldSets() == null;
     }
 
     private static Set<Long> idsOf(Role entity) {

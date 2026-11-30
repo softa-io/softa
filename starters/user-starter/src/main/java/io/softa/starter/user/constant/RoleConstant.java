@@ -80,6 +80,14 @@ public final class RoleConstant {
      * <p>Null-safe.
      */
     public static boolean requiresAtLeastOneHolder(Role role) {
+        return isAdminRole(role);
+    }
+
+    /**
+     * True for the administrator roles, SUPER_ADMIN and TENANT_ADMIN: their access is computed at runtime from
+     * the code alone, so they are never edited and never disabled. Null-safe.
+     */
+    public static boolean isAdminRole(Role role) {
         return isSuperAdmin(role) || isTenantAdmin(role);
     }
 
