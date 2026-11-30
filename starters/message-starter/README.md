@@ -1599,8 +1599,13 @@ handler for that type, so its `getContent()` is a raw stream.
 - `rate_limit_per_minute` — sends per minute (smooths bursts)
 
 Either can be left null/zero to disable that window. Counters live in Redis
-(`rl:{channel}:{daily|min}:{configId}:{window}`, the window being the calendar
-day or the wall-clock minute), so multi-instance deployments share one budget.
+(`rl:{<channel>:<configId>}:daily:<yyyy-MM-dd>` and
+`rl:{<channel>:<configId>}:min:<yyyyMMddHHmm>`, under `spring.data.redis.root-key`),
+so multi-instance deployments share one budget. One Lua script checks and counts
+both windows, and Redis Cluster runs a script only when all its keys hash to the
+same slot: the shared `{<channel>:<configId>}` hash tag is what puts them there,
+so keep it on both keys, and keep `{` out of the root key (the first `{…}` in a
+key is the one hashed).
 
 A limit is handled by when it lifts. Six kinds stop a send:
 
