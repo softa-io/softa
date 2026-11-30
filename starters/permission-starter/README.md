@@ -233,6 +233,12 @@ Scope **types are data**; their compilation is **code only where it must be**.
   `DepartmentIdPathResolver.subtreeIdsOf`). The same name is what makes the two types
   applicable to the model (`DataScopeType.applicableFields`), so the role wizard offers
   them either way.
+  `AllReports` follows the reporting line down from the caller, every level, through
+  `ReportingLineResolver` — the tenant's `{employeeId → piEmployeeId}` map, cached per tenant
+  in Redis (`reporting-line:{tenantId}`) the way the department tree is, evicted by the app
+  through `ReportingLineResolver.evict` whenever a manager changes, five minutes as the
+  backstop — and compiles to the people found: `id IN (...)` on `Employee`, `employeeId IN (...)`
+  on a model whose records belong to an employee. `DIRECT_REPORTS` is its first level only.
 
 `ScopeRuleCompiler` dispatches each rule: `ALL` → no filter → a registered
 `ScopeContributor` → its `compile` → the `IdentityScopeCompiler` data path →
