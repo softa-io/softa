@@ -59,13 +59,13 @@ class DynamicRoleSyncJobImplTest {
                         this, "transactionTemplate", inlineTemplate(tm));
             }
         };
-        // Every account the tests name is Active unless a test says otherwise.
-        activeAccounts(1L, 2L, 5L);
+        // Every account the tests name may be granted unless a test says otherwise.
+        grantableAccounts(1L, 2L, 5L);
     }
 
-    /** The accounts the UserAccount lookup reports as Active. */
+    /** The accounts the UserAccount lookup reports as grantable — not disabled. */
     @SuppressWarnings("unchecked")
-    private void activeAccounts(Long... ids) {
+    private void grantableAccounts(Long... ids) {
         List<java.util.Map<String, Object>> rows = java.util.Arrays.stream(ids)
                 .map(id -> java.util.Map.<String, Object>of("id", id)).toList();
         when(modelService.searchList(org.mockito.ArgumentMatchers.eq("UserAccount"),
@@ -302,7 +302,7 @@ class DynamicRoleSyncJobImplTest {
     }
 
     @Test
-    void syncRoleInternal_inactiveAccount_getsNoDynamicRow() {
+    void syncRoleInternal_disabledAccount_getsNoDynamicRow() {
         Role role = roleWithDynamic(500L, "OnCall");
         when(roleService.getById(500L)).thenReturn(Optional.of(role));
         when(userRoleRelService.searchList(any(Filters.class))).thenReturn(List.of());
@@ -312,7 +312,7 @@ class DynamicRoleSyncJobImplTest {
                 .thenReturn(List.of(
                         java.util.Map.of("id", 101L, "userId", 1L),
                         java.util.Map.of("id", 102L, "userId", 2L)));
-        activeAccounts(2L);   // account 1 is Locked, Frozen or not yet verified
+        grantableAccounts(2L);   // account 1 is Frozen or Deactivated
 
         int count = ContextHolder.callWith(ctx(10L), () -> job.syncRole(500L));
 
@@ -353,11 +353,35 @@ class DynamicRoleSyncJobImplTest {
     }
 
     @Test
-    void syncMembershipForUser_inactiveAccount_isNotGranted() {
+    void syncRoleInternal_grantsAnAccountNotJoinedYet_andLeavesOutOnlyDisabledOnes() {
+        // A Pending or Invited account is granted as soon as its employee matches: joining changes nothing the
+        // rule reads, so nothing would grant it then. Only a disabled account — Frozen, Deactivated — is left
+        // out, and the status is asked as "not disabled", not "Active".
+        Role role = roleWithDynamic(500L, "OnCall");
+        when(roleService.getById(500L)).thenReturn(Optional.of(role));
+        when(userRoleRelService.searchList(any(Filters.class))).thenReturn(List.of());
+        when(userRoleRelService.deleteByFilters(any())).thenReturn(true);
+        when(modelService.searchList(org.mockito.ArgumentMatchers.eq("Employee"),
+                any(io.softa.framework.orm.domain.FlexQuery.class)))
+                .thenReturn(List.of(java.util.Map.of("id", 101L, "userId", 1L)));
+        org.mockito.ArgumentCaptor<io.softa.framework.orm.domain.FlexQuery> accountQuery =
+                org.mockito.ArgumentCaptor.forClass(io.softa.framework.orm.domain.FlexQuery.class);
+        when(modelService.searchList(org.mockito.ArgumentMatchers.eq("UserAccount"), accountQuery.capture()))
+                .thenReturn(List.of(java.util.Map.of("id", 1L)));
+
+        ContextHolder.callWith(ctx(10L), () -> job.syncRole(500L));
+
+        String condition = accountQuery.getValue().getFilters().toString();
+        assertThat(condition).contains("NOT IN", "Frozen", "Deactivated").doesNotContain("Active", "Pending", "Invited");
+        assertThat(DynamicRoleSyncJobImpl.DISABLED_STATUSES).containsExactlyInAnyOrder("Frozen", "Deactivated");
+    }
+
+    @Test
+    void syncMembershipForUser_disabledAccount_isNotGranted() {
         Role role = roleWithDynamic(500L, "OnCall");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(role));
         when(modelService.count(org.mockito.ArgumentMatchers.eq("Employee"), any(Filters.class))).thenReturn(1L);
-        activeAccounts();   // the account matched the rule but is not Active
+        grantableAccounts();   // the account matched the rule but is disabled
 
         ContextHolder.runWith(ctx(10L), () -> job.syncMembershipForUser(10L, 7L));
 
@@ -369,7 +393,7 @@ class DynamicRoleSyncJobImplTest {
     @Test
     void previewMembers_countsAndListsOnlyMembersWithinTheCallersScope() {
         // The rule matches 101, 102, 105 and 106 tenant-wide; the caller's scope reaches 101, 102 and 105.
-        // Account 2 is not Active, so 102 is not a member: 101 and 105 are counted, 106 is not.
+        // Account 2 is disabled, so 102 is not a member: 101 and 105 are counted, 106 is not.
         boolean[] tenantWide = {false};
         when(modelService.searchList(org.mockito.ArgumentMatchers.eq("Employee"),
                 any(io.softa.framework.orm.domain.FlexQuery.class)))
@@ -387,7 +411,7 @@ class DynamicRoleSyncJobImplTest {
                             java.util.Map.of("id", 102L, "userId", 2L),
                             java.util.Map.of("id", 105L, "userId", 5L));
                 });
-        activeAccounts(1L, 5L);
+        grantableAccounts(1L, 5L);
 
         io.softa.starter.user.dto.DynamicMembersPreview preview = ContextHolder.callWith(ctx(10L),
                 () -> job.previewMembers(roleWithDynamic(500L, "OnCall").getDynamicFilter(), List.of("code"), 2, 1));

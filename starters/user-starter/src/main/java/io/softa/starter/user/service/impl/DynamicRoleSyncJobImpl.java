@@ -40,6 +40,7 @@ import io.softa.framework.orm.service.validation.WriteValidationException;
 import io.softa.starter.user.dto.DynamicMembersPreview;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.UserRoleRel;
+import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.UserRoleSource;
 import io.softa.starter.user.service.DynamicRoleSyncJob;
 import io.softa.starter.user.service.RoleService;
@@ -63,7 +64,7 @@ import io.softa.starter.user.util.ModelRefIds;
  *
  * MANUAL rows are never touched. Each pass:
  *   - DELETE WHERE role_id = R AND source = 'Dynamic'
- *   - SELECT employee.userId WHERE rule AND userId IS SET, kept where that account is Active
+ *   - SELECT employee.userId WHERE rule AND userId IS SET, kept where that account is not disabled
  *   - INSERT one (userId, R, 'Dynamic') per match
  *
  * The same (user, role) can also have a MANUAL row — schema unique key is
@@ -78,6 +79,9 @@ public class DynamicRoleSyncJobImpl implements DynamicRoleSyncJob {
     private static final String USER_ACCOUNT = "UserAccount";
     /** Accounts per statement when reading their status; well under what one statement may bind. */
     static final int ACCOUNT_BATCH_SIZE = 1000;
+    /** Account statuses that never get a dynamic grant: the account is disabled. */
+    static final List<String> DISABLED_STATUSES =
+            List.of(AccountStatus.FROZEN.getStatus(), AccountStatus.DEACTIVATED.getStatus());
 
     private final RoleService roleService;
     private final UserRoleRelService userRoleRelService;
@@ -310,12 +314,12 @@ public class DynamicRoleSyncJobImpl implements DynamicRoleSyncJob {
         Filters filters = ruleFilters(role.getDynamicFilter());
         if (filters == null) return false;
         // AND the single-user anchor — we're asking "does the Employee whose
-        // userId matches this user satisfy the rule?" — then the Active
-        // safety clause, asked of the account itself.
+        // userId matches this user satisfy the rule?" — then the safety
+        // clause, asked of the account itself: not a disabled account.
         filters.and(Filters.of("userId", Operator.EQUAL, userId));
         // Tenant-wide, as members() reads it: whether this user matches is not the caller's to scope.
         long matches = ContextUtils.withoutPermissionChecks(() -> modelService.count(EMPLOYEE, filters));
-        if (matches <= 0 || activeAccounts(List.of(userId)).isEmpty()) return false;
+        if (matches <= 0 || grantableAccounts(List.of(userId)).isEmpty()) return false;
 
         // Manual row check — if one exists, the schema's unique key
         // (tenant_id, user_id, role_id, source) still permits a separate
@@ -435,7 +439,7 @@ public class DynamicRoleSyncJobImpl implements DynamicRoleSyncJob {
 
     /**
      * Who a rule grants: each employee it matches, mapped to their account, where the employee has
-     * an account and the account is Active — pure-employee rows and disabled accounts never get a
+     * an account and the account is not disabled — pure-employee rows and disabled accounts never get a
      * dynamic grant. In employee id order, one entry per account; {@code rule} is left as it was.
      *
      * <p>The account's status is asked of the account itself: Employee.userId is a plain id, not a
@@ -469,20 +473,27 @@ public class DynamicRoleSyncJobImpl implements DynamicRoleSyncJob {
             Long userId = ModelRefIds.extractLongId(employee.get("userId"));
             if (employeeId != null && userId != null) accountByEmployee.put(employeeId, userId);
         }
-        Set<Long> active = activeAccounts(accountByEmployee.values());
+        Set<Long> grantable = grantableAccounts(accountByEmployee.values());
         Set<Long> seen = new HashSet<>();
-        accountByEmployee.values().removeIf(userId -> !active.contains(userId) || !seen.add(userId));
+        accountByEmployee.values().removeIf(userId -> !grantable.contains(userId) || !seen.add(userId));
         return accountByEmployee;
     }
 
     /**
-     * Of {@code accountIds}, the accounts that are Active — Locked, Frozen, Unverified and the rest
-     * never get a dynamic grant.
+     * Of {@code accountIds}, the accounts a dynamic grant may go to: every one that is not disabled. A
+     * {@link AccountStatus#FROZEN Frozen} or {@link AccountStatus#DEACTIVATED Deactivated} account never
+     * gets one.
+     *
+     * <p>An account not joined yet — {@link AccountStatus#PENDING Pending}, {@link AccountStatus#INVITED
+     * Invited} — gets it as soon as its employee matches the rule, the way it gets a role assigned by hand.
+     * It cannot sign in, so the grant gives nothing away before it joins; and joining changes nothing the
+     * rule reads, so nothing would sync the grant then — kept to Active accounts only, a head of department
+     * set before their account joined waited for the nightly sync to become a Manager.
      *
      * <p>Read without permission checks: the status is the job's own safety clause, not data shown to
      * anyone, and whoever saved the role (or the cron running it) need not hold the account read.
      */
-    private Set<Long> activeAccounts(Collection<Long> accountIds) {
+    private Set<Long> grantableAccounts(Collection<Long> accountIds) {
         if (accountIds.isEmpty()) return Set.of();
         // In batches: a broad rule over a large tenant names tens of thousands of accounts, past what one
         // statement may bind.
@@ -490,9 +501,9 @@ public class DynamicRoleSyncJobImpl implements DynamicRoleSyncJob {
         Set<Long> ids = new LinkedHashSet<>();
         for (int from = 0; from < all.size(); from += ACCOUNT_BATCH_SIZE) {
             List<Long> batch = all.subList(from, Math.min(from + ACCOUNT_BATCH_SIZE, all.size()));
-            Filters active = new Filters().in(ModelConstant.ID, batch).eq("status", "Active");
+            Filters grantable = new Filters().in(ModelConstant.ID, batch).notIn("status", DISABLED_STATUSES);
             List<Map<String, Object>> rows = ContextUtils.withoutPermissionChecks(() -> modelService.searchList(
-                    USER_ACCOUNT, new FlexQuery(List.of(ModelConstant.ID), active)));
+                    USER_ACCOUNT, new FlexQuery(List.of(ModelConstant.ID), grantable)));
             for (Map<String, Object> row : rows) {
                 Long id = ModelRefIds.extractLongId(row.get(ModelConstant.ID));
                 if (id != null) ids.add(id);
