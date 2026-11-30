@@ -32,7 +32,9 @@ import io.softa.framework.orm.service.CacheService;
  * tables and the provider table, so the channel and the id name one server.
  * Either {@code dailyLimit} or {@code minuteLimit} can be {@code null} to
  * disable that window. Counters are atomic on Redis, so multiple app instances
- * share one budget.
+ * share one budget. Both windows of a config carry the same hash tag
+ * ({@code rl:{sms:<configId>}:daily:<day>}, {@code rl:{sms:<configId>}:min:<minute>}),
+ * so the one script that checks and counts them runs on Redis Cluster too.
  * <p>
  * Semantics: {@code tryAcquire} atomically consumes one token only when both
  * windows still have headroom, returns the exceeded window otherwise. The two
@@ -114,8 +116,11 @@ public class RateLimiter {
         }
         String id = String.valueOf(configId != null ? configId : 0L);
 
-        String dailyKey = "rl:" + channel + ":daily:" + id + ":" + LocalDate.now();
-        String minuteKey = "rl:" + channel + ":min:" + id + ":" + LocalDateTime.now().format(MINUTE_FMT);
+        // The script reads and writes both keys, and Redis Cluster runs a script only when all its keys
+        // hash to one slot (CROSSSLOT otherwise): the shared {channel:configId} hash tag puts them there.
+        String tag = "{" + channel + ":" + id + "}";
+        String dailyKey = "rl:" + tag + ":daily:" + LocalDate.now();
+        String minuteKey = "rl:" + tag + ":min:" + LocalDateTime.now().format(MINUTE_FMT);
         Long result = stringRedisTemplate.execute(
                 TRY_ACQUIRE_SCRIPT,
                 List.of(cacheService.getKeyPath(dailyKey), cacheService.getKeyPath(minuteKey)),
