@@ -26,9 +26,9 @@ import io.softa.framework.orm.enums.IdStrategy;
  *
  * <p>(tenant_id, name) UNIQUE serves as the human business identifier.
  *
- * <p><b>Metadata note:</b> {@code io.softa.starter.user.entity} is NOT in scanner-scope, so these
- * annotations are not reconciled at runtime — the authoritative metadata is the studio-managed
- * {@code sys_*}. Annotations mirror the live {@code sys_field} for documentation / future scanning.
+ * <p><b>Metadata note:</b> these annotations are reconciled into {@code sys_*} and the table where the
+ * application's scanner-scope includes {@code io.softa.starter.user.entity}; an environment with an empty
+ * scanner-scope applies a change to them by SQL (see the starter README, Role status).
  * The reverse relations ({@code users} M2M, {@code roleNavigations}/{@code roleDataScopes}/
  * {@code roleSensitiveFieldSets} O2M) are declared below to mirror live.
  */
@@ -61,7 +61,12 @@ public class Role extends AuditableModel {
     @Field(length = 32, description = "Stable machine code (e.g. SUPER_ADMIN). NULL for admin-created roles.")
     private String code;
 
-    @Field(description = "Active flag; inactive roles are skipped during PermissionInfo enrich")
+    /**
+     * Whether the role grants anything: the permission snapshot reads active roles alone. True by default, so a
+     * role written without the flag — a seed row that leaves it out so a reload does not enable a role the
+     * tenant disabled — is in force, where null would grant nothing.
+     */
+    @Field(defaultValue = "true", description = "Active flag; inactive roles are skipped during PermissionInfo enrich")
     private Boolean active;
 
     @Field(description = "Dynamic membership filter (JSON FilterCondition). DynamicRoleSyncJob auto-assigns matching users (source=DYNAMIC)")

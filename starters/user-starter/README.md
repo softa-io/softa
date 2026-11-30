@@ -308,6 +308,28 @@ on the model and nothing else: with permission-starter each role answers for its
 one role never narrows what another role grants. The role wizard saves menus, data scopes (with their
 conditions) and sensitive field sets as separate fields of `WizardSaveDTO`, each replacing the stored rows.
 
+## Role status
+
+`Role.active` says whether a role grants anything: the permission snapshot reads active roles alone, and an
+approval step naming a disabled role finds nobody. It defaults to `true`, so a role written without the flag is
+in force. That is what lets an application's seed leave `active` out of its built-in roles: a reload then writes
+only the fields the file names and keeps a role a tenant disabled disabled, where a seed naming `active: true`
+enables it again on every overwrite.
+
+**Transition.** Where the scanner-scope includes `io.softa.starter.user.entity`, the default applies itself at
+boot. An environment with an empty scanner-scope needs it by SQL, run before the new jar starts and before any
+seed that leaves `active` out loads:
+
+```sql
+UPDATE sys_field SET default_value = 'true'
+ WHERE model_name = 'Role' AND field_name = 'active' AND (default_value IS NULL OR default_value <> 'true');
+ALTER TABLE role ALTER COLUMN active SET DEFAULT true;   -- MySQL: SET DEFAULT 1
+```
+
+Rows stored without the flag are not touched: a role whose `active` is null grants nothing today, and turning
+it on is a decision about that role, not part of this change. `SELECT id, tenant_id, name FROM role WHERE active
+IS NULL` lists them.
+
 ## List arrangements
 
 `UserListViewPreference` keeps what a person did to a list — its columns, the columns they added,
