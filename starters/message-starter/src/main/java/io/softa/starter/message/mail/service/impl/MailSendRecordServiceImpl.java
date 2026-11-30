@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
@@ -150,13 +151,14 @@ public class MailSendRecordServiceImpl extends AbstractCasSendRecordServiceImpl<
     }
 
     @Override
-    public void markSent(Long id, long expectedVersion,
-                         String messageId, String providerName, int sendDurationMs) {
+    public void markSent(Long id, long expectedVersion, String messageId, String providerName,
+                         String fromAddress, int sendDurationMs) {
         Map<String, Object> patch = versionedPatch(id, expectedVersion);
         patch.put("status", MailSendStatus.SENT);
         patch.put("sentAt", LocalDateTime.now());
         patch.put("sendDurationMs", sendDurationMs);
         patch.put("messageId", messageId);
+        patch.put("fromAddress", fromAddress);
         patch.put("errorCode", null);
         patch.put("errorMessage", null);
         updateVersioned(patch);
@@ -182,11 +184,19 @@ public class MailSendRecordServiceImpl extends AbstractCasSendRecordServiceImpl<
     @Override
     public boolean markRetry(Long id, long expectedVersion, String errorCode, String errorMessage,
                              LocalDateTime nextRetryAt) {
+        return markRetry(id, expectedVersion, errorCode, errorMessage, nextRetryAt, null);
+    }
+
+    @Override
+    public boolean markRetry(Long id, long expectedVersion, String errorCode, String errorMessage,
+                             LocalDateTime nextRetryAt, String fromAddress) {
         int retryCount = getById(id)
                 .map(MailSendRecord::getRetryCount)
                 .orElse(0);
-        return markRetryStatus(id, expectedVersion, MailSendStatus.RETRY,
+        Map<String, Object> patch = retryPatch(id, expectedVersion, MailSendStatus.RETRY,
                 retryCount + 1, errorCode, errorMessage, nextRetryAt);
+        putSender(patch, fromAddress);
+        return updateVersioned(patch);
     }
 
     @Override
@@ -201,11 +211,38 @@ public class MailSendRecordServiceImpl extends AbstractCasSendRecordServiceImpl<
 
     @Override
     public boolean markFailed(Long id, long expectedVersion, String errorCode, String errorMessage) {
-        return markTerminalStatus(id, expectedVersion, MailSendStatus.FAILED, errorCode, errorMessage);
+        return markFailed(id, expectedVersion, errorCode, errorMessage, null);
+    }
+
+    @Override
+    public boolean markFailed(Long id, long expectedVersion, String errorCode, String errorMessage,
+                              String fromAddress) {
+        Map<String, Object> patch = terminalPatch(id, expectedVersion, MailSendStatus.FAILED, errorCode, errorMessage);
+        putSender(patch, fromAddress);
+        return updateVersioned(patch);
     }
 
     @Override
     public boolean markDeadLetter(Long id, long expectedVersion, String errorCode, String errorMessage) {
-        return markTerminalStatus(id, expectedVersion, MailSendStatus.DEAD_LETTER, errorCode, errorMessage);
+        return markDeadLetter(id, expectedVersion, errorCode, errorMessage, null);
+    }
+
+    @Override
+    public boolean markDeadLetter(Long id, long expectedVersion, String errorCode, String errorMessage,
+                                  String fromAddress) {
+        Map<String, Object> patch = terminalPatch(id, expectedVersion, MailSendStatus.DEAD_LETTER,
+                errorCode, errorMessage);
+        putSender(patch, fromAddress);
+        return updateVersioned(patch);
+    }
+
+    /**
+     * The sender a failed SMTP attempt used. Never cleared: a stored {@code fromAddress} is also what
+     * marks the record as prepared, so a failure that sent nothing leaves it as it is.
+     */
+    private static void putSender(Map<String, Object> patch, String fromAddress) {
+        if (StringUtils.hasText(fromAddress)) {
+            patch.put("fromAddress", fromAddress);
+        }
     }
 }

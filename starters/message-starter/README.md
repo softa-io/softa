@@ -1134,6 +1134,15 @@ A record can transition `Sent → Failed` when an inbound bounce is correlated.
 `serverOwner` (`Tenant` / `Platform`) records whose send server carried the mail;
 with `serverConfigId` it names the server a retry replays.
 
+`fromAddress` is the sender. Unlike the content, it is not replayed: every attempt
+takes it from the server config as it is then (`fromAddress`, else `username`), so
+correcting a sender the SMTP server refused (`501 … not allowed to send from this
+address`) is enough for the record's Retry to go out. Preparation writes the address
+it resolved; each SMTP attempt then writes the one it used together with its outcome —
+`SENT`, or the `errorCode` / `errorMessage` of a failure — so a refusal and the address
+it is about always come from the same attempt. A failure before anything was sent
+(no server, daily limit reached) leaves it as it was.
+
 #### MailReceiveRecord
 
 ```text

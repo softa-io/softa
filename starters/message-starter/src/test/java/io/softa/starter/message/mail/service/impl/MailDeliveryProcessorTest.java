@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.config.SystemConfig;
@@ -161,7 +162,8 @@ class MailDeliveryProcessorTest {
 
         processor.deliver(prepared(), 4L);
 
-        verify(recordService).markSent(eq(5L), eq(4L), eq("MSG-1"), eq(SmtpMailTransport.NAME), anyInt());
+        verify(recordService).markSent(eq(5L), eq(4L), eq("MSG-1"), eq(SmtpMailTransport.NAME),
+                eq("noreply@example.com"), anyInt());
         verify(metrics).sent("mail", SmtpMailTransport.NAME);
         verify(recordService, never()).markPrepared(any(), anyLong());
         verifyNoInteractions(templateService, quotaGuard, sendFailureHandler);
@@ -216,7 +218,7 @@ class MailDeliveryProcessorTest {
 
         verify(sendFailureHandler).handle(eq("mail"), eq(SmtpMailTransport.NAME), eq(5L), eq(4L), eq(0),
                 eq("SMTP_550"), eq("mailbox unavailable"), any(SendFailureHandler.RecordTransitions.class));
-        verify(recordService, never()).markSent(anyLong(), anyLong(), any(), any(), anyInt());
+        verify(recordService, never()).markSent(anyLong(), anyLong(), any(), any(), any(), anyInt());
     }
 
     @Test
@@ -228,7 +230,79 @@ class MailDeliveryProcessorTest {
 
         verify(sendFailureHandler).handle(eq("mail"), eq(SmtpMailTransport.NAME), eq(5L), eq(4L), eq(0),
                 isNull(), eq("connection reset"), any(SendFailureHandler.RecordTransitions.class));
-        verify(recordService, never()).markSent(anyLong(), anyLong(), any(), any(), anyInt());
+        verify(recordService, never()).markSent(anyLong(), anyLong(), any(), any(), any(), anyInt());
+    }
+
+    /**
+     * A refused attempt hands its sender to every transition the failure handler may choose, so the
+     * record shows the address the error is about — here the one the config says now, not the one
+     * preparation wrote.
+     */
+    @Test
+    void aRefusedAttemptRecordsItsSenderWithTheError() {
+        MailSendServerConfig current = config(10L);
+        current.setFromAddress("system@example.com");
+        when(dispatcher.resolveSendById(MailServerOwner.TENANT, 10L))
+                .thenReturn(new SendServer(current, MailServerOwner.TENANT));
+        when(smtpMailTransport.send(any(), any(SmtpMailRequest.class)))
+                .thenReturn(SmtpSendResult.failure("SMTP_501", "You are not allowed to send from this address."));
+
+        processor.deliver(prepared(), 4L);
+
+        SendFailureHandler.RecordTransitions tx = capturedTransitions("SMTP_501");
+        LocalDateTime next = LocalDateTime.now();
+        tx.markRetry().apply(5L, 4L, "SMTP_501", "refused", next);
+        tx.markFailed().apply(5L, 4L, "SMTP_501", "refused");
+        tx.markDeadLetter().apply(5L, 4L, "SMTP_501", "refused");
+        verify(recordService).markRetry(5L, 4L, "SMTP_501", "refused", next, "system@example.com");
+        verify(recordService).markFailed(5L, 4L, "SMTP_501", "refused", "system@example.com");
+        verify(recordService).markDeadLetter(5L, 4L, "SMTP_501", "refused", "system@example.com");
+    }
+
+    /** A failure before anything was sent names no sender: the stored one stays. */
+    @Test
+    void aFailureBeforeSendingRecordsNoSender() {
+        when(dispatcher.resolveSendById(MailServerOwner.TENANT, 10L)).thenReturn(tenant(10L));
+        when(rateLimiter.tryAcquire(eq("mail"), eq(10L), any(), any())).thenReturn(RateLimiter.Outcome.DAILY_EXCEEDED);
+
+        processor.deliver(prepared(), 4L);
+
+        SendFailureHandler.RecordTransitions tx = capturedTransitions("SEND_LIMIT_DAILY_EXCEEDED");
+        tx.markFailed().apply(5L, 4L, "SEND_LIMIT_DAILY_EXCEEDED", "limit");
+        verify(recordService).markFailed(5L, 4L, "SEND_LIMIT_DAILY_EXCEEDED", "limit", null);
+    }
+
+    private SendFailureHandler.RecordTransitions capturedTransitions(String errorCode) {
+        ArgumentCaptor<SendFailureHandler.RecordTransitions> tx =
+                ArgumentCaptor.forClass(SendFailureHandler.RecordTransitions.class);
+        verify(sendFailureHandler).handle(eq("mail"), eq(SmtpMailTransport.NAME), eq(5L), eq(4L), eq(0),
+                eq(errorCode), any(), tx.capture());
+        return tx.getValue();
+    }
+
+    /**
+     * The sender is not replayed: a record prepared while the server sent as an address the SMTP
+     * server refused goes out, on retry, as the corrected config says — and the SENT record shows
+     * the address that was used, not the one preparation wrote.
+     */
+    @Test
+    void aRetrySendsAsTheServerConfigSaysNowAndRecordsThatSender() {
+        MailSendServerConfig corrected = config(10L);
+        corrected.setFromAddress(null);
+        corrected.setUsername("notify@example.com");
+        when(dispatcher.resolveSendById(MailServerOwner.TENANT, 10L))
+                .thenReturn(new SendServer(corrected, MailServerOwner.TENANT));
+        when(smtpMailTransport.send(any(), any(SmtpMailRequest.class))).thenReturn(SmtpSendResult.success("MSG-1"));
+        MailSendRecord record = prepared();
+        record.setFromAddress("system@example.com");
+        record.setRetryCount(1);
+
+        processor.deliver(record, 4L);
+
+        verify(smtpMailTransport).send(eq(corrected),
+                argThat((SmtpMailRequest req) -> "notify@example.com".equals(req.getFromAddress())));
+        verify(recordService).markSent(eq(5L), eq(4L), eq("MSG-1"), eq(SmtpMailTransport.NAME),
+                eq("notify@example.com"), anyInt());
     }
 
     @Test
@@ -236,7 +310,8 @@ class MailDeliveryProcessorTest {
         when(dispatcher.resolveSendById(MailServerOwner.TENANT, 10L)).thenReturn(tenant(10L));
         when(smtpMailTransport.send(any(), any(SmtpMailRequest.class))).thenReturn(SmtpSendResult.success("MSG-1"));
         doThrow(new RuntimeException("lock wait timeout")).when(recordService)
-                .markSent(eq(5L), eq(4L), eq("MSG-1"), eq(SmtpMailTransport.NAME), anyInt());
+                .markSent(eq(5L), eq(4L), eq("MSG-1"), eq(SmtpMailTransport.NAME),
+                eq("noreply@example.com"), anyInt());
 
         // The server accepted the mail: no retry is scheduled (that would send it again),
         // and the error does not escape to the worker — the record simply stays SENDING.
@@ -301,7 +376,8 @@ class MailDeliveryProcessorTest {
         verify(quotaGuard).consume("mail", 42L);
         verify(recordService).markPrepared(record, 4L);
         // markPrepared bumped the version once.
-        verify(recordService).markSent(eq(5L), eq(5L), eq("MSG-1"), eq(SmtpMailTransport.NAME), anyInt());
+        verify(recordService).markSent(eq(5L), eq(5L), eq("MSG-1"), eq(SmtpMailTransport.NAME),
+                eq("noreply@platform.example.com"), anyInt());
         verifyNoInteractions(sendFailureHandler);
     }
 
@@ -550,7 +626,8 @@ class MailDeliveryProcessorTest {
 
         assertThat(record.getServerOwner()).isEqualTo(MailServerOwner.TENANT);
         verifyNoInteractions(quotaGuard);
-        verify(recordService).markSent(eq(5L), eq(5L), eq("MSG-1"), eq(SmtpMailTransport.NAME), anyInt());
+        verify(recordService).markSent(eq(5L), eq(5L), eq("MSG-1"), eq(SmtpMailTransport.NAME),
+                eq("noreply@example.com"), anyInt());
     }
 
     @Test
