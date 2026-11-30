@@ -228,7 +228,8 @@ public class SystemRoleWriteGuard {
                 throw new BusinessException(
                         "Cannot modify built-in role '" + role.get("name") + "' (code=" + code
                                 + ") or its access; built-in roles are managed by ops. "
-                                + "Only assigning and unassigning users is allowed.");
+                                + "Only assigning and unassigning users is allowed here; a built-in business role is "
+                                + "disabled and enabled through its status action.");
             }
         }
     }
