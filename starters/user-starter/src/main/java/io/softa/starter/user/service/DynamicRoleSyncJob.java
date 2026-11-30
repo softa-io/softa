@@ -77,7 +77,7 @@ public interface DynamicRoleSyncJob {
 
     /**
      * Who a dynamic rule would grant, without writing anything: the members a sync of a role with this
-     * rule would write — employees the rule matches whose account is Active — within the caller's own
+     * rule would write — employees the rule matches whose account is not disabled — within the caller's own
      * data scope, counted, and a page of them listed in employee id order, each read with
      * {@code fields}.
      *

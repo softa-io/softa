@@ -129,13 +129,13 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
 
     /**
      * Who a membership rule would grant, before it is saved: the members a sync of the rule would write
-     * — employees it matches whose account is Active — within the caller's data scope, counted, with a
+     * — employees it matches whose account is not disabled — within the caller's data scope, counted, with a
      * page of them. Worked out by the sync's own code, so the wizard's preview is the grant it is about
      * to make, for the people the caller can see.
      */
     @PostMapping("/previewDynamicMembers")
     @Operation(summary = "Preview a dynamic membership rule — the employees a sync would grant (matching the rule, "
-            + "with an Active account), paged; writes nothing")
+            + "with an account that is not frozen or deactivated), paged; writes nothing")
     public ApiResponse<DynamicMembersPreview> previewDynamicMembers(@RequestBody DynamicMembersPreviewDTO body) {
         return ApiResponse.success(dynamicRoleSyncJob.previewMembers(
                 body.dynamicFilter(), body.fields(), body.pageNumber(), body.pageSize()));
