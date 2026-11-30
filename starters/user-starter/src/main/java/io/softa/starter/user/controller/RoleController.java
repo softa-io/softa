@@ -252,6 +252,15 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
             + "the status change takes effect immediately. The generic /Role/updateOne path publishes no "
             + "event (holders would stay authorised until the 1h cache TTL), so status MUST be changed here.")
     public ApiResponse<Boolean> setActive(@PathVariable Long id, @RequestBody @Valid RoleActiveDTO body) {
+        // Enabling hands the role back to every holder at once — the caller too, when they hold it — so it is
+        // judged as an assignment: the whole role within the caller's own active roles. A disabled role is
+        // none of them, so someone holding it cannot enable it to regain what an administrator took away.
+        // Disabling only takes access away and is not judged.
+        if (Boolean.TRUE.equals(body.active())) {
+            roleGrantCeiling.assignmentViolation(id).ifPresent(reason -> {
+                throw new BusinessException("You can only enable a role whose access you hold yourself: {0}", reason);
+            });
+        }
         Role patch = new Role();
         patch.setId(id);
         patch.setActive(body.active());

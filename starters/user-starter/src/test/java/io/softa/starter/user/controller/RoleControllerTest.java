@@ -323,6 +323,36 @@ class RoleControllerTest {
     }
 
     @Test
+    void enablingARole_isJudgedAsAnAssignment_andRefusedBeyondTheCaller() {
+        when(roleGrantCeiling.assignmentViolation(7L)).thenReturn(java.util.Optional.of("you do not have the page"));
+
+        assertThatThrownBy(() -> controller.setActive(7L, new io.softa.starter.user.dto.RoleActiveDTO(true)))
+                .isInstanceOf(io.softa.framework.base.exception.BusinessException.class)
+                .hasMessageContaining("You can only enable a role whose access you hold yourself");
+        verify(roleService, never()).updateOne(any(Role.class), anyBoolean());
+    }
+
+    @Test
+    void enablingARoleWithinTheCaller_isWritten() {
+        when(roleGrantCeiling.assignmentViolation(7L)).thenReturn(java.util.Optional.empty());
+        when(roleService.updateOne(any(Role.class), anyBoolean())).thenReturn(true);
+
+        controller.setActive(7L, new io.softa.starter.user.dto.RoleActiveDTO(true));
+
+        verify(roleService).updateOne(any(Role.class), eq(true));
+    }
+
+    @Test
+    void disablingARole_isNotJudged() {
+        when(roleService.updateOne(any(Role.class), anyBoolean())).thenReturn(true);
+
+        controller.setActive(7L, new io.softa.starter.user.dto.RoleActiveDTO(false));
+
+        verify(roleGrantCeiling, never()).assignmentViolation(any());
+        verify(roleService).updateOne(any(Role.class), eq(true));
+    }
+
+    @Test
     void saveWizard_onABuiltinRole_isRefusedBeforeAnythingIsWritten() {
         Role employee = new Role();
         employee.setId(10L);
