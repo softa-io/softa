@@ -215,6 +215,9 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
         // Judged on what was written, inside this transaction: a refusal rolls the whole save back. A save that
         // keeps the members judges only what it adds to the role; one that gives the role to someone new — a
         // member named, or the rule picking members changed — judges all of it, as an assignment does.
+        // No member list at all leaves the members as they are: a client that edits the role's access alone,
+        // such as one keeping a large membership through its own diff, does not resend every member.
+        boolean keepMembers = body.userIds() == null || body.userIds().isNull();
         boolean newMembers = !membersBefore.containsAll(JsonArrayUtils.toLongList(body.userIds()))
                 || !Objects.equals(dynamicFilterBefore,
                         roleService.getById(id).map(Role::getDynamicFilter).orElse(null));
@@ -228,11 +231,13 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
         // trivially correct: no "what about old rows that should be
         // upgraded/downgraded" branches. The whole save is in one
         // @Transactional so external observers never see the empty state.
-        RoleGrantCeiling.withRoleCleared(id, () -> {
-            userRoleRelService.deleteByFilters(
-                    new Filters().eq(UserRoleRel::getRoleId, id));
-            writeManualUserRoleRels(id, body.userIds());
-        });
+        if (!keepMembers) {
+            RoleGrantCeiling.withRoleCleared(id, () -> {
+                userRoleRelService.deleteByFilters(
+                        new Filters().eq(UserRoleRel::getRoleId, id));
+                writeManualUserRoleRels(id, body.userIds());
+            });
+        }
         dynamicRoleSyncJob.syncRole(id);
         return ApiResponse.success();
     }

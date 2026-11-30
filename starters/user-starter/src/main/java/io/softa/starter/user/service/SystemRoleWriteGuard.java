@@ -21,8 +21,10 @@ import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.event.RoleGrantChangedEvent;
 
 /**
- * A built-in role's access is fixed: a role carrying a {@code code} cannot have its definition or its
- * grants written through the API. Assigning and unassigning users is the one change that stays open.
+ * A built-in role (one carrying a {@code code}) cannot have its definition or its grants written through the
+ * generic endpoints. Assigning and unassigning users stays open; where the application lets the built-in business
+ * roles' access be edited ({@code softa.user.role.builtin-grants-editable}), that edit goes through the role
+ * wizard, which {@code RoleServiceImpl} holds to what may change.
  *
  * <p>The grants are three ordinary models — {@code RoleNavigation} (which pages), {@code RoleDataScope}
  * (which rows), {@code RoleSensitiveFieldSet} (which fields unmasked) — plus {@code Role} itself. They

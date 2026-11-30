@@ -323,6 +323,19 @@ class RoleControllerTest {
     }
 
     @Test
+    void saveWizard_noMemberList_leavesTheMembersAsTheyAre() {
+        WizardSaveDTO body = new WizardSaveDTO(JSON.objectNode(), JSON.arrayNode(), null, null, null);
+
+        controller.saveWizard(500L, body);
+
+        // Only the access is rewritten: no member row is deleted or written, and the rule's members are
+        // still brought up to date.
+        verify(userRoleRelService, never()).deleteByFilters(any(Filters.class));
+        verify(userRoleRelService, never()).createList(any());
+        verify(dynamicRoleSyncJob).syncRole(500L);
+    }
+
+    @Test
     void saveWizard_emptyRoleNavigations_wipesButNoCreate() {
         WizardSaveDTO body = wizardBody(JSON.objectNode(), JSON.arrayNode(), arrOf(1L));
 
