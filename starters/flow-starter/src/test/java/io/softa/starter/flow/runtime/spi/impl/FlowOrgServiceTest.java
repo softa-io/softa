@@ -154,6 +154,18 @@ class FlowOrgServiceTest {
     }
 
     @Test
+    void aDisabledRoleMakesNoneOfItsHoldersAnApprover() {
+        row("Role", Map.of("id", 60L, "code", "MANAGER", "active", false));
+        row("UserRoleRel", Map.of("id", 3L, "userId", 1004L, "roleId", 60L));
+
+        assertEquals(List.of(), org.getUsersByRoleCodes(List.of("MANAGER")));
+        assertEquals(List.of(), org.getUsersByRoleIds(List.of(60L)));
+        // The enabled role beside it still finds its holders.
+        assertEquals(List.of(1004L, 1099L),
+                org.getUsersByRoleIds(List.of(50L, 60L)).stream().map(ApproverInfo::getUserId).toList());
+    }
+
+    @Test
     void usersLookedUpByIdAreNamedWhetherTheySignInOrNot() {
         accounts(Map.of(1002L, "Deactivated"));
 

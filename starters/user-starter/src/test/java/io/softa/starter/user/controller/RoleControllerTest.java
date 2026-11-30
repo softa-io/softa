@@ -115,7 +115,7 @@ class RoleControllerTest {
                 java.util.Set.of(), java.util.Set.of(), java.util.Set.of(), java.util.Map.of());
         when(roleGrantCeiling.roleGrants(5L)).thenReturn(roleBefore);
 
-        controller.saveWizard(5L, new WizardSaveDTO(roleUpdate, null, null, null, null));
+        controller.saveWizard(5L, new WizardSaveDTO(roleUpdate, null, JsonNodeFactory.instance.arrayNode(), null, null));
 
         // Judged against the caller's grants and the role as they were before the save rewrote the role.
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(roleGrantCeiling, roleDataScopeService);
@@ -320,6 +320,79 @@ class RoleControllerTest {
         // Wipe still happens (fresh start), no MANUAL rows to insert.
         verify(userRoleRelService).deleteByFilters(any(Filters.class));
         verify(userRoleRelService, never()).createList(any());
+    }
+
+    @Test
+    void enablingARole_isJudgedAsAnAssignment_andRefusedBeyondTheCaller() {
+        when(roleGrantCeiling.assignmentViolation(7L)).thenReturn(java.util.Optional.of("you do not have the page"));
+
+        assertThatThrownBy(() -> controller.setActive(7L, new io.softa.starter.user.dto.RoleActiveDTO(true)))
+                .isInstanceOf(io.softa.framework.base.exception.BusinessException.class)
+                .hasMessageContaining("You can only enable a role whose access you hold yourself");
+        verify(roleService, never()).updateOne(any(Role.class), anyBoolean());
+    }
+
+    @Test
+    void enablingARoleWithinTheCaller_isWritten() {
+        when(roleGrantCeiling.assignmentViolation(7L)).thenReturn(java.util.Optional.empty());
+        when(roleService.updateOne(any(Role.class), anyBoolean())).thenReturn(true);
+
+        controller.setActive(7L, new io.softa.starter.user.dto.RoleActiveDTO(true));
+
+        verify(roleService).updateOne(any(Role.class), eq(true));
+    }
+
+    @Test
+    void disablingARole_isNotJudged() {
+        when(roleService.updateOne(any(Role.class), anyBoolean())).thenReturn(true);
+
+        controller.setActive(7L, new io.softa.starter.user.dto.RoleActiveDTO(false));
+
+        verify(roleGrantCeiling, never()).assignmentViolation(any());
+        verify(roleService).updateOne(any(Role.class), eq(true));
+    }
+
+    @Test
+    void saveWizard_leavesOutWhatTheBodyDoesNotName() {
+        ObjectNode basics = JSON.objectNode();
+        basics.put("name", "Renamed");
+
+        controller.saveWizard(500L, new WizardSaveDTO(basics, null, null, null, null));
+
+        // Only the basics are written: no grant and no member is deleted or rewritten.
+        verify(roleNavigationService, never()).deleteByFilters(any(Filters.class));
+        verify(roleDataScopeService, never()).deleteByFilters(any(Filters.class));
+        verify(roleSensitiveFieldSetService, never()).deleteByFilters(any(Filters.class));
+        verify(userRoleRelService, never()).deleteByFilters(any(Filters.class));
+        verify(roleService).updateOne(any(Role.class), eq(true));
+        verify(dynamicRoleSyncJob).syncRole(500L);
+    }
+
+    @Test
+    void saveWizard_anEmptyListClearsThatPart() {
+        controller.saveWizard(500L, new WizardSaveDTO(JSON.objectNode(), JSON.arrayNode(), null, null, null));
+
+        verify(roleNavigationService).deleteByFilters(any(Filters.class));
+        verify(roleDataScopeService, never()).deleteByFilters(any(Filters.class));
+    }
+
+    @Test
+    void saveWizard_onABuiltinRole_isRefusedBeforeAnythingIsWritten() {
+        Role employee = new Role();
+        employee.setId(10L);
+        employee.setName("Employee");
+        employee.setCode("EMPLOYEE");
+        when(roleService.getById(10L)).thenReturn(java.util.Optional.of(employee));
+        ObjectNode statusOnly = JSON.objectNode();
+        statusOnly.put("active", true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.saveWizard(10L,
+                        new WizardSaveDTO(statusOnly, JSON.arrayNode(), JSON.arrayNode(), JSON.arrayNode(), null)))
+                .isInstanceOf(io.softa.framework.base.exception.BusinessException.class)
+                .hasMessageContaining("Cannot edit system role");
+        verify(roleService, never()).updateOne(any(Role.class), anyBoolean());
+        verify(roleNavigationService, never()).deleteByFilters(any(Filters.class));
+        verify(roleDataScopeService, never()).deleteByFilters(any(Filters.class));
     }
 
     @Test

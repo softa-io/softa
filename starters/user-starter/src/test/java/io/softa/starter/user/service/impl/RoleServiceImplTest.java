@@ -264,6 +264,81 @@ class RoleServiceImplTest {
                 .hasMessageContaining("Cannot edit system role");
     }
 
+    // ─── status: a built-in business role may be disabled and enabled ───
+
+    private Role employeeRole() {
+        Role role = new Role();
+        role.setId(10L);
+        role.setName("Employee");
+        role.setCode("EMPLOYEE");
+        role.setActive(true);
+        return role;
+    }
+
+    @Test
+    void aBuiltinBusinessRoleMayBeDisabledAndEnabled() {
+        doReturn(Optional.of(employeeRole())).when(svc).getById(10L);
+        Role off = new Role();
+        off.setId(10L);
+        off.setActive(false);
+        Role on = new Role();
+        on.setId(10L);
+        on.setActive(true);
+
+        assertThatCode(() -> svc.guardSystemMutation(off, true)).doesNotThrowAnyException();
+        assertThatCode(() -> svc.guardSystemMutation(on, true)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aStatusChangeWrittenAsAFullRowIsRefused() {
+        // Without ignoreNull the write would clear every field the patch leaves unset.
+        doReturn(Optional.of(employeeRole())).when(svc).getById(10L);
+        Role off = new Role();
+        off.setId(10L);
+        off.setActive(false);
+
+        assertThatThrownBy(() -> svc.guardSystemMutation(off, false))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Cannot edit system role");
+    }
+
+    @Test
+    void aStatusChangeCarryingAnythingElseIsRefused() {
+        doReturn(Optional.of(employeeRole())).when(svc).getById(10L);
+        Role patch = new Role();
+        patch.setId(10L);
+        patch.setActive(false);
+        patch.setName("Staff");
+
+        assertThatThrownBy(() -> svc.guardSystemMutation(patch, true))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Cannot edit system role");
+    }
+
+    @Test
+    void theAdministratorRolesCannotBeDisabled() {
+        doReturn(Optional.of(superAdminRole())).when(svc).getById(1L);
+        Role tenantAdmin = new Role();
+        tenantAdmin.setId(2L);
+        tenantAdmin.setName("Tenant Admin");
+        tenantAdmin.setCode(RoleConstant.CODE_TENANT_ADMIN);
+        tenantAdmin.setActive(true);
+        doReturn(Optional.of(tenantAdmin)).when(svc).getById(2L);
+        Role superOff = new Role();
+        superOff.setId(1L);
+        superOff.setActive(false);
+        Role tenantOff = new Role();
+        tenantOff.setId(2L);
+        tenantOff.setActive(false);
+
+        assertThatThrownBy(() -> svc.guardSystemMutation(superOff, true))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannot be disabled");
+        assertThatThrownBy(() -> svc.guardSystemMutation(tenantOff, true))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("cannot be disabled");
+    }
+
     // ─── cache eviction: Role write publishes a per-role event ───
 
     @Test
