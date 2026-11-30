@@ -6,7 +6,7 @@ import lombok.Getter;
 
 /**
  * Scope type for data-range filtering.
- * HR-relative types (SELF / DIRECT_REPORTS / DEPT_SUBTREE / MANAGED_DEPARTMENTS)
+ * HR-relative types (SELF / DIRECT_REPORTS / ALL_REPORTS / DEPT_SUBTREE / MANAGED_DEPARTMENTS)
  * resolve their anchor from the caller's own employee, read from the
  * request context ({@code ContextHolder.getContext().getEmpInfo()}); some also accept
  * an admin-fixed scopeExpr override (see each below). Pure users (no EmpInfo) degrade
@@ -34,6 +34,7 @@ public enum ScopeType {
     ALL("All", "No row restriction"),
     SELF("Self", "Only own record (uses employeeId)"),
     DIRECT_REPORTS("DirectReports", "Direct reports (uses employeeId as manager_id)"),
+    ALL_REPORTS("AllReports", "Everyone below the caller on the reporting line, at every level"),
     DEPT_SUBTREE("DeptSubtree", "Subtree of the caller's own department, or a specific department when scopeExpr.deptId is set"),
     MANAGED_DEPARTMENTS("ManagedDepartments", "Departments managed by user (scopeExpr.deptIds optional)"),
     CREATED_BY_SELF("CreatedBySelf", "Rows created by the current user (createdId = current user id; works for pure users too)"),
