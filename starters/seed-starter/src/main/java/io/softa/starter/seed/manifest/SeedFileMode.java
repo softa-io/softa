@@ -26,7 +26,7 @@ public enum SeedFileMode {
      * The file's rows win: it loads again, every row, whenever it changes — the fields it names are written again,
      * a seeded row deleted since is created again, and a seeded child it no longer lists is deleted. A field it no
      * longer names keeps its stored value, so a value to remove is written as null. A platform file's default; on a
-     * tenant file, only for rows nobody in a tenant edits, such as the built-in roles.
+     * tenant file, only for rows nobody in a tenant edits.
      */
     OVERWRITE("overwrite"),
 

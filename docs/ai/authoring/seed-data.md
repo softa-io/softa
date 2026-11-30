@@ -72,7 +72,8 @@ value in place.
   own once created, such as a default approval flow beside a tenant's own.
 - `mode: overwrite`, every platform file's default, makes a tenant file behave
   like a platform file: it runs again, every row, whenever it changes. Use it only
-  for rows nobody in a tenant edits, such as the built-in roles.
+  for rows nobody in a tenant edits. Not the built-in roles: a tenant edits their
+  access, so their seed runs once.
 - `mode: startup` (platform files only) marks the files the build owns: they load
   at startup, wherever new or changed, before the application takes traffic and
   before the in-memory permission and navigation snapshots are built from them,

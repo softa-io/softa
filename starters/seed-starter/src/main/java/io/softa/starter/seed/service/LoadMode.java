@@ -8,7 +8,7 @@ package io.softa.starter.seed.service;
  * since — and a file clears a field by naming it with null. The modes differ over whole rows.
  *
  * <p>Platform files always {@link #OVERWRITE}. A tenant file overwrites in the manifest's mode {@code overwrite} —
- * rows nobody in the tenant edits, such as the built-in roles — and when the platform admin reapplies it, and it
+ * rows nobody in the tenant edits — and when the platform admin reapplies it, and it
  * {@link #APPEND}s in mode {@code append}. Every other run of a tenant file, patch files included, is
  * {@link #ADDITIVE}: it runs once per tenant, and what the tenant changed afterwards is the tenant's.
  */
