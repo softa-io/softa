@@ -36,8 +36,7 @@ import tools.jackson.databind.JsonNode;
  *   <li>{@link #roleUpdate}       → {@code role} (basic columns + dynamicFilter)</li>
  *   <li>{@link #roleNavigations}  → {@code role_navigation} (replaces all rows for this role)</li>
  *   <li>{@link #userIds}          → {@code user_role_rel} with {@code source=MANUAL}
- *       (DYNAMIC rows are rebuilt by DynamicRoleSyncJob in the same tx); on an update, absent or
- *       null leaves the role's members as they are</li>
+ *       (DYNAMIC rows are rebuilt by DynamicRoleSyncJob in the same tx)</li>
  * </ul>
  */
 @Schema(description = "Wizard save body — Role basics + role_navigation (menu/permission) + role_data_scope + role_sensitive_field_set + manual member ids")
@@ -54,7 +53,7 @@ public record WizardSaveDTO(
         @Schema(description = "Sensitive field sets — role_sensitive_field_set grants: [\"<setId>\", ...], role-wide flat list (each set carries its own model). Replaces existing.")
         JsonNode roleSensitiveFieldSetIds,
 
-        @Schema(description = "User account ids to assign with source=MANUAL. On an update, an array replaces the role's members (the DYNAMIC ones are then rebuilt from its rule); absent or null leaves them as they are.")
+        @Schema(description = "User account ids to assign with source=MANUAL (replaces existing MANUAL rows; DYNAMIC rows untouched)")
         JsonNode userIds
 ) {
 }
