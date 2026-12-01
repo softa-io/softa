@@ -242,10 +242,10 @@ class OffBoardAndReviveTest {
         assertThat(named.getAllValues().get(0))
                 .extracting(UserAccount::getId, UserAccount::getNickname, UserAccount::getUsername)
                 .containsExactly(100L, "Ada Lovelace", "Ada Lovelace");
-        // No name on the record: the login identifier, as a new account gets.
+        // No name and no email on the record: the masked mobile, as a new account gets.
         assertThat(named.getAllValues().get(1))
                 .extracting(UserAccount::getNickname, UserAccount::getUsername)
-                .containsExactly("+8613811111111", "+8613811111111");
+                .containsExactly("+86 \u2022\u2022\u2022\u20221111", "+86 \u2022\u2022\u2022\u20221111");
     }
 
     @Test

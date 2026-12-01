@@ -143,7 +143,7 @@ class SecondTenantAccountTest {
      * it by its username. Only with no name does it fall back to the email, then the mobile.
      */
     @Test
-    void aNewAccountIsNamedAfterThePersonElseItsEmailElseItsMobile() {
+    void aNewAccountIsNamedAfterThePersonElseItsEmailElseItsMaskedMobile() {
         when(identityService.findByLoginIdentifier(any())).thenReturn(Optional.empty());
 
         inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, " Ada Lovelace "));
@@ -157,7 +157,17 @@ class SecondTenantAccountTest {
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple("Ada Lovelace", "Ada Lovelace"),
                         org.assertj.core.groups.Tuple.tuple(EMAIL, EMAIL),
-                        org.assertj.core.groups.Tuple.tuple(MOBILE, MOBILE));
+                        org.assertj.core.groups.Tuple.tuple("+65 \u2022\u2022\u2022\u20224567", "+65 \u2022\u2022\u2022\u20224567"));
+    }
+
+    @Test
+    void aMobileNameKeepsOnlyTheCallingCodeAndTheLastFourDigits() {
+        // The account's name is shown wherever the account is; a whole number there is a phone number
+        // handed to anyone who can see the account.
+        assertThat(UserAccountServiceImpl.maskedMobile("+6591234567")).isEqualTo("+65 \u2022\u2022\u2022\u20224567");
+        assertThat(UserAccountServiceImpl.maskedMobile("+64211022002")).isEqualTo("+64 \u2022\u2022\u2022\u20222002");
+        assertThat(UserAccountServiceImpl.maskedMobile("91234567")).isEqualTo("\u2022\u2022\u2022\u20224567");
+        assertThat(UserAccountServiceImpl.maskedMobile(" ")).isNull();
     }
 
     @Test

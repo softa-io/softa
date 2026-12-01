@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.softa.framework.base.utils.PhoneUtils;
 import io.softa.framework.base.config.SystemConfig;
 import io.softa.framework.base.constant.TimeConstant;
 import io.softa.framework.base.context.Context;
@@ -1579,15 +1580,33 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
 
     /**
      * What an account created for someone is called, as its username and its nickname: their name when
-     * the caller has one, else the email, else the mobile. The username is what the account list shows
-     * the account by; signing in does not read it (email login resolves the person by their login
-     * email), so naming the account after the person costs the login nothing.
+     * the caller has one, else the email, else the mobile masked to its calling code and last four digits
+     * ({@code +65 ••••4567}). The name is shown wherever the account is — the list, pickers, references —
+     * so a whole mobile there would hand anyone who can see the account a phone number. The username is
+     * what the account list shows the account by; signing in does not read it (email login resolves the
+     * person by their login email), so naming the account after the person costs the login nothing.
      */
     private static String invitedAccountName(String email, String mobile, String fullName) {
         if (StringUtils.isNotBlank(fullName)) {
             return fullName.trim();
         }
-        return StringUtils.isNotBlank(email) ? email : mobile;
+        return StringUtils.isNotBlank(email) ? email : maskedMobile(mobile);
+    }
+
+    /** {@code +65 ••••4567}: the calling code and the last four digits; null for no number. */
+    static String maskedMobile(String mobile) {
+        if (StringUtils.isBlank(mobile)) {
+            return null;
+        }
+        return PhoneUtils.split(mobile)
+                .map(parts -> "+" + parts.countryCode() + " " + MASK + lastFour(parts.nationalNumber()))
+                .orElseGet(() -> MASK + lastFour(mobile.replaceAll("\\D", "")));
+    }
+
+    private static final String MASK = "\u2022\u2022\u2022\u2022";
+
+    private static String lastFour(String digits) {
+        return digits.length() <= 4 ? digits : digits.substring(digits.length() - 4);
     }
 
     /**

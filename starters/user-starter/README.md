@@ -68,12 +68,13 @@ hops through `profileId` first.
 | `UserListViewPreference` | One person's arrangement of one list (see [List arrangements](#list-arrangements)) | `userId`, `viewStateKey`, `modelName`, `columns`, `exportFields`, `exportObjectFields`, `viewSettings` |
 
 Wherever another row references an account or a picker lists accounts, the account
-shows as `nickname / email / mobile` (`@Model(displayName)`): the person's name, then
-the work email and mobile that tell two people of one name apart; an empty one is left
-out, so a worker with no work email shows as name and mobile. Any of the three finds it
-in a search (`searchName`). Not the username: an account created for
-someone (`registerInvitedUser`) takes their name as its username as well as its
-nickname, falling back to the email, then the mobile, only when there is no name.
+shows as `nickname / email` (`@Model(displayName)`): the person's name, then the work
+email that tells two people of one name apart; an empty one is left out. Either one finds
+it in a search (`searchName`). The mobile is in neither: a picker would print the whole
+number, and a search by it would answer whose a number is to anyone who types one. Not the
+username: an account created for someone (`registerInvitedUser`) takes their name as its
+username as well as its nickname, falling back to the email, and only when there is neither
+to the mobile masked to its calling code and last four digits (`+65 ••••4567`).
 
 On the roster (`/UserAccount/searchPage`, `searchList`), where an HR deployment has an `Employee`
 model, a search also matches the account of an employee whose name or code contains the term — an

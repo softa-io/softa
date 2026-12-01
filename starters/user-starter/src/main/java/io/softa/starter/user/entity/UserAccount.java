@@ -27,17 +27,18 @@ import io.softa.starter.user.enums.AccountStatus;
 // roster scope applies to by-id reads and writes; copy is the one family the framework refuses on
 // its own once this is false.
 // displayName: the account as pickers and references show it — the person's name (nickname), then its
-// work email and mobile, which tell two people of one name apart; an empty one is left out. The mobile
-// is there for the worker with no work email, whom only the mobile tells apart. Not the username: an
-// account created for someone is named after them, so the username repeats the nickname and separates
-// nobody. searchName is the same three, so what is shown is what finds the account. Undeclared,
-// displayName fell back to the id, and every account picker listed bare numbers.
+// work email, which tells two people of one name apart; an empty one is left out. Not the username:
+// an account created for someone is named after them, so the username repeats the nickname and
+// separates nobody. Not the mobile: a picker would print the whole number, and searching by it would
+// answer whose a number is to anyone who types one. searchName is the same two, so what is shown is
+// what finds the account. Undeclared, displayName fell back to the id, and every account picker
+// listed bare numbers.
 @Model(
         idStrategy = IdStrategy.DISTRIBUTED_LONG,
         multiTenant = true,
         copyable = false,
-        displayName = {"nickname", "email", "mobile"},
-        searchName = {"nickname", "email", "mobile"},
+        displayName = {"nickname", "email"},
+        searchName = {"nickname", "email"},
         defaultOrder = {"nickname", "email"}
 )
 /**
