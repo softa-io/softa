@@ -166,6 +166,34 @@ class PasswordLockoutTest {
         verify(identityService, never()).recordPasswordFailure(any());
     }
 
+    /**
+     * A code refused before any code was compared — verification banned, none sent, none to match — changes
+     * nothing and can be repeated without end, so it is kept once with the platform; a wrong code is a guess,
+     * and each company the person works in is told of it. The guard says which by the exception it throws.
+     */
+    @Test
+    void aCodeRefusedUntried_isKeptOnce_aWrongOneIsToldToEachCompany() {
+        UserIdentity person = identity(null);
+        VerificationCodeGuard codeGuard = mock(VerificationCodeGuard.class);
+        ReflectionTestUtils.setField(loginService, "codeGuard", codeGuard);
+        when(identityService.findByLoginIdentifier(EMAIL)).thenReturn(Optional.of(person));
+        givenOneCompany();
+
+        BusinessException banned = new VerificationCodeGuard.UntriedRefusal("Too many attempts.");
+        banned.withErrorCode(AccountErrorCodes.CODE_BLOCKED);
+        org.mockito.Mockito.doThrow(banned).when(codeGuard).verify(EMAIL, "000000");
+        assertThatThrownBy(() -> loginService.authenticateByCode(EMAIL, "000000")).isSameAs(banned);
+        verify(history).recordUntried(eq(PROFILE), any(), any(), eq(AccountErrorCodes.CODE_BLOCKED));
+        verify(history, never()).record(eq(LoginEvent.LOGIN_FAILED), any(), any(), any(), any(), any(), any());
+
+        BusinessException wrong = AccountErrorCodes.refusal(AccountErrorCodes.CODE_INCORRECT, "Incorrect code.");
+        org.mockito.Mockito.doThrow(wrong).when(codeGuard).verify(EMAIL, "111111");
+        assertThatThrownBy(() -> loginService.authenticateByCode(EMAIL, "111111")).isSameAs(wrong);
+        verify(history).record(eq(LoginEvent.LOGIN_FAILED), eq(PROFILE), any(), any(), any(), any(),
+                eq(AccountErrorCodes.CODE_INCORRECT));
+        verify(history, times(1)).recordUntried(any(), any(), any(), any());
+    }
+
     @Test
     void aWrongPassword_isCounted_andASuccessfulOneClearsTheCount() {
         UserIdentity person = identity(null);
