@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -99,7 +100,8 @@ class ChangeMyPasswordLockTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"));
 
-        verify(history()).record(eq(LoginEvent.LOCKED), eq(PROFILE), eq(ACCOUNT), eq(1L), any(), any(), any());
+        // The person's lock, not this company's: named without a company, so it is told to every one they work in.
+        verify(history()).record(eq(LoginEvent.LOCKED), eq(PROFILE), isNull(), isNull(), any(), any(), any());
         verify(identityService, never()).setPassword(anyLong(), anyString());
     }
 

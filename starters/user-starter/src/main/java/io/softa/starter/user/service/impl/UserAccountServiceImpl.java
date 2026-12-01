@@ -1638,7 +1638,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         UserIdentity identity = identityService.requireIdentity(user);
         // The same lock and counter as signing in: a signed-in session is not a place to guess the
         // password without limit.
-        CurrentPasswordCheck.require(identityService, loginHistory, identity, user, currentPassword,
+        CurrentPasswordCheck.require(identityService, loginHistory, identity, currentPassword,
                 "Incorrect old password.");
         if (identityService.matchesPassword(identity, newPassword)) {
             throw new BusinessException("New password cannot be the same as the old password.");
