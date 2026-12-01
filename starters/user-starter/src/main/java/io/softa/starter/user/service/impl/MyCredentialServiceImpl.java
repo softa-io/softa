@@ -58,8 +58,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     /** Same template and copy as the login code: one code, one message, whichever screen asked. */
     private static final String TEMPLATE_CODE = "user.verification-code";
     /**
-     * The login mobile was changed by its owner after proving it with the password: told to the old
-     * number and to the enterprise emails. Variables {@code oldMobile} and {@code newMobile}, both in
+     * The login mobile was changed by its owner, whichever proof was given: told to the old number
+     * and to the enterprise emails. Variables {@code oldMobile} and {@code newMobile}, both in
      * full ("+86 13312345678").
      */
     static final String TEMPLATE_LOGIN_MOBILE_CHANGED = "user.login-mobile-changed";
