@@ -148,8 +148,9 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * user (+ profile)"; an admin then sends the set-password mail via the Invite action
      * (create/invite split, mirroring {@code AdminProvisioningService}).
      *
-     * <p>{@code email} / {@code mobile} / {@code nickname} are read from the row; username defaults
-     * to email‖mobile and status to INVITED (in {@code registerInvitedUser}). tenant_id is
+     * <p>{@code email} / {@code mobile} / {@code nickname} are read from the row; the username and
+     * nickname are the person's name, else the email, else the mobile masked to its calling code and
+     * last four digits, and the status is PENDING (in {@code registerInvitedUser}). tenant_id is
      * auto-stamped by that insert — for every caller, super-admin included — so a {@code tenantId} in
      * the row is ignored: this endpoint creates a user in the caller's own tenant. Provisioning
      * another tenant's first admin is a different operation with its own tenant argument
