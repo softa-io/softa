@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
@@ -134,11 +135,11 @@ class TenantMessageUsageServiceImplTest {
 
     @Test
     void firstSendInsertRaceRetriesAsAnUpdate() {
-        // Attempt 1: read empty → create collides (row appeared) → re-check sees
-        // the row → retry. Attempt 2: read the row → increment.
-        doReturn(Optional.empty(), Optional.of(row(1L, 1L)), Optional.of(row(1L, 1L)))
+        // Attempt 1: read empty → create collides (row appeared) → retry. Attempt 2: read the row →
+        // increment.
+        doReturn(Optional.empty(), Optional.of(row(1L, 1L)))
                 .when(service).searchOne(any(Filters.class));
-        doThrow(new RuntimeException("duplicate key")).when(service).createOne(any(TenantMessageUsage.class));
+        doThrow(new DuplicateKeyException("duplicate key")).when(service).createOne(any(TenantMessageUsage.class));
         doReturn(true).when(service).updateOne(any(TenantMessageUsage.class));
 
         service.consume("mail", 5L, 100L);
@@ -146,17 +147,50 @@ class TenantMessageUsageServiceImplTest {
         ArgumentCaptor<TenantMessageUsage> captor = ArgumentCaptor.forClass(TenantMessageUsage.class);
         verify(service).updateOne(captor.capture());
         Assertions.assertEquals(2L, captor.getValue().getMailUsed());
+        // No read after the failed insert: on PostgreSQL that transaction is aborted and any statement
+        // in it fails with 25P02, so the only reads are the two attempts' own.
+        verify(service, times(2)).searchOne(any(Filters.class));
+    }
+
+    @Test
+    void smsFirstSendLosingToTheMailOfTheSameNoticeIncrementsOnlySms() {
+        // One notice sends a mail and an SMS together; their lanes charge the same (tenant, month) row in
+        // parallel. The mail created December's row first, so the SMS's insert collides; its retry reads
+        // the mail's row and patches only the SMS columns.
+        TenantMessageUsage mailCreated = new TenantMessageUsage();
+        mailCreated.setId(900L);
+        mailCreated.setTenantId(5L);
+        mailCreated.setMailUsed(1L);
+        mailCreated.setSmsUsed(0L);
+        mailCreated.setVersion(1L);
+        doReturn(Optional.empty(), Optional.of(mailCreated))
+                .when(service).searchOne(any(Filters.class));
+        doThrow(new DuplicateKeyException("duplicate key")).when(service).createOne(any(TenantMessageUsage.class));
+        doReturn(true).when(service).updateOne(any(TenantMessageUsage.class));
+
+        service.consume("sms", 5L, 50L);
+
+        ArgumentCaptor<TenantMessageUsage> captor = ArgumentCaptor.forClass(TenantMessageUsage.class);
+        verify(service).updateOne(captor.capture());
+        TenantMessageUsage patch = captor.getValue();
+        Assertions.assertEquals(900L, patch.getId());
+        Assertions.assertEquals(1L, patch.getVersion());
+        Assertions.assertEquals(1L, patch.getSmsUsed());
+        Assertions.assertEquals(50L, patch.getSmsMonthlyLimit());
+        Assertions.assertNull(patch.getMailUsed());
+        Assertions.assertNull(patch.getMailMonthlyLimit());
     }
 
     @Test
     void unrelatedCreateFailurePropagates() {
-        // Create fails and the re-check still sees no row: not the insert race —
-        // the original failure surfaces instead of being retried away.
+        // Not a duplicate key: not the insert race — the original failure surfaces instead of being
+        // retried away, and the failed attempt reads nothing more.
         doReturn(Optional.empty()).when(service).searchOne(any(Filters.class));
         doThrow(new IllegalStateException("db down")).when(service).createOne(any(TenantMessageUsage.class));
 
         Assertions.assertThrows(IllegalStateException.class,
                 () -> service.consume("mail", 5L, 100L));
+        verify(service, times(1)).searchOne(any(Filters.class));
     }
 
     @Test

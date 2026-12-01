@@ -6,6 +6,7 @@ import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -98,15 +99,13 @@ public class TenantMessageUsageServiceImpl extends EntityServiceImpl<TenantMessa
                 try {
                     createOne(row);
                     return;
-                } catch (RuntimeException insertRace) {
-                    // Unique(tenantId, month): a concurrent first send created the
-                    // row between our read and insert. Only that exact race is
-                    // retryable — anything else propagates.
-                    if (searchOne(new Filters()
-                            .eq(TenantMessageUsage::getTenantId, tenantId)
-                            .eq(TenantMessageUsage::getMonth, month)).isEmpty()) {
-                        throw insertRace;
-                    }
+                } catch (DuplicateKeyException insertRace) {
+                    // Unique(tenantId, month): a concurrent first send of the month created the row
+                    // between our read and insert — the mail and SMS of one notice, sent together, are
+                    // charged to the same row in parallel lanes. Do not re-read here: on PostgreSQL the
+                    // failed insert has aborted this transaction, and any statement would fail with
+                    // 25P02. The next attempt's own transaction reads the row and increments it. Any
+                    // other failure propagates.
                     throw new VersionException("Lost the first-send insert race; retrying as an update.");
                 }
             }
