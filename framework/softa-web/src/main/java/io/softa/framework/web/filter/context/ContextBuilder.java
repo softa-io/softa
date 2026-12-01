@@ -84,22 +84,24 @@ public class ContextBuilder implements SmartInitializingSingleton {
     }
 
     /**
-     * End this session for an organisation that cannot be entered any more, and say so with a fresh
-     * sign-in token in {@code errorDetails.authToken}: the person is still who they were, and with it
-     * the client offers their other organisations instead of a login screen.
+     * End this session for an organisation that cannot be entered any more, and say so — with a fresh
+     * sign-in token in {@code errorDetails.authToken} while the session ended only moments ago: the
+     * person is still who they were, and with it the client offers their other organisations instead
+     * of a login screen. Later the answer still says why, without the token, and the person signs in
+     * again (see {@link SessionStore#ORG_UNAVAILABLE_REENTRY}).
      */
     private UserNotFoundException orgUnavailable(HttpServletRequest request, String sessionId,
                                                  SessionRecord session, String message) {
         this.revokeWithRequest(request, sessionId, SessionRevokeReason.ORG_UNAVAILABLE);
-        return this.orgUnavailableError(session, message);
+        return this.orgUnavailableError(sessionId, session, message);
     }
 
-    private UserNotFoundException orgUnavailableError(SessionRecord session, String message) {
+    private UserNotFoundException orgUnavailableError(String sessionId, SessionRecord session, String message) {
         UserNotFoundException e = new UserNotFoundException(message);
         e.withErrorCode(SessionErrorCodes.ORG_UNAVAILABLE);
         ReentryTokenIssuer issuer = reentryTokenIssuer == null ? null : reentryTokenIssuer.getIfAvailable();
-        String token = issuer == null || session.profileId() == null ? null
-                : issuer.issueReentryToken(session.profileId());
+        String token = issuer == null || session.profileId() == null || !sessionStore.reentryOpen(sessionId) ? null
+                : issuer.issueReentryToken(session.profileId(), session.issuedAt());
         if (token != null) {
             e.withErrorDetail("authToken", token);
         }
@@ -143,7 +145,7 @@ public class ContextBuilder implements SmartInitializingSingleton {
             // answer the same, so the client does not act on an expiry it was never told about.
             SessionRecord ended = sessionStore.endedForUnavailableOrg(sessionId)
                     .orElseThrow(() -> sessionExpired("Invalid session ID"));
-            throw this.orgUnavailableError(ended, "Organisation unavailable; session already terminated.");
+            throw this.orgUnavailableError(sessionId, ended, "Organisation unavailable; session already terminated.");
         }
         // A session works only for the kind of client it was issued to: a Web session presented
         // with the APP's headers, or an APP session without them, is refused. Not ended — whoever

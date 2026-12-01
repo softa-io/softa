@@ -1,5 +1,7 @@
 package io.softa.starter.user.service.impl;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -712,14 +714,30 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * able to pick a company and get a session.
      */
     private String issuePreAuthToken(Long profileId) {
+        return this.issuePreAuthToken(profileId, System.currentTimeMillis());
+    }
+
+    /** @param authenticatedAtMillis when the person proved who they are — what a credential change voids it from */
+    private String issuePreAuthToken(Long profileId, long authenticatedAtMillis) {
         String token = RandomUtils.randomString(PREAUTH_TOKEN_BYTES);
-        cacheService.save(preAuthKey(token), profileId + ":" + System.currentTimeMillis(), PREAUTH_TTL_SECONDS);
+        // Two times, for two questions: a credential change voids the token from when the person authenticated;
+        // its lifetime runs from when it was minted. A re-entry token is authenticated at its session's issue,
+        // hours or days before it is minted.
+        cacheService.save(preAuthKey(token),
+                profileId + ":" + authenticatedAtMillis + ":" + System.currentTimeMillis(), PREAUTH_TTL_SECONDS);
         return token;
     }
 
     @Override
-    public String issueReentryToken(Long profileId) {
-        return profileId == null ? null : this.issuePreAuthToken(profileId);
+    public String issueReentryToken(Long profileId, LocalDateTime authenticatedAt) {
+        if (profileId == null) {
+            return null;
+        }
+        // Sessions are dated in the server's own zone (LocalDateTime.now()); an unknown date is the
+        // epoch, which any recorded credential change is after.
+        long at = authenticatedAt == null ? 0L
+                : authenticatedAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        return this.issuePreAuthToken(profileId, at);
     }
 
     /** The person a live pre-auth token stands for, or a refusal if it expired / never existed. */
@@ -750,7 +768,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         try {
             return step.apply(profileId);
         } catch (RuntimeException e) {
-            long left = PREAUTH_TTL_SECONDS - (System.currentTimeMillis() - issuedAtOf(value)) / 1000;
+            long left = PREAUTH_TTL_SECONDS - (System.currentTimeMillis() - mintedAtOf(value)) / 1000;
             if (left > 0) {
                 cacheService.save(preAuthKey(authToken), value, (int) left);
             }
@@ -764,12 +782,22 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             return null;
         }
         Long profileId = Long.valueOf(value.split(":", 2)[0]);
-        return sessionService.credentialsChangedSince(profileId, issuedAtOf(value)) ? null : profileId;
+        return sessionService.credentialsChangedSince(profileId, authenticatedAtOf(value)) ? null : profileId;
     }
 
-    private static long issuedAtOf(String value) {
-        String[] parts = value.split(":", 2);
+    /** When the person behind a token value authenticated: what a credential change voids it from. */
+    static long authenticatedAtOf(String value) {
+        String[] parts = value.split(":", 3);
         return parts.length > 1 ? Long.parseLong(parts[1]) : 0L;
+    }
+
+    /**
+     * When a token value was minted: what its lifetime runs from. A value written before the two times were kept
+     * apart ("profileId:authenticatedAt") was minted when its person authenticated.
+     */
+    static long mintedAtOf(String value) {
+        String[] parts = value.split(":", 3);
+        return parts.length > 2 ? Long.parseLong(parts[2]) : authenticatedAtOf(value);
     }
 
     private static BusinessException preAuthExpired() {
