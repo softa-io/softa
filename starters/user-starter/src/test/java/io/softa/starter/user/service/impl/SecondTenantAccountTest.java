@@ -18,6 +18,7 @@ import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserProfileService;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -135,6 +136,38 @@ class SecondTenantAccountTest {
 
         verify(accountService).createOne(org.mockito.ArgumentMatchers
                 .argThat((UserAccount a) -> "Typed Name".equals(a.getNickname())));
+    }
+
+    /**
+     * The account is called by the person's name, username as well as nickname — the account list shows
+     * it by its username. Only with no name does it fall back to the email, then the mobile.
+     */
+    @Test
+    void aNewAccountIsNamedAfterThePersonElseItsEmailElseItsMaskedMobile() {
+        when(identityService.findByLoginIdentifier(any())).thenReturn(Optional.empty());
+
+        inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, " Ada Lovelace "));
+        inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, " "));
+        inThisTenant(() -> accountService.registerInvitedUser(null, MOBILE, null));
+
+        org.mockito.ArgumentCaptor<UserAccount> created = org.mockito.ArgumentCaptor.forClass(UserAccount.class);
+        verify(accountService, org.mockito.Mockito.times(3)).createOne(created.capture());
+        assertThat(created.getAllValues())
+                .extracting(UserAccount::getUsername, UserAccount::getNickname)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("Ada Lovelace", "Ada Lovelace"),
+                        org.assertj.core.groups.Tuple.tuple(EMAIL, EMAIL),
+                        org.assertj.core.groups.Tuple.tuple("+65 \u2022\u2022\u2022\u20224567", "+65 \u2022\u2022\u2022\u20224567"));
+    }
+
+    @Test
+    void aMobileNameKeepsOnlyTheCallingCodeAndTheLastFourDigits() {
+        // The account's name is shown wherever the account is; a whole number there is a phone number
+        // handed to anyone who can see the account.
+        assertThat(UserAccountServiceImpl.maskedMobile("+6591234567")).isEqualTo("+65 \u2022\u2022\u2022\u20224567");
+        assertThat(UserAccountServiceImpl.maskedMobile("+64211022002")).isEqualTo("+64 \u2022\u2022\u2022\u20222002");
+        assertThat(UserAccountServiceImpl.maskedMobile("91234567")).isEqualTo("\u2022\u2022\u2022\u20224567");
+        assertThat(UserAccountServiceImpl.maskedMobile(" ")).isNull();
     }
 
     @Test

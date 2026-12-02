@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.softa.framework.base.utils.PhoneUtils;
 import io.softa.framework.base.config.SystemConfig;
 import io.softa.framework.base.constant.TimeConstant;
 import io.softa.framework.base.context.Context;
@@ -398,12 +399,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         UserProfileDTO profileInfo = new UserProfileDTO();
         accountInfo.setEmail(email);
         accountInfo.setMobile(mobile);
-        // Username = email if present, else mobile (mirrors registerNewUser)
-        String identifier = StringUtils.isNotBlank(email) ? email : mobile;
-        accountInfo.setUsername(identifier);
-        // Display name: caller-supplied fullName (e.g. an employee's real name) when present,
-        // else fall back to the login identifier so account/profile display is never blank.
-        String displayName = StringUtils.isNotBlank(fullName) ? fullName : identifier;
+        // Username and nickname alike: the caller-supplied name (e.g. an employee's real name) when
+        // there is one, else the login identifier, so the account is never shown blank.
+        String displayName = invitedAccountName(email, mobile, fullName);
+        accountInfo.setUsername(displayName);
         accountInfo.setNickname(displayName);
         profileInfo.setFullName(displayName);
 
@@ -1562,21 +1561,52 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     }
 
     /**
-     * Name a revived membership the way a new one is named: nickname = the employee's name (else the login
-     * identifier), username = the email (else the mobile). Reviving clears both, since the previous
-     * stint's may not be the new one's; without them the join page has no name to show.
+     * Name a revived membership the way a new one is named: username and nickname = the employee's name,
+     * else the login identifier. Reviving clears both, since the previous stint's may not be the new
+     * one's; without them the join page has no name to show.
      */
     @SkipPermissionCheck
     @Override
     @CrossTenant
     @Transactional
     public void nameRevivedAccount(Long accountId, String email, String mobile, String fullName) {
-        String identifier = StringUtils.isNotBlank(email) ? email : mobile;
+        String name = invitedAccountName(email, mobile, fullName);
         UserAccount named = new UserAccount();
         named.setId(accountId);
-        named.setUsername(identifier);
-        named.setNickname(StringUtils.isNotBlank(fullName) ? fullName : identifier);
+        named.setUsername(name);
+        named.setNickname(name);
         this.updateOne(named);
+    }
+
+    /**
+     * What an account created for someone is called, as its username and its nickname: their name when
+     * the caller has one, else the email, else the mobile masked to its calling code and last four digits
+     * ({@code +65 ••••4567}). The name is shown wherever the account is — the list, pickers, references —
+     * so a whole mobile there would hand anyone who can see the account a phone number. The username is
+     * what the account list shows the account by; signing in does not read it (email login resolves the
+     * person by their login email), so naming the account after the person costs the login nothing.
+     */
+    private static String invitedAccountName(String email, String mobile, String fullName) {
+        if (StringUtils.isNotBlank(fullName)) {
+            return fullName.trim();
+        }
+        return StringUtils.isNotBlank(email) ? email : maskedMobile(mobile);
+    }
+
+    /** {@code +65 ••••4567}: the calling code and the last four digits; null for no number. */
+    static String maskedMobile(String mobile) {
+        if (StringUtils.isBlank(mobile)) {
+            return null;
+        }
+        return PhoneUtils.split(mobile)
+                .map(parts -> "+" + parts.countryCode() + " " + MASK + lastFour(parts.nationalNumber()))
+                .orElseGet(() -> MASK + lastFour(mobile.replaceAll("\\D", "")));
+    }
+
+    private static final String MASK = "\u2022\u2022\u2022\u2022";
+
+    private static String lastFour(String digits) {
+        return digits.length() <= 4 ? digits : digits.substring(digits.length() - 4);
     }
 
     /**
