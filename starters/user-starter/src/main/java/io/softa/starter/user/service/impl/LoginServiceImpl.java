@@ -624,7 +624,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (failures < WARN_FROM_FAILURE) {
             return AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_INCORRECT, refusal);
         }
-        long left = UserIdentityService.FAILURES_BEFORE_LOCK - failures;
+        // An int, not a long: errorDetails is serialized as it is, and a Long goes out as a JSON string, which a
+        // client reading remainingAttempts as a number cannot read.
+        int left = (int) (UserIdentityService.FAILURES_BEFORE_LOCK - failures);
         BusinessException e = AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_INCORRECT,
                 refusal + " " + left + (left == 1 ? " attempt" : " attempts")
                         + " left before password login locks for " + LOCK_MINUTES + " minutes.");
