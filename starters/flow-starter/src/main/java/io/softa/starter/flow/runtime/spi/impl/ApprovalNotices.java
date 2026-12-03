@@ -80,6 +80,16 @@ final class ApprovalNotices {
         };
     }
 
+    /**
+     * What a title says before its subject: "Pending approval" of "Pending approval: {0}". The push puts it on top
+     * and the subject under it, since a phone's lock screen shows one line of title.
+     */
+    static String headingOf(String titleTemplate) {
+        String suffix = ": {0}";
+        return titleTemplate.endsWith(suffix) ? titleTemplate.substring(0, titleTemplate.length() - suffix.length())
+                : titleTemplate;
+    }
+
     /** What the instance is called in a message: its title, else its flow's name. */
     static String subjectOf(FlowExecutionState state) {
         if (StringUtils.hasText(state.getTitle())) {

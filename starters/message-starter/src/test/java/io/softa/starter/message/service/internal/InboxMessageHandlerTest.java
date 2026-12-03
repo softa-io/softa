@@ -46,6 +46,8 @@ class InboxMessageHandlerTest {
         first.setSourceModel("Order");
         first.setSourceId("9");
         first.setPush(true);
+        first.setPushTitle("Pending");
+        first.setPushBody("First, in short");
 
         Context context = new Context();
         context.setTenantId(5L);
@@ -55,10 +57,10 @@ class InboxMessageHandlerTest {
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(List.of(
                 new InboxNotificationsCreated.Created(81L, 5L, NotificationType.WORKFLOW, "Order", "9", 10L, "First",
-                        "A", true),
+                        "A", true, "Pending", "First, in short"),
                 // Not asked for, not pushed.
                 new InboxNotificationsCreated.Created(82L, 5L, NotificationType.SYSTEM, null, null, 20L, "Second",
-                        "B", false)),
+                        "B", false, null, null)),
                 captor.getValue().items());
     }
 

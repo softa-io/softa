@@ -45,4 +45,16 @@ public class SendInboxDTO {
      */
     @Schema(description = "Also push it to the recipient's APP devices; defaults to false")
     private Boolean push;
+
+    /**
+     * What the push says on top, when it is worded apart from the message: a phone's lock screen shows one line of
+     * title, so a title that carries its subject is cut there. Not stored; the push takes {@code title} when unset.
+     */
+    @Size(max = 200)
+    @Schema(description = "Optional title of the push, when it differs from the message's; defaults to title")
+    private String pushTitle;
+
+    /** What the push says under its title, when it is worded apart from the message. Not stored; defaults to content. */
+    @Schema(description = "Optional body of the push, when it differs from the message's; defaults to content")
+    private String pushBody;
 }

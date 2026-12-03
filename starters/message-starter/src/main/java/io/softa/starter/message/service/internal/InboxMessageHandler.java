@@ -55,7 +55,8 @@ final class InboxMessageHandler {
             items.add(new InboxNotificationsCreated.Created(ids.get(i), tenantId,
                     message.getNotificationType() != null ? message.getNotificationType() : NotificationType.SYSTEM,
                     message.getSourceModel(), message.getSourceId(), message.getRecipientId(), fit(message.getTitle().strip()),
-                    message.getContent(), Boolean.TRUE.equals(message.getPush())));
+                    message.getContent(), Boolean.TRUE.equals(message.getPush()), message.getPushTitle(),
+                    message.getPushBody()));
         }
         eventPublisher.publishEvent(new InboxNotificationsCreated(List.copyOf(items)));
     }
