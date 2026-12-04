@@ -7,15 +7,14 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
-
 import org.mockito.MockedStatic;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.changelog.message.dto.ChangeLog;
-import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.enums.AccessType;
+import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.PermissionService;
 
 import static org.assertj.core.api.Assertions.assertThat;
