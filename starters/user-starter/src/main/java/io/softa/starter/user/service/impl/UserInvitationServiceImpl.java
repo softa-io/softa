@@ -108,6 +108,12 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     }
 
     /**
+     * Statuses of a membership the person has accepted: joining is what moves an account onto one
+     * of them, and nothing moves it back onto the invitation axis.
+     */
+    static final Set<AccountStatus> JOINED = Set.of(AccountStatus.ACTIVE, AccountStatus.LOCKED, AccountStatus.FROZEN);
+
+    /**
      * Advance the account's status for an outgoing invitation, returning whether it changed
      * (so the caller only writes when there is something to write).
      *
@@ -115,18 +121,17 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * does, and it is what advances {@code PENDING → INVITED}. {@code confirmJoin} then flips
      * {@code INVITED → ACTIVE}, giving the three-state axis the account list renders.
      *
-     * <p>The gate is "has no password yet", not "is PENDING", for two reasons:
-     * an account already sitting on {@code INVITED} must stay invitable (re-sending the link
-     * is the normal remedy for a lost or expired mail) yet needs no write; and one that
-     * already has a password ({@code ACTIVE} / {@code LOCKED} / …) is left untouched —
-     * re-inviting must never demote a working account.
+     * <p>Only a PENDING account moves. One already on {@code INVITED} must stay invitable
+     * (re-sending the link is the normal remedy for a lost or expired mail) yet needs no write;
+     * one the person has joined ({@code ACTIVE} / {@code LOCKED} / {@code FROZEN}) is left
+     * untouched — re-inviting must never demote a working account.
      *
-     * <p>{@code hasPassword} arrives as a parameter rather than being read off the account:
-     * credentials live on {@link io.softa.starter.user.entity.UserIdentity}, resolved through
-     * the person, and this method stays static so the axis is testable without wiring beans.
+     * <p>Read off the account, never off the person behind it. The person's password says whether
+     * they have joined SOME company; a person who works elsewhere already has one, and judging by it
+     * left this company's invitation on PENDING — "not contacted" in the list after it went out.
      */
-    static boolean applyInviteTransition(UserAccount account, boolean hasPassword) {
-        if (hasPassword || account.getStatus() == AccountStatus.INVITED) {
+    static boolean applyInviteTransition(UserAccount account) {
+        if (account.getStatus() != AccountStatus.PENDING) {
             return false;
         }
         account.setStatus(AccountStatus.INVITED);
@@ -161,15 +166,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                     "This user has no work email or work mobile — add a contact method before inviting.");
         }
         // Create→invite is decoupled: creating a user contacts nobody — this explicit Invite does,
-        // and it is what advances PENDING → INVITED. "Has this person set a password yet?" — read
-        // from the person's credentials when the account is linked. An account with no profile link
-        // is broken legacy/partial data (it already cannot log in); treat it as password-less so an
-        // invite still marks it INVITED and sends the set-password link, rather than throwing
-        // requireIdentity's "not linked to a person" and dead-ending the one operation that could
-        // recover it.
-        boolean hasPassword = account.getProfileId() != null
-                && StringUtils.isNotBlank(identityService.requireIdentity(account).getPassword());
-        if (applyInviteTransition(account, hasPassword)) {
+        // and it is what advances PENDING → INVITED.
+        if (applyInviteTransition(account)) {
             accountService.updateOne(account);
         }
         issue(account, InvitationPurpose.INVITE, invitedBy, null, null, requireDelivery);
@@ -279,11 +277,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         Assert.notNull(userId, "userId is required");
         UserAccount account = accountService.getById(userId)
                 .orElseThrow(() -> new BusinessException("User not found."));
-        // Credentials live on the person; an account with no profile link cannot have joined, so
-        // treat it as password-less — revoke stays applicable rather than throwing on broken data.
-        boolean hasPassword = account.getProfileId() != null
-                && StringUtils.isNotBlank(identityService.requireIdentity(account).getPassword());
-        boolean statusChanged = applyRevokeTransition(account, hasPassword);
+        boolean statusChanged = applyRevokeTransition(account);
         // Kill the live link regardless of the status write: revoking an account already sitting
         // on PENDING (a stray token from an earlier cycle) still has to invalidate that token —
         // gating the revoke on the status change would leave it working.
@@ -396,19 +390,16 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     /**
      * Move the account back for a withdrawn invitation, returning whether it changed.
      *
-     * <p>Refuses outright once the account has a password: the person has already joined, and
-     * "revoking" them would strand a working account in a pre-activation state nothing can move
-     * forward. Ending an existing membership is off-boarding — a different action with different
-     * obligations (release the work-email binding).
-     *
-     * <p>{@code hasPassword} is passed in rather than read off the account: credentials live on the
-     * person's {@link io.softa.starter.user.entity.UserIdentity} now, and keeping this static leaves
-     * the axis unit-testable without wiring beans.
+     * <p>Refuses outright once the person has joined this company: "revoking" them would strand a
+     * working account in a pre-activation state nothing can move forward. Ending an existing
+     * membership is off-boarding — a different action with different obligations (release the
+     * work-email binding). Judged by the account, as {@link #applyInviteTransition} is: a person who
+     * joined another company has not joined this one.
      *
      * @throws BusinessException when the account has already been activated
      */
-    static boolean applyRevokeTransition(UserAccount account, boolean hasPassword) {
-        if (hasPassword) {
+    static boolean applyRevokeTransition(UserAccount account) {
+        if (JOINED.contains(account.getStatus())) {
             throw new BusinessException("This user has already joined — revoke does not apply.");
         }
         if (account.getStatus() != AccountStatus.INVITED) {

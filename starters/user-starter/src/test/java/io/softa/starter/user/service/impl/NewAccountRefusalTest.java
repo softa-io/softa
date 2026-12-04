@@ -237,7 +237,9 @@ class NewAccountRefusalTest {
         assertThat(refusalInThisTenant(EMAIL, MOBILE)).isNull();
         inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, "Bea"));
 
-        verify(profileService).linkAccountToPerson(1L, SOMEBODY_ELSE);
+        // Named, not linked: the hire is bound at /join to whoever verifies the number.
+        verify(profileService, times(0)).linkAccountToPerson(anyLong(), anyLong());
+        verify(profileService, times(0)).registerUserProfile(anyLong(), any(UserProfileDTO.class));
     }
 
     @Test
