@@ -231,16 +231,21 @@ jobs:
       # 5. Build & Deploy (from current branch: main or release/*)
       # ──────────────────────────────────────────────────────────
       # -T 1C: modules build in parallel along the reactor graph, one thread per core.
+      # No coverage: nothing here reads the JaCoCo report, and with its agent the tests
+      # take about 45% more CPU. Javadoc is built only when Central gets the release —
+      # its deploy below reuses it; GitHub Packages leaves javadoc out.
       - name: Build & verify
         shell: bash
         run: |
-          mvn -B -ntp -T 1C -DskipTests=false verify
+          mvn -B -ntp -T 1C -DskipTests=false -Djacoco.skip=true \
+            -Dmaven.javadoc.skip=${{ inputs.skip_central == true }} \
+            verify
 
       # Central first: its bundle is validated as a whole before anything is
       # published, so a failure here leaves both registries untouched.
       # Single-threaded on purpose: the plugin bundles and uploads at the last
       # publishable module in reactor order, and under -T modules finish in no fixed order.
-      # Tests already ran above, so neither the test sources nor coverage are rebuilt.
+      # Tests already ran above, so the test sources are not rebuilt, and coverage stays off.
       # skip_central exists only on manual runs; tag and release runs read it as
       # empty and always publish to Central.
       - name: Deploy to Maven Central (Central Portal)
