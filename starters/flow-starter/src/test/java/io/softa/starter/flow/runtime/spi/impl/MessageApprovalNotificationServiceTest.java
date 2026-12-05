@@ -94,6 +94,9 @@ class MessageApprovalNotificationServiceTest {
         assertEquals("FlowInstance", sent.getFirst().getSourceModel());
         assertEquals("i1", sent.getFirst().getSourceId());
         assertEquals(Boolean.TRUE, sent.getFirst().getPush(), "an approval's messages go to the phones too");
+        // A lock screen shows one line of title: what happened on top, what it is about under it.
+        assertEquals("Pending approval", sent.getFirst().getPushTitle());
+        assertEquals("Leave of Alice", sent.getFirst().getPushBody());
     }
 
     @Test
@@ -197,6 +200,8 @@ class MessageApprovalNotificationServiceTest {
         assertEquals(1001L, sent.getRecipientId());
         assertEquals("Rejected: Leave of Alice", sent.getTitle());
         assertEquals("busy week", sent.getContent());
+        assertEquals("Rejected", sent.getPushTitle());
+        assertEquals("Leave of Alice · busy week", sent.getPushBody(), "the subject, then the reason");
     }
 
     @Test

@@ -28,8 +28,21 @@ public record InboxNotificationsCreated(List<Created> items) {
      * @param title       its title
      * @param content     its content
      * @param push        whether its sender asked for it to be pushed to the recipient's devices
+     * @param pushTitle   what the push says on top, when its sender worded it apart from the title; may be null
+     * @param pushBody    what the push says under it, when its sender worded it apart from the content; may be null
      */
     public record Created(Long id, Long tenantId, NotificationType type, String sourceModel, String sourceId,
-                          Long recipientId, String title, String content, boolean push) {
+                          Long recipientId, String title, String content, boolean push, String pushTitle,
+                          String pushBody) {
+
+        /** The push's title: its own wording, else the message's title. */
+        public String pushTitleOrTitle() {
+            return pushTitle != null && !pushTitle.isBlank() ? pushTitle : title;
+        }
+
+        /** The push's body: its own wording, else the message's content. */
+        public String pushBodyOrContent() {
+            return pushBody != null && !pushBody.isBlank() ? pushBody : content;
+        }
     }
 }
