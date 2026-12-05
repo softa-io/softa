@@ -497,9 +497,13 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 throw incorrectCode();
             }
         } catch (BusinessException e) {
-            history.record(LoginEvent.LOGIN_FAILED, profileId, null, null, channel, method,
-                    identity == null ? AccountErrorCodes.ACCOUNT_NOT_FOUND
-                            : StringUtils.defaultString(e.getErrorCode(), e.getMessage()));
+            String reason = identity == null ? AccountErrorCodes.ACCOUNT_NOT_FOUND
+                    : StringUtils.defaultString(e.getErrorCode(), e.getMessage());
+            if (VerificationCodeGuard.refusedUntried(e)) {
+                history.recordUntried(profileId, channel, method, reason);
+            } else {
+                history.record(LoginEvent.LOGIN_FAILED, profileId, null, null, channel, method, reason);
+            }
             throw e;
         }
         // A lock refuses the PASSWORD only; a code still signs the person in, and into every
