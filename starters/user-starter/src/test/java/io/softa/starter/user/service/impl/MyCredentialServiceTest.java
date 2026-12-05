@@ -238,7 +238,7 @@ class MyCredentialServiceTest {
         assertThatThrownBy(() -> signedIn(() -> service.verifyCurrentForMobile("password", null, "wrong")))
                 .satisfies(e -> {
                     assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-                    assertThat(((BusinessException) e).getErrorDetails()).containsEntry("remainingAttempts", 2L);
+                    assertThat(((BusinessException) e).getErrorDetails()).containsEntry("remainingAttempts", 2);
                 });
     }
 
