@@ -224,8 +224,9 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             // lifts the lock exactly as a forgot-password reset does.
             identityService.setPassword(identity.getId(), newPassword);
             if (wasLocked) {
-                history.record(LoginEvent.UNLOCKED, held.profileId(), account.getId(), account.getTenantId(),
-                        null, null, null);
+                // The lock lifted is the person's, as a forgot-password reset lifts it: told to every company
+                // they work in, not only to this one.
+                history.record(LoginEvent.UNLOCKED, held.profileId(), null, null, null, null, null);
             }
             securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED, this.source(), account, null));
             this.signOutOtherDevicesAfterCommit(account.getProfileId());
@@ -239,7 +240,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         // Counted before the proof is checked: a failed try is a try too.
         this.withinDailyLimit(dailyKey("verify", account.getProfileId()), DAILY_VERIFY_LIMIT);
         if ("password".equalsIgnoreCase(method)) {
-            this.checkPassword(identity, account, password);
+            this.checkPassword(identity, password);
         } else if ("code".equalsIgnoreCase(method)) {
             codeGuard.verify(this.loginMobileOf(identity), code);
         } else {
@@ -442,8 +443,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
      * The password as proof, on the same terms as signing in: refused while locked, a wrong one
      * counts toward the lock, and the warning names the attempts left as it nears.
      */
-    private void checkPassword(UserIdentity identity, UserAccount account, String password) {
-        CurrentPasswordCheck.require(identityService, history, identity, account, password,
+    private void checkPassword(UserIdentity identity, String password) {
+        CurrentPasswordCheck.require(identityService, history, identity, password,
                 "Incorrect account or password.");
     }
 
