@@ -124,12 +124,14 @@ public final class InFileReferences {
             return;
         }
         // Loops first, so the rows naming a row on one are refused by the pass below like any other.
+        // Only rows that can reach a loop are searched.
         Map<Map<String, Object>, List<Reference>> outgoing = outgoing(references);
+        Set<Map<String, Object>> loopFree = loopFree(outgoing);
         for (Reference reference : references) {
-            if (failed(reference.row())) {
+            if (failed(reference.row()) || loopFree.contains(reference.row())) {
                 continue;
             }
-            List<Reference> loop = loopFrom(reference, outgoing);
+            List<Reference> loop = loopFrom(reference, outgoing, loopFree);
             if (loop != null) {
                 String path = loop.stream().map(Reference::keyText).collect(Collectors.joining(" → "));
                 String reason = reference.label() + " forms a loop within this file: "
@@ -229,11 +231,48 @@ public final class InFileReferences {
     }
 
     /**
+     * The rows from which no loop can be reached, peeled off inwards from the rows that name nobody in
+     * the file: a row joins once every row it names has. None of them needs searching for a loop, and a
+     * search never needs to step onto one, since no path from it leads back. Searching every row instead
+     * would walk a chain to its end once per row on it — quadratic in a chain as deep as the file.
+     */
+    private static Set<Map<String, Object>> loopFree(Map<Map<String, Object>, List<Reference>> outgoing) {
+        Map<Map<String, Object>, List<Reference>> incoming = new IdentityHashMap<>();
+        // How many of each row's references still point at a row not known to be loop-free.
+        Map<Map<String, Object>, Integer> waiting = new IdentityHashMap<>();
+        for (Map.Entry<Map<String, Object>, List<Reference>> entry : outgoing.entrySet()) {
+            waiting.put(entry.getKey(), entry.getValue().size());
+            for (Reference reference : entry.getValue()) {
+                incoming.computeIfAbsent(reference.target(), ignored -> new ArrayList<>()).add(reference);
+            }
+        }
+        Set<Map<String, Object>> loopFree = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Map<String, Object>> ready = new ArrayDeque<>();
+        for (Map<String, Object> target : incoming.keySet()) {
+            if (!outgoing.containsKey(target)) {
+                loopFree.add(target);
+                ready.add(target);
+            }
+        }
+        while (!ready.isEmpty()) {
+            for (Reference reference : incoming.getOrDefault(ready.poll(), List.of())) {
+                if (waiting.merge(reference.row(), -1, Integer::sum) == 0) {
+                    loopFree.add(reference.row());
+                    ready.add(reference.row());
+                }
+            }
+        }
+        return loopFree;
+    }
+
+    /**
      * The references round a loop that {@code start} lies on, starting with it, or null when it lies on
      * none. Iterative for the same reason as {@link #depthOf}: depth-first along the references, with
-     * the path and each row's next reference to try kept on explicit stacks.
+     * the path and each row's next reference to try kept on explicit stacks. Rows in {@code loopFree}
+     * are not entered.
      */
-    private static List<Reference> loopFrom(Reference start, Map<Map<String, Object>, List<Reference>> outgoing) {
+    private static List<Reference> loopFrom(Reference start, Map<Map<String, Object>, List<Reference>> outgoing,
+                                            Set<Map<String, Object>> loopFree) {
         Map<String, Object> origin = start.row();
         Deque<Reference> path = new ArrayDeque<>();
         Deque<Iterator<Reference>> choices = new ArrayDeque<>();
@@ -262,7 +301,8 @@ public final class InFileReferences {
                 loop.add(step);
                 return loop;
             }
-            if (onPath.contains(step.target()) || deadEnds.contains(step.target())) {
+            if (onPath.contains(step.target()) || deadEnds.contains(step.target())
+                    || loopFree.contains(step.target())) {
                 continue;
             }
             path.push(step);

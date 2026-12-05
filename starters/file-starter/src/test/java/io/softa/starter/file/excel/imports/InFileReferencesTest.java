@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.constant.FileConstant;
@@ -89,9 +90,11 @@ class InFileReferencesTest {
     }
 
     @Test
+    @Timeout(10)
     void aChainAsDeepAsTheFileMakesItDoesNotOverflowTheStack() {
         // Recursion turned a long chain into a StackOverflowError that failed the whole import with no
-        // row to blame. Listed bottom up, so every row has to wait for the one after it.
+        // row to blame. Listed bottom up, so every row has to wait for the one after it. Searching every
+        // row of it for a loop walked the chain to its end once per row: over a minute on CI, hence the timeout.
         int length = 20_000;
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int i = 0; i < length; i++) {
