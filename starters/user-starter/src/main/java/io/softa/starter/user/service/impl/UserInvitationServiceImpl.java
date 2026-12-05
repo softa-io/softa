@@ -58,7 +58,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     private static final int MAX_REASON_LENGTH = 500;
     /** The invitation's template code, in both channels — same message, different transport: a tenant
      *  template ({@code MailTemplate}, each tenant's own copy, the platform tenant's included) and the
-     *  platform's one {@code SmsTemplate}. Both are seeded by the host app. */
+     *  platform's {@code SmsTemplate}, a row per country. Both are seeded by the host app. */
     private static final String TEMPLATE_INVITE = "user.invitation";
     /** Mail only, and a platform template ({@code PlatformMailTemplate}). A password reset starts from the
      *  login screen by typing an email, so the address is known and an SMS counterpart would add cost

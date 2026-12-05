@@ -8,6 +8,11 @@ import lombok.Getter;
 
 /**
  * Supported SMS provider types.
+ * <p>
+ * {@code registeredTemplatesOnly} marks a provider that sends only templates registered with it,
+ * by the id it issued, and is given the variables rather than the rendered text: Aliyun Mainland
+ * and Tencent Cloud. Routing skips such a provider for a template row that has no registered
+ * template id for it; every other provider sends the rendered text.
  */
 @Getter
 @AllArgsConstructor
@@ -25,12 +30,12 @@ public enum SmsProvider {
     SINCH("Sinch"),
     @OptionItem(label = "Aliyun Mainland",
             description = "Alibaba Cloud SMS (SendSms): templates approved with Aliyun, for Chinese mainland numbers")
-    ALIYUN("Aliyun"),
+    ALIYUN("Aliyun", true),
     @OptionItem(label = "Aliyun Global",
             description = "Alibaba Cloud Global SMS (SendMessageToGlobe): plain text, outside the Chinese mainland")
     ALIYUN_GLOBAL("AliyunGlobal"),
     @OptionItem(description = "Tencent Cloud SMS")
-    TENCENT("Tencent"),
+    TENCENT("Tencent", true),
     @OptionItem(label = "ClickSend", description = "ClickSend SMS API")
     CLICKSEND("ClickSend"),
     @OptionItem(label = "BytePlus", description = "BytePlus Messaging SMS API")
@@ -40,4 +45,11 @@ public enum SmsProvider {
 
     @JsonValue
     private final String code;
+
+    /** Sends only templates registered with the provider (by their id), never the rendered text. */
+    private final boolean registeredTemplatesOnly;
+
+    SmsProvider(String code) {
+        this(code, false);
+    }
 }

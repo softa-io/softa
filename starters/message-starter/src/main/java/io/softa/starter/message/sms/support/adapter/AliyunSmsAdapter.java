@@ -16,7 +16,8 @@ import io.softa.starter.message.sms.enums.SmsProvider;
 /**
  * SMS adapter for Alibaba Cloud SMS in the Chinese mainland ({@code SendSms}, version 2017-05-25),
  * shown as "Aliyun Mainland". It sends a template approved with Aliyun, filled with the variables by
- * name, so a softa template needs a provider binding naming the Aliyun template code and signature.
+ * name, so a softa template row needs a registered template id for the Aliyun account (its
+ * {@code registeredTemplates}), and the account's config carries the signature as its Sender ID.
  * Numbers outside the mainland go to {@link AliyunGlobalSmsAdapter}.
  * <p>
  * Signed with the V3 algorithm ({@link AliyunAcs3Signer}); every parameter travels in the query.

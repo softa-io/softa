@@ -37,9 +37,9 @@ import io.softa.starter.message.sms.support.adapter.SmsProviderAdapter;
  * the provider, and route every failure through {@link SendFailureHandler}.
  * <p>
  * The delivery loop claims a record (PENDING / RETRY → SENDING) before handing it here. The first
- * attempt <b>prepares</b> it — renders the template unless the caller sent text, routes the number to
- * a provider by its country and the template's provider bindings, and charges the monthly quota, last
- * — and writes the result back; retries replay the same provider, sign name and template parameters,
+ * attempt <b>prepares</b> it — renders the template's row for the number's country unless the caller
+ * sent text, routes the number to the first of its country's providers that can send it, and charges
+ * the monthly quota, last — and writes the result back; retries replay the same provider, sign name and template parameters,
  * so a provider failure never switches providers. Whatever stops preparation (no provider for the
  * country, a missing template, the quota used up) fails the record with a marker code and an ERROR
  * log instead of an exception at the caller.
@@ -116,10 +116,19 @@ public class SmsDeliveryProcessor {
 
     /** Fix on {@code record} what the first attempt decides: the content and the provider route. */
     private SmsProviderConfig prepare(SmsSendRecord record) {
+        if (!StringUtils.hasText(record.getRegionCode())) {
+            // Accepted before the record carried its country: the number says it.
+            try {
+                record.setRegionCode(dispatcher.resolveRegion(record.getPhoneNumber()));
+            } catch (BusinessException e) {
+                throw new SendRejection(ErrorClassifier.CONFIG_NOT_RESOLVABLE, e.getMessage());
+            }
+        }
+        // The row of the template for the number's country; a country without one is not sent it.
         SmsTemplate template = null;
         if (StringUtils.hasText(record.getTemplateCode())) {
             try {
-                template = templateService.resolve(record.getTemplateCode());
+                template = templateService.resolve(record.getTemplateCode(), record.getRegionCode());
             } catch (BusinessException e) {
                 throw new SendRejection(ErrorClassifier.TEMPLATE_NOT_RESOLVABLE, e.getMessage());
             }
@@ -147,8 +156,7 @@ public class SmsDeliveryProcessor {
         SmsRoutingPlanner.Plan plan;
         try {
             plan = routingPlanner.plan(new SmsRoutingPlanner.RoutingRequest(record.getPhoneNumber(),
-                    record.getProviderConfigId(), record.getTemplateCode(), record.getExternalTemplateId(),
-                    record.getSignName(), template));
+                    record.getProviderConfigId(), record.getExternalTemplateId(), record.getSignName(), template));
         } catch (BusinessException e) {
             throw new SendRejection(ErrorClassifier.CONFIG_NOT_RESOLVABLE, e.getMessage());
         }
@@ -267,7 +275,7 @@ public class SmsDeliveryProcessor {
                 ? null : JsonUtils.jsonNodeToMap(record.getTemplateVariables()));
         dto.setProviderConfigId(record.getProviderConfigId());
         // Retry fidelity: replay the exact signName / externalTemplateId fixed when
-        // the record was prepared, not whatever the binding currently says.
+        // the record was prepared, not whatever the template row or the Sender ID say now.
         dto.setSignName(record.getSignName());
         dto.setExternalTemplateId(record.getExternalTemplateId());
         dto.setCategory(record.getCategory());

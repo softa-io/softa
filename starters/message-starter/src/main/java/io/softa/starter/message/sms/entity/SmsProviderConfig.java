@@ -86,7 +86,8 @@ public class SmsProviderConfig extends AuditableModel {
 
     @Field(label = "Sender ID", length = 50,
             description = "Alphanumeric sender ID such as a brand name (alternative to a sender number); "
-                    + "some countries require it to be registered first (Singapore: SSIR)")
+                    + "some countries require it to be registered first (Singapore: SSIR). Aliyun Mainland and "
+                    + "Tencent Cloud: the approved signature (sign name) sent with each registered template.")
     private String senderId;
 
     @Field(description = "Max SMS per minute (null = unlimited)")

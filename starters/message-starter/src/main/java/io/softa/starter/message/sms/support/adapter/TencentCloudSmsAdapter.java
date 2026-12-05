@@ -32,8 +32,9 @@ import io.softa.starter.message.sms.enums.SmsProvider;
  *   <li>{@code apiKey} &rarr; Tencent Cloud SecretId</li>
  *   <li>{@code apiSecret} &rarr; Tencent Cloud SecretKey</li>
  *   <li>{@code extConfig} &rarr; JSON: {@code {"sdkAppId": "1400xxx", "region": "ap-guangzhou"}}</li>
- *   <li>{@code signName} parameter &rarr; SMS SignName</li>
- *   <li>{@code externalTemplateId} parameter &rarr; TemplateId (required)</li>
+ *   <li>{@code signName} parameter &rarr; SMS SignName (routing fills in the config's Sender ID)</li>
+ *   <li>{@code externalTemplateId} parameter &rarr; TemplateId (required; routing fills in the template
+ *       row's registered template id for this provider)</li>
  *   <li>{@code templateVariables} parameter &rarr; TemplateParamSet (values converted to string array)</li>
  * </ul>
  *

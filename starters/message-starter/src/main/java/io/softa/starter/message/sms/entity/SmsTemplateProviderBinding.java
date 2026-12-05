@@ -10,30 +10,29 @@ import io.softa.framework.orm.annotation.Model;
 import io.softa.framework.orm.entity.AuditableModel;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.enums.IdStrategy;
-import io.softa.starter.referencedata.entity.CountryRegion;
+import io.softa.framework.orm.enums.OnDelete;
 
 /**
- * Binds an {@link SmsTemplate} to a specific {@link SmsProviderConfig} with
- * provider-specific overrides (external template ID, sign name) and an ordering
- * for template-aware provider selection.
+ * The id a provider that sends only templates registered with it (Aliyun Mainland, Tencent Cloud —
+ * {@link io.softa.starter.message.sms.enums.SmsProvider#isRegisteredTemplatesOnly()}) issued for one
+ * {@link SmsTemplate} row's text. Edited as that row's {@code registeredTemplates}.
  * <p>
- * Bindings are resolved after country routing: the recipient's phone number
- * first yields eligible providers, then this table supplies the
- * provider-specific external template id / sign name for the selected provider.
- * {@link #regionCode} is optional; blank means a generic binding for all
- * regions served by that provider, while a concrete ISO country code overrides
- * the generic binding for that region.
+ * One row of a template is one country's text, and each such provider registers it under its own id,
+ * so a row has one binding per provider: with both registered, a country can move from one provider to
+ * the other by reordering its routes, or send some templates through each. Bindings do not choose the
+ * provider — the country's routes do, in order; routing only skips a registered-templates provider that
+ * has no binding for the row. The signature such a provider sends with the id is its config's
+ * {@code senderId}.
  * <p>
- * Platform-owned, like the templates and providers it joins: the table is not
- * multi-tenant and has no tenant column.
+ * Platform-owned, like the templates and providers it joins: the table is not multi-tenant and has no
+ * tenant column.
  */
 @Data
 @Model(label = "SMS Template Provider Binding", idStrategy = IdStrategy.DISTRIBUTED_LONG,
         activeControl = true,
-        defaultOrder = {"templateId", "priority"})
-@Index(indexName = "idx_template_priority", fields = {"templateId", "priority"})
-@Index(indexName = "uk_sms_tmpl_provider_region", fields = {"templateId", "providerConfigId", "regionCode"}, unique = true)
-@Index(indexName = "idx_template_region", fields = {"templateId", "regionCode"})
+        defaultOrder = {"templateId", "providerConfigId"})
+@Index(indexName = "uk_sms_tmpl_provider", fields = {"templateId", "providerConfigId"}, unique = true,
+        message = "This row already has a registered template id for this provider.")
 @EqualsAndHashCode(callSuper = true)
 public class SmsTemplateProviderBinding extends AuditableModel {
 
@@ -43,31 +42,27 @@ public class SmsTemplateProviderBinding extends AuditableModel {
     @Field(label = "ID")
     private Long id;
 
-    @Field(label = "Template ID", required = true, description = "FK → sms_template.id")
+    // onDelete = CASCADE: a registered id belongs to its template row's text.
+    @Field(label = "Template", required = true, fieldType = FieldType.MANY_TO_ONE,
+            relatedModel = SmsTemplate.class, onDelete = OnDelete.CASCADE,
+            description = "The template row, one country's text, this id was registered for")
     private Long templateId;
 
+    // onDelete = CASCADE: the id was issued by that provider account and means nothing without it.
     @Field(label = "Provider", required = true, fieldType = FieldType.MANY_TO_ONE,
-            relatedModel = SmsProviderConfig.class, description = "The provider this binding applies to")
+            relatedModel = SmsProviderConfig.class, onDelete = OnDelete.CASCADE,
+            description = "Aliyun Mainland or Tencent Cloud: the provider that issued the id")
     private Long providerConfigId;
 
-    @Field(fieldType = FieldType.MANY_TO_ONE, relatedModel = CountryRegion.class,
-            description = "Optional ISO 3166-1 alpha-2 region override. Blank = generic binding for this provider.")
-    private String regionCode;
-
-    @Field(label = "External Template ID", length = 100, description = "Pre-registered template ID for providers that require it (e.g. Aliyun SMS_12345678)")
+    @Field(label = "Registered Template ID", required = true, length = 100,
+            description = "The id the provider issued for the row's text, e.g. Aliyun SMS_12345678, Tencent 1234567. "
+                    + "Register the row's content as it is: the provider fills the same variables into its copy.")
     private String externalTemplateId;
 
-    @Field(length = 50, description = "SMS signature for this provider (e.g. Chinese providers require a sign name)")
-    private String signName;
-
-    @Field(description = "Template-aware provider selection priority (lower = preferred)")
-    private Integer priority;
-
     /**
-     * Framework active control: reads are auto-filtered to {@code active = true},
-     * so a disabled row is retired from every list and every resolution without
-     * being deleted (rows referenced by send records stay intact). Filter on
-     * {@code active} explicitly to see disabled rows.
+     * Framework active control: reads are auto-filtered to {@code active = true}, so a disabled binding
+     * stops routing this row to its provider without deleting it — the way to send a row through the
+     * next route instead.
      */
     @Field(renamedFrom = "isEnabled")
     private Boolean active;

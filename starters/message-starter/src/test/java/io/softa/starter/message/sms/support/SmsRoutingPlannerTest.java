@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.softa.framework.base.exception.BusinessException;
-import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.message.sms.entity.SmsProviderConfig;
 import io.softa.starter.message.sms.entity.SmsTemplate;
 import io.softa.starter.message.sms.entity.SmsTemplateProviderBinding;
@@ -15,7 +14,14 @@ import io.softa.starter.message.sms.service.SmsTemplateProviderBindingService;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/**
+ * The country's routes decide the provider, in order; the first that can send the message is used. A
+ * provider that sends only templates registered with it (Aliyun Mainland, Tencent Cloud) can send a
+ * template row only with a registered id for it — the caller's, else the row's — and is skipped without.
+ */
 class SmsRoutingPlannerTest {
+
+    private static final String CN_NUMBER = "+8613800138000";
 
     private SmsRoutingPlanner planner;
     private SmsProviderDispatcher dispatcher;
@@ -29,138 +35,158 @@ class SmsRoutingPlannerTest {
     }
 
     @Test
-    void templatePlanIntersectsCountryEligibleProvidersWithBindings() {
-        SendSmsDTO dto = templateDto("+8613800138000");
-        SmsProviderConfig twilio = provider(1L, SmsProvider.TWILIO);
-        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN);
-        SmsTemplate template = template(10L);
+    void aTextProviderFirstInTheRoutesIsUsedEvenWhenTheRowHasRegisteredIds() {
+        SmsProviderConfig twilio = provider(1L, SmsProvider.TWILIO, "BRAND");
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Acme");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(twilio, aliyun));
+        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(binding(2L, "SMS_1")));
 
-        when(dispatcher.resolveRegion("+8613800138000")).thenReturn("CN");
-        when(dispatcher.resolveProviders("+8613800138000")).thenReturn(List.of(twilio, aliyun));
-        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(
-                binding(10L, 1L, "", "tw_generic", "Twilio", 10),
-                binding(11L, 2L, "CN", "ali_cn", "Aliyun", 1)));
+        SmsRoutingPlanner.Plan plan = planner.plan(request(null, null, null, template(10L)));
 
-        SmsRoutingPlanner.Plan plan = planner.plan(routingRequest(dto, template));
+        assertEquals(1L, plan.providerConfig().getId());
+        assertNull(plan.externalTemplateId());
+        // A text provider's sender comes from its config when the adapter sends; no sign name here.
+        assertNull(plan.signName());
+    }
+
+    @Test
+    void aRegisteredTemplatesProviderSendsTheRowsIdUnderTheConfigsSenderId() {
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Acme");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(aliyun));
+        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(binding(2L, "SMS_1")));
+
+        SmsRoutingPlanner.Plan plan = planner.plan(request(null, null, null, template(10L)));
 
         assertEquals(2L, plan.providerConfig().getId());
-        assertEquals("ali_cn", plan.externalTemplateId());
-        assertEquals("Aliyun", plan.signName());
-        assertEquals("CN", plan.regionCode());
+        assertEquals("SMS_1", plan.externalTemplateId());
+        assertEquals("Acme", plan.signName());
     }
 
     @Test
-    void regionSpecificBindingWinsOverGenericForSameProvider() {
-        SendSmsDTO dto = templateDto("+8613800138000");
-        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN);
-        SmsTemplate template = template(10L);
+    void aRegisteredTemplatesProviderWithoutTheRowsIdIsSkippedForTheNextRoute() {
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Acme");
+        SmsProviderConfig tencent = provider(3L, SmsProvider.TENCENT, "Acme");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(aliyun, tencent));
+        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(binding(3L, "1234567")));
 
-        when(dispatcher.resolveRegion("+8613800138000")).thenReturn("CN");
-        when(dispatcher.resolveProviders("+8613800138000")).thenReturn(List.of(aliyun));
-        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(
-                binding(10L, 2L, "", "generic", "Generic", 0),
-                binding(11L, 2L, "CN", "cn_specific", "CN", 50)));
+        SmsRoutingPlanner.Plan plan = planner.plan(request(null, null, null, template(10L)));
 
-        SmsRoutingPlanner.Plan plan = planner.plan(routingRequest(dto, template));
-
-        assertEquals("cn_specific", plan.externalTemplateId());
-        assertEquals("CN", plan.signName());
+        assertEquals(3L, plan.providerConfig().getId());
+        assertEquals("1234567", plan.externalTemplateId());
     }
 
     @Test
-    void noBindingsUsesFirstEligibleProviderAndDtoOverrides() {
-        SendSmsDTO dto = templateDto("+14155550100");
-        SmsProviderConfig twilio = provider(1L, SmsProvider.TWILIO);
-        SmsTemplate template = template(10L);
+    void withIdsForBothTheRouteOrderDecides() {
+        SmsProviderConfig tencent = provider(3L, SmsProvider.TENCENT, "Acme");
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Acme");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(tencent, aliyun));
+        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(binding(2L, "SMS_1"), binding(3L, "1234567")));
 
-        when(dispatcher.resolveRegion("+14155550100")).thenReturn("US");
-        when(dispatcher.resolveProviders("+14155550100")).thenReturn(List.of(twilio));
+        SmsRoutingPlanner.Plan plan = planner.plan(request(null, null, null, template(10L)));
+
+        assertEquals(3L, plan.providerConfig().getId());
+        assertEquals("1234567", plan.externalTemplateId());
+    }
+
+    @Test
+    void noRouteCanSendTheRow_failsNamingTheTemplateTheCountryAndTheProviders() {
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Aliyun CN");
+        SmsProviderConfig tencent = provider(3L, SmsProvider.TENCENT, "Tencent CN");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(aliyun, tencent));
         when(bindingService.findByTemplateId(10L)).thenReturn(List.of());
 
-        SmsRoutingPlanner.Plan plan = planner.plan(routingRequest(dto, template));
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planner.plan(request(null, null, null, template(10L))));
 
-        assertEquals(1L, plan.providerConfig().getId());
-        assertEquals("dtoTpl", plan.externalTemplateId());
-        assertEquals("dtoSign", plan.signName());
+        assertTrue(e.getMessage().contains("'user.verification-code' (CN)"), e.getMessage());
+        assertTrue(e.getMessage().contains("Aliyun CN #2 or Tencent CN #3"), e.getMessage());
     }
 
     @Test
-    void bindingConfiguredButNoneEligibleThrows() {
-        SendSmsDTO dto = templateDto("+14155550100");
-        SmsProviderConfig twilio = provider(1L, SmsProvider.TWILIO);
-        SmsTemplate template = template(10L);
+    void theCallersIdAndSignNameWinOverTheRowsAndTheConfigs() {
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Acme");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(aliyun));
+        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(binding(2L, "SMS_1")));
 
-        when(dispatcher.resolveRegion("+14155550100")).thenReturn("US");
-        when(dispatcher.resolveProviders("+14155550100")).thenReturn(List.of(twilio));
-        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(
-                binding(10L, 2L, "US", "other", "Other", 1)));
+        SmsRoutingPlanner.Plan plan = planner.plan(request(null, "SMS_CALLER", "Caller Sign", template(10L)));
 
-        assertThrows(BusinessException.class, () -> planner.plan(routingRequest(dto, template)));
+        assertEquals("SMS_CALLER", plan.externalTemplateId());
+        assertEquals("Caller Sign", plan.signName());
     }
 
     @Test
-    void directPlanUsesPhoneNumberFromRequest() {
-        SendSmsDTO dto = new SendSmsDTO();
-        dto.setPhoneNumber("+14155550100");
-        dto.setExternalTemplateId("directTpl");
-        dto.setSignName("directSign");
-        SmsProviderConfig twilio = provider(1L, SmsProvider.TWILIO);
+    void aPinnedProviderIsTheOnlyCandidate() {
+        SmsProviderConfig tencent = provider(3L, SmsProvider.TENCENT, "Acme");
+        when(dispatcher.resolveProviderById(3L)).thenReturn(tencent);
+        when(bindingService.findByTemplateId(10L)).thenReturn(List.of(binding(3L, "1234567")));
 
-        when(dispatcher.resolveRegion("+14155550100")).thenReturn("US");
-        when(dispatcher.resolveProviders("+14155550100")).thenReturn(List.of(twilio));
+        SmsRoutingPlanner.Plan plan = planner.plan(request(3L, null, null, template(10L)));
 
-        SmsRoutingPlanner.Plan plan = planner.plan(routingRequest(dto, null));
+        assertEquals(3L, plan.providerConfig().getId());
+        assertEquals("1234567", plan.externalTemplateId());
+        verify(dispatcher, never()).resolveProviders(any());
+    }
+
+    @Test
+    void textWithoutATemplateGoesToTheFirstRouteWithTheCallersValues() {
+        SmsProviderConfig twilio = provider(1L, SmsProvider.TWILIO, "BRAND");
+        when(dispatcher.resolveProviders("+15551234567")).thenReturn(List.of(twilio));
+
+        SmsRoutingPlanner.Plan plan = planner.plan(new SmsRoutingPlanner.RoutingRequest(
+                "+15551234567", null, "ext-1", "sign-1", null));
 
         assertEquals(1L, plan.providerConfig().getId());
-        assertEquals("directTpl", plan.externalTemplateId());
-        assertEquals("directSign", plan.signName());
-        assertEquals("US", plan.regionCode());
+        assertEquals("ext-1", plan.externalTemplateId());
+        assertEquals("sign-1", plan.signName());
         verifyNoInteractions(bindingService);
     }
 
-    private static SendSmsDTO templateDto(String phoneNumber) {
-        SendSmsDTO dto = new SendSmsDTO();
-        dto.setPhoneNumber(phoneNumber);
-        dto.setTemplateCode("VERIFY");
-        dto.setExternalTemplateId("dtoTpl");
-        dto.setSignName("dtoSign");
-        return dto;
+    @Test
+    void textWithoutATemplateOrAnIdCannotGoToARegisteredTemplatesProvider() {
+        SmsProviderConfig aliyun = provider(2L, SmsProvider.ALIYUN, "Aliyun CN");
+        when(dispatcher.resolveProviders(CN_NUMBER)).thenReturn(List.of(aliyun));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planner.plan(request(null, null, null, null)));
+
+        assertTrue(e.getMessage().contains("Aliyun CN #2"), e.getMessage());
+        assertTrue(e.getMessage().contains("externalTemplateId"), e.getMessage());
     }
 
-    private static SmsRoutingPlanner.RoutingRequest routingRequest(
-            SendSmsDTO dto, SmsTemplate template) {
-        return new SmsRoutingPlanner.RoutingRequest(
-                dto.getPhoneNumber(), dto.getProviderConfigId(), dto.getTemplateCode(),
-                dto.getExternalTemplateId(), dto.getSignName(), template);
+    @Test
+    void missingPhoneNumberIsRejected() {
+        assertThrows(BusinessException.class,
+                () -> planner.plan(new SmsRoutingPlanner.RoutingRequest(null, null, null, null, null)));
+    }
+
+    private static SmsRoutingPlanner.RoutingRequest request(Long providerConfigId, String externalTemplateId,
+                                                            String signName, SmsTemplate template) {
+        return new SmsRoutingPlanner.RoutingRequest(CN_NUMBER, providerConfigId, externalTemplateId, signName, template);
     }
 
     private static SmsTemplate template(Long id) {
         SmsTemplate template = new SmsTemplate();
         template.setId(id);
-        template.setCode("VERIFY");
-        template.setContent("Your code is {{ code }}");
+        template.setCode("user.verification-code");
+        template.setRegionCode("CN");
         return template;
     }
 
-    private static SmsProviderConfig provider(Long id, SmsProvider type) {
+    private static SmsProviderConfig provider(Long id, SmsProvider type, String name) {
         SmsProviderConfig config = new SmsProviderConfig();
         config.setId(id);
         config.setProviderType(type);
+        config.setName(name);
+        config.setSenderId(name);
         config.setActive(true);
         return config;
     }
 
-    private static SmsTemplateProviderBinding binding(Long id, Long providerId, String region,
-                                                      String externalTemplateId, String signName,
-                                                      int priority) {
+    private static SmsTemplateProviderBinding binding(Long providerConfigId, String externalTemplateId) {
         SmsTemplateProviderBinding binding = new SmsTemplateProviderBinding();
-        binding.setId(id);
         binding.setTemplateId(10L);
-        binding.setProviderConfigId(providerId);
-        binding.setRegionCode(region);
+        binding.setProviderConfigId(providerConfigId);
         binding.setExternalTemplateId(externalTemplateId);
-        binding.setSignName(signName);
-        binding.setPriority(priority);
         binding.setActive(true);
         return binding;
     }
