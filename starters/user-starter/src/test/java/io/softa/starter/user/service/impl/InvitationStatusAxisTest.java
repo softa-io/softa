@@ -19,9 +19,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>PENDING (created, never contacted) → INVITED when the invitation goes out;</li>
  *   <li>INVITED stays INVITED and reports "no change" — re-inviting is the normal
  *       remedy for a lost or expired mail, and must not rewrite the row;</li>
- *   <li>an account that already has a password is NEVER demoted — re-inviting a
+ *   <li>an account the person has joined is NEVER demoted — re-inviting a
  *       working ACTIVE account only re-sends a link.</li>
  * </ul>
+ *
+ * <p>Judged by the account alone. The person behind it may already have a password from another
+ * company; that says nothing about this one.
  */
 class InvitationStatusAxisTest {
 
@@ -37,7 +40,7 @@ class InvitationStatusAxisTest {
     void pendingAccount_isFlippedToInvited_andReportsAWrite() {
         UserAccount pending = account(AccountStatus.PENDING);
 
-        boolean changed = UserInvitationServiceImpl.applyInviteTransition(pending, false);
+        boolean changed = UserInvitationServiceImpl.applyInviteTransition(pending);
 
         assertThat(changed).isTrue();
         assertThat(pending.getStatus()).isEqualTo(AccountStatus.INVITED);
@@ -47,7 +50,7 @@ class InvitationStatusAxisTest {
     void alreadyInvited_staysInvited_andReportsNoWrite() {
         UserAccount invited = account(AccountStatus.INVITED);
 
-        boolean changed = UserInvitationServiceImpl.applyInviteTransition(invited, false);
+        boolean changed = UserInvitationServiceImpl.applyInviteTransition(invited);
 
         // Re-inviting re-sends the link; the row is already right, so no write.
         assertThat(changed).isFalse();
@@ -55,25 +58,33 @@ class InvitationStatusAxisTest {
     }
 
     @Test
-    void activeAccountWithPassword_isNeverDemoted() {
+    void activeAccount_isNeverDemoted() {
         UserAccount active = account(AccountStatus.ACTIVE);
 
-        boolean changed = UserInvitationServiceImpl.applyInviteTransition(active, true);
+        boolean changed = UserInvitationServiceImpl.applyInviteTransition(active);
 
         assertThat(changed).isFalse();
         assertThat(active.getStatus()).isEqualTo(AccountStatus.ACTIVE);
     }
 
     @Test
-    void lockedAccountWithPassword_isNeverDemoted() {
-        // The guard is "has a password", not "is ACTIVE" — a locked or frozen
+    void lockedAccount_isNeverDemoted() {
+        // The guard is "is PENDING", not "is not ACTIVE" — a locked or frozen
         // account must not be silently reopened into the invitation flow either.
         UserAccount locked = account(AccountStatus.LOCKED);
 
-        boolean changed = UserInvitationServiceImpl.applyInviteTransition(locked, true);
+        boolean changed = UserInvitationServiceImpl.applyInviteTransition(locked);
 
         assertThat(changed).isFalse();
         assertThat(locked.getStatus()).isEqualTo(AccountStatus.LOCKED);
+    }
+
+    @Test
+    void deactivatedAccount_isNotReopenedByAnInvite() {
+        UserAccount closed = account(AccountStatus.DEACTIVATED);
+
+        assertThat(UserInvitationServiceImpl.applyInviteTransition(closed)).isFalse();
+        assertThat(closed.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
     }
 
     // ── revoke:Invited → Pending,旧链作废(PRD D3 / W4)──────────────
@@ -82,7 +93,7 @@ class InvitationStatusAxisTest {
     void revokingAnInvitation_returnsTheAccountToPending() {
         UserAccount invited = account(AccountStatus.INVITED);
 
-        boolean changed = UserInvitationServiceImpl.applyRevokeTransition(invited, false);
+        boolean changed = UserInvitationServiceImpl.applyRevokeTransition(invited);
 
         assertThat(changed).isTrue();
         assertThat(invited.getStatus()).isEqualTo(AccountStatus.PENDING);
@@ -94,10 +105,19 @@ class InvitationStatusAxisTest {
         // can move forward. Ending an existing membership is off-boarding, not revocation.
         UserAccount active = account(AccountStatus.ACTIVE);
 
-        assertThatThrownBy(() -> UserInvitationServiceImpl.applyRevokeTransition(active, true))
+        assertThatThrownBy(() -> UserInvitationServiceImpl.applyRevokeTransition(active))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("already joined");
         assertThat(active.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void revokingAFrozenAccount_isRefused() {
+        UserAccount frozen = account(AccountStatus.FROZEN);
+
+        assertThatThrownBy(() -> UserInvitationServiceImpl.applyRevokeTransition(frozen))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("already joined");
     }
 
     @Test
@@ -106,7 +126,7 @@ class InvitationStatusAxisTest {
         // that step is deliberately NOT gated on this returning true.
         UserAccount pending = account(AccountStatus.PENDING);
 
-        boolean changed = UserInvitationServiceImpl.applyRevokeTransition(pending, false);
+        boolean changed = UserInvitationServiceImpl.applyRevokeTransition(pending);
 
         assertThat(changed).isFalse();
         assertThat(pending.getStatus()).isEqualTo(AccountStatus.PENDING);
@@ -118,13 +138,13 @@ class InvitationStatusAxisTest {
         // "invite again after revoking" (D3) work without a special case.
         UserAccount account = account(AccountStatus.PENDING);
 
-        UserInvitationServiceImpl.applyInviteTransition(account, false);
+        UserInvitationServiceImpl.applyInviteTransition(account);
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
 
-        UserInvitationServiceImpl.applyRevokeTransition(account, false);
+        UserInvitationServiceImpl.applyRevokeTransition(account);
         assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
 
-        assertThat(UserInvitationServiceImpl.applyInviteTransition(account, false)).isTrue();
+        assertThat(UserInvitationServiceImpl.applyInviteTransition(account)).isTrue();
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
     }
 

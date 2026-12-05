@@ -2,6 +2,7 @@ package io.softa.starter.user.service.impl;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -18,6 +19,7 @@ import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserProfileService;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -91,15 +93,33 @@ class SecondTenantAccountTest {
         return identity;
     }
 
+    /**
+     * Neither linked to the person the mobile names nor given a person of its own: who the hire is
+     * gets decided at /join, by the number verified there, and confirmJoin binds them.
+     */
+    private void assertCreatedUnbound(UserInfo created) {
+        verify(profileService, never()).linkAccountToPerson(anyLong(), anyLong());
+        verify(profileService, never()).registerUserProfile(anyLong(), any(UserProfileDTO.class));
+        verify(accountService).createOne(org.mockito.ArgumentMatchers
+                .argThat((UserAccount a) -> a.getProfileId() == null));
+        assertThat(created.getUserId()).isEqualTo(NEW_ACCOUNT);
+        assertThat(created.getTenantId()).isEqualTo(THIS_TENANT);
+    }
+
+    private UserInfo registerInThisTenant(String email, String mobile, String name) {
+        AtomicReference<UserInfo> created = new AtomicReference<>();
+        inThisTenant(() -> created.set(accountService.registerInvitedUser(email, mobile, name)));
+        return created.get();
+    }
+
     @Test
-    void aMobileThatSignsSomeoneInLinksToThatPerson() {
+    void aMobileThatSignsSomeoneIn_leavesTheAccountUnboundUntilTheyJoin() {
+        // Not filed under that person before they accept: a mistyped or recycled number would put
+        // the membership under a stranger, and nobody has accepted anything yet.
         when(identityService.findByLoginIdentifier(MOBILE))
                 .thenReturn(Optional.of(personHolding(MOBILE)));
 
-        inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, "Ada L"));
-
-        verify(profileService).linkAccountToPerson(NEW_ACCOUNT, PERSON);
-        verify(profileService, never()).registerUserProfile(anyLong(), any(UserProfileDTO.class));
+        assertCreatedUnbound(registerInThisTenant(EMAIL, MOBILE, "Ada L"));
     }
 
     @Test
@@ -169,7 +189,7 @@ class SecondTenantAccountTest {
     }
 
     @Test
-    void anEnterpriseEmailSomebodyElseSignsInWith_leavesTheMobileToDecide() {
+    void anEnterpriseEmailSomebodyElseSignsInWith_isNotFiledUnderEither() {
         // The email is the company's choice and may be one another company gave somebody else;
         // the hire is the person their mobile signs in, and /join asks about the email.
         when(identityService.findByLoginIdentifier(EMAIL))
@@ -178,9 +198,7 @@ class SecondTenantAccountTest {
         somebodyElse.setProfileId(99L);
         when(identityService.findByLoginIdentifier(MOBILE)).thenReturn(Optional.of(somebodyElse));
 
-        inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, "Ada"));
-
-        verify(profileService).linkAccountToPerson(NEW_ACCOUNT, 99L);
+        assertCreatedUnbound(registerInThisTenant(EMAIL, MOBILE, "Ada"));
     }
 
     @Test
@@ -190,19 +208,15 @@ class SecondTenantAccountTest {
         when(identityService.findByLoginIdentifier(MOBILE))
                 .thenReturn(Optional.of(personHolding(MOBILE)));
 
-        inThisTenant(() -> accountService.registerInvitedUser(EMAIL, MOBILE, "Ada"));
-
-        verify(profileService).linkAccountToPerson(NEW_ACCOUNT, PERSON);
+        assertCreatedUnbound(registerInThisTenant(EMAIL, MOBILE, "Ada"));
     }
 
     @Test
-    void aMobileOnlyAccountResolvesByMobile() {
+    void aMobileOnlyAccountForSomeoneWorkingElsewhere_isCreatedUnbound() {
         // The lookup uses whichever identifier is present — a mobile-only employee is normal.
         when(identityService.findByLoginIdentifier(MOBILE))
                 .thenReturn(Optional.of(personHolding(MOBILE)));
 
-        inThisTenant(() -> accountService.registerInvitedUser(null, MOBILE, "Ada"));
-
-        verify(profileService).linkAccountToPerson(NEW_ACCOUNT, PERSON);
+        assertCreatedUnbound(registerInThisTenant(null, MOBILE, "Ada"));
     }
 }
