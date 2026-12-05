@@ -16,6 +16,7 @@ import io.softa.starter.message.shared.MessageCategory;
 import io.softa.starter.message.sms.enums.SmsDeliveryStatus;
 import io.softa.starter.message.sms.enums.SmsProvider;
 import io.softa.starter.message.sms.enums.SmsSendStatus;
+import io.softa.starter.referencedata.entity.CountryRegion;
 
 /**
  * SMS send record: the send log, and the queue the delivery loop works through.
@@ -89,6 +90,12 @@ public class SmsSendRecord extends AuditableModel {
     @Field(description = "Recipient phone number", length = 50)
     private String phoneNumber;
 
+    @Field(label = "Country", fieldType = FieldType.MANY_TO_ONE, relatedModel = CountryRegion.class,
+            description = "Country of the number, resolved when the send is accepted: the template's row for this "
+                    + "country is the one rendered. Empty on a record accepted before the column existed; its "
+                    + "first delivery attempt resolves it from the number.")
+    private String regionCode;
+
     @Field(description = "Template code if sent via template", length = 100)
     private String templateCode;
 
@@ -100,14 +107,14 @@ public class SmsSendRecord extends AuditableModel {
             + "provider or quota): its template code and variables say what it was.")
     private String content;
 
-    @Field(description = "SMS signature (sign name) actually used at send time. "
-            + "Persisted for retry fidelity — if SmsTemplateProviderBinding.signName is "
-            + "edited between first send and retry, retries still use the original value.")
+    @Field(description = "SMS signature (sign name) actually used at send time: the caller's, else, for Aliyun "
+            + "Mainland and Tencent Cloud, the provider config's Sender ID. Persisted for retry fidelity — if the "
+            + "Sender ID is edited between first send and retry, retries still use the original value.")
     private String signName;
 
     @Field(label = "External Template ID", length = 100, description = "Provider-side pre-registered template ID actually used at send "
-            + "time (e.g. Aliyun SMS_12345678, Tencent 1234567). Persisted for retry "
-            + "fidelity — see signName for the same reasoning.")
+            + "time (e.g. Aliyun SMS_12345678, Tencent 1234567): the caller's, else the template row's registered "
+            + "template id for the provider. Persisted for retry fidelity — see signName for the same reasoning.")
     private String externalTemplateId;
 
     @Field(description = "What the message is for: the sender's category, else the template's, fixed when "

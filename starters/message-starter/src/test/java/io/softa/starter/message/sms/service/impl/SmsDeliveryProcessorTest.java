@@ -219,6 +219,7 @@ class SmsDeliveryProcessorTest {
         r.setStatus(SmsSendStatus.SENDING);
         r.setRetryCount(0);
         r.setPhoneNumber("+8613800138000");
+        r.setRegionCode("CN");
         r.setTemplateCode("user.verification-code");
         r.setTemplateVariables(JsonUtils.objectToJsonNode(Map.of("code", "123456")));
         r.setPlatformScope(true);
@@ -229,10 +230,10 @@ class SmsDeliveryProcessorTest {
     void theFirstAttemptRendersRoutesChargesWritesBackThenSends() {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), eq(Map.of("code", "123456")))).thenReturn("Your code is 123456");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), "TPL-1", "SIGN", "CN", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), "TPL-1", "SIGN"));
         when(adapter.send(any(), any(SmsAdapterRequest.class))).thenReturn(SmsSendResult.success("SID-1"));
         SmsSendRecord record = fresh();
         // A platform-scope code filed under the one company its person belongs to.
@@ -246,7 +247,7 @@ class SmsDeliveryProcessorTest {
         assertThat(record.getSignName()).isEqualTo("SIGN");
         assertThat(record.getExternalTemplateId()).isEqualTo("TPL-1");
         verify(routingPlanner).plan(new SmsRoutingPlanner.RoutingRequest(
-                "+8613800138000", null, "user.verification-code", null, null, template));
+                "+8613800138000", null, null, null, template));
         verify(quotaGuard).consume("sms", 5L);
         verify(recordService).markPrepared(record, 3L);
         verify(recordService).markSent(eq(7L), eq(4L), eq("SID-1"), eq(20L), eq(SmsProvider.TWILIO), anyInt());
@@ -256,7 +257,7 @@ class SmsDeliveryProcessorTest {
     void noProviderForTheCountry_failsTheRecordWithoutChargingQuota() {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
                 .thenThrow(new BusinessException("No SMS provider configured for region CN."));
@@ -271,14 +272,34 @@ class SmsDeliveryProcessorTest {
 
     @Test
     void missingTemplate_failsTheRecord() {
-        when(templateService.resolve("user.verification-code"))
-                .thenThrow(new BusinessException("No SMS template found for code user.verification-code"));
+        when(templateService.resolve("user.verification-code", "CN"))
+                .thenThrow(new BusinessException("No SMS template 'user.verification-code' for country CN."));
 
         processor.deliver(fresh(), 3L);
 
         verify(sendFailureHandler).handle(eq("sms"), isNull(), eq(7L), eq(3L), eq(0),
-                eq("TEMPLATE_NOT_RESOLVABLE"), contains("No SMS template"), eq(true), any(SendFailureHandler.RecordTransitions.class));
+                eq("TEMPLATE_NOT_RESOLVABLE"), contains("for country CN"), eq(true), any(SendFailureHandler.RecordTransitions.class));
         verifyNoInteractions(routingPlanner, quotaGuard, adapterFactory);
+    }
+
+    @Test
+    void aRecordAcceptedBeforeItCarriedItsCountry_takesTheCountryFromTheNumber() {
+        SmsTemplate template = new SmsTemplate();
+        template.setCode("user.verification-code");
+        when(dispatcher.resolveRegion("+8613800138000")).thenReturn("CN");
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
+        when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456");
+        when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null));
+        when(adapter.send(any(), any(SmsAdapterRequest.class))).thenReturn(SmsSendResult.success("SID-1"));
+        SmsSendRecord record = fresh();
+        record.setRegionCode(null);
+
+        processor.deliver(record, 3L);
+
+        // Written back with the rest of the preparation.
+        assertThat(record.getRegionCode()).isEqualTo("CN");
+        verify(recordService).markPrepared(record, 3L);
     }
 
     @Test
@@ -288,10 +309,10 @@ class SmsDeliveryProcessorTest {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
         template.setContent("Your code is {{ code }}, valid for {{ expiryMinutes }} minutes.");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456, valid for 5 minutes.");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), "TPL-1", "SIGN", "CN", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), "TPL-1", "SIGN"));
         when(adapter.send(any(), any(SmsAdapterRequest.class))).thenReturn(SmsSendResult.success("SID-1"));
         SmsSendRecord record = fresh();
         java.util.LinkedHashMap<String, Object> given = new java.util.LinkedHashMap<>();
@@ -335,10 +356,10 @@ class SmsDeliveryProcessorTest {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
         template.setCategory(templatesCategory);
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null, "SG", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null));
         when(adapter.send(any(), any(SmsAdapterRequest.class))).thenReturn(SmsSendResult.success("SID-1"));
         SmsSendRecord record = fresh();
         record.setCategory(sendersCategory);
@@ -387,10 +408,10 @@ class SmsDeliveryProcessorTest {
     void quotaUsedUp_failsTheRecordWithoutSending() {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null, "CN", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null));
         doThrow(new SendRejection(ErrorClassifier.MONTHLY_QUOTA_EXCEEDED, "The monthly SMS quota is used up."))
                 .when(quotaGuard).consume(eq("sms"), anyLong());
 
@@ -406,10 +427,10 @@ class SmsDeliveryProcessorTest {
     void todaysCapReached_failsTheRecordWithTheDailyCode() {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null, "CN", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null));
         doThrow(new SendRejection(ErrorClassifier.DAILY_QUOTA_EXCEEDED, "Daily sms send quota (2000) is used up for today."))
                 .when(quotaGuard).consume(eq("sms"), anyLong());
 
@@ -427,10 +448,10 @@ class SmsDeliveryProcessorTest {
         // MONTHLY_QUOTA_EXCEEDED marker that would fail the record for good.
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(templateService.renderContent(eq(template), any())).thenReturn("Your code is 123456");
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null, "CN", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null));
         doThrow(new VersionException("The usage counter kept changing; try again."))
                 .when(quotaGuard).consume(eq("sms"), anyLong());
 
@@ -446,9 +467,9 @@ class SmsDeliveryProcessorTest {
     void callerTextWinsOverTheTemplate() {
         SmsTemplate template = new SmsTemplate();
         template.setCode("user.verification-code");
-        when(templateService.resolve("user.verification-code")).thenReturn(template);
+        when(templateService.resolve("user.verification-code", "CN")).thenReturn(template);
         when(routingPlanner.plan(any(SmsRoutingPlanner.RoutingRequest.class)))
-                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null, "CN", null));
+                .thenReturn(new SmsRoutingPlanner.Plan(config(), null, null));
         when(adapter.send(any(), any(SmsAdapterRequest.class))).thenReturn(SmsSendResult.success("SID-1"));
         SmsSendRecord record = fresh();
         record.setContent("Caller text");

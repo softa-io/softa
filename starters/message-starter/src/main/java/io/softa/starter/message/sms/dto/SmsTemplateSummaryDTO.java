@@ -6,7 +6,7 @@ import lombok.Data;
 import io.softa.starter.message.sms.entity.SmsTemplate;
 
 /**
- * Light DTO for listing SMS templates.
+ * Light DTO for listing SMS templates: one entry per row, that is per code and country.
  */
 @Data
 @Schema(name = "SmsTemplateSummaryDTO")
@@ -16,6 +16,7 @@ public class SmsTemplateSummaryDTO {
         SmsTemplateSummaryDTO dto = new SmsTemplateSummaryDTO();
         dto.setId(template.getId());
         dto.setCode(template.getCode());
+        dto.setRegionCode(template.getRegionCode());
         dto.setName(template.getName());
         dto.setDescription(template.getDescription());
         String content = template.getContent();
@@ -29,6 +30,9 @@ public class SmsTemplateSummaryDTO {
 
     @Schema(description = "Template code")
     private String code;
+
+    @Schema(description = "Country of this row (ISO 3166-1 alpha-2): a code has one row per country it is sent to")
+    private String regionCode;
 
     @Schema(description = "Display name")
     private String name;

@@ -72,6 +72,8 @@ public class SmsSendRecordServiceImpl extends AbstractCasSendRecordServiceImpl<S
     public boolean markPrepared(SmsSendRecord record, long expectedVersion) {
         Map<String, Object> patch = versionedPatch(record.getId(), expectedVersion);
         patch.put("content", record.getContent());
+        // Written at acceptance; a record accepted before the column existed gets it here.
+        patch.put("regionCode", record.getRegionCode());
         patch.put("providerConfigId", record.getProviderConfigId());
         patch.put("providerType", record.getProviderType());
         patch.put("signName", record.getSignName());

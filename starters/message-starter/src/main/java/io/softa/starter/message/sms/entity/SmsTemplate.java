@@ -1,6 +1,7 @@
 package io.softa.starter.message.sms.entity;
 
 import java.io.Serial;
+import java.util.List;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -11,13 +12,18 @@ import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.enums.IdStrategy;
 import io.softa.framework.orm.entity.AuditableModel;
 import io.softa.starter.message.shared.MessageCategory;
+import io.softa.starter.referencedata.entity.CountryRegion;
 
 /**
  * SMS template.
  * <p>
- * Templates are identified by {@code code}, unique across the table.
+ * A row is one country's version of a template: {@code (code, regionCode)} is unique, and a send
+ * renders the row for its code and the country of the number. A country without a row is not sent
+ * that template — the first delivery attempt records why — so there is no generic row to fall back
+ * on: what a country receives is the row listed for it. Countries whose rules differ (Malaysia blocks
+ * links and phone numbers) get their own text this way.
  * <p>
- * Platform-owned: SMS is a platform service, so each template exists once, for
+ * Platform-owned: SMS is a platform service, so each row exists once, for
  * every tenant. The table is not multi-tenant and has no tenant column; the
  * tenant a send is made for decides whom its record is filed under and whose
  * monthly quota it draws on, never which template it renders.
@@ -28,8 +34,10 @@ import io.softa.starter.message.shared.MessageCategory;
 @Data
 @Model(label = "SMS Template", idStrategy = IdStrategy.DISTRIBUTED_LONG,
         activeControl = true,
-        defaultOrder = {"name"})
-@Index(indexName = "uk_sms_template_code", fields = {"code"}, unique = true)
+        displayName = {"name", "regionCode"},
+        defaultOrder = {"code", "regionCode"})
+@Index(indexName = "uk_sms_template_code_region", fields = {"code", "regionCode"}, unique = true,
+        message = "This template already has a row for this country.")
 @EqualsAndHashCode(callSuper = true)
 public class SmsTemplate extends AuditableModel {
 
@@ -40,8 +48,14 @@ public class SmsTemplate extends AuditableModel {
     private Long id;
 
     @Field(required = true, length = 100,
-            description = "Unique template code used for programmatic lookup, e.g. VERIFY_CODE")
+            description = "Template code used for programmatic lookup, e.g. user.verification-code. "
+                    + "A code has one row per country it is sent to.")
     private String code;
+
+    @Field(label = "Country", required = true, fieldType = FieldType.MANY_TO_ONE, relatedModel = CountryRegion.class,
+            description = "Numbers of this country get this row. Each country a template is sent to has its own "
+                    + "row: a country without one cannot be sent this template.")
+    private String regionCode;
 
     @Field(required = true, length = 100)
     private String name;
@@ -72,4 +86,11 @@ public class SmsTemplate extends AuditableModel {
      */
     @Field(renamedFrom = "isEnabled")
     private Boolean active;
+
+    /** Not copied by Duplicate: a registered id belongs to this row's text, not to a copy of it. */
+    @Field(fieldType = FieldType.ONE_TO_MANY, relatedField = "templateId", copyable = false,
+            description = "Only for Aliyun Mainland and Tencent Cloud, which send a template registered with them "
+                    + "instead of this content: the id each issued for this row's text (e.g. Aliyun SMS_12345678, "
+                    + "Tencent 1234567). Other providers send the content and ignore it.")
+    private List<SmsTemplateProviderBinding> registeredTemplates;
 }

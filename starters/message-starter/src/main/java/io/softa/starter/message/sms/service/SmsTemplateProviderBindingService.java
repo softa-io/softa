@@ -6,19 +6,16 @@ import io.softa.framework.orm.service.EntityService;
 import io.softa.starter.message.sms.entity.SmsTemplateProviderBinding;
 
 /**
- * CRUD and query service for {@link SmsTemplateProviderBinding}.
- * <p>
- * Bindings supply provider-specific template ids / sign names after country
- * routing has determined the eligible provider accounts.
+ * CRUD and query service for {@link SmsTemplateProviderBinding}: the ids that Aliyun Mainland and
+ * Tencent Cloud issued for a template row's text.
  */
 public interface SmsTemplateProviderBindingService extends EntityService<SmsTemplateProviderBinding, Long> {
 
     /**
-     * Find all enabled bindings for the given template, ordered by
-     * {@code priority} ascending (lower = preferred).
+     * The enabled bindings of one template row, at most one per provider.
      *
-     * @param templateId the SMS template ID
-     * @return ordered list of enabled bindings, or empty list if none configured
+     * @param templateId the template row's id
+     * @return its enabled bindings, or an empty list if none is configured
      */
     List<SmsTemplateProviderBinding> findByTemplateId(Long templateId);
 }

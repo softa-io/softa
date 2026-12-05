@@ -83,12 +83,12 @@ final class SmsMessageHandler {
         // caller's mistake and never gets a record. A country without a route is configuration, and
         // fails at the first attempt, where adding the route and retrying recovers it.
         String phoneNumber = PhoneUtils.toE164(dto.getPhoneNumber());
-        providerDispatcher.resolveRegion(phoneNumber);
+        String regionCode = providerDispatcher.resolveRegion(phoneNumber);
         if (!StringUtils.hasText(dto.getContent()) && !StringUtils.hasText(dto.getTemplateCode())) {
             throw new BusinessException(
                     "SMS send rejected: no content — provide content or a templateCode that renders one");
         }
-        requireMatchingVariables(dto);
+        requireMatchingVariables(dto, regionCode);
 
         SmsSendRecord record = new SmsSendRecord();
         record.setPlatformScope(dto.getScope() == MessageScope.PLATFORM);
@@ -98,6 +98,8 @@ final class SmsMessageHandler {
         record.setTenantId(TenantScopes.currentTenantOrPlatform());
         record.setTraceId(ContextHolder.getContext().getTraceId());
         record.setPhoneNumber(phoneNumber);
+        // Picks the template's row for the number's country at the first delivery attempt.
+        record.setRegionCode(regionCode);
         record.setTemplateCode(StringUtils.hasText(dto.getTemplateCode()) ? dto.getTemplateCode() : null);
         record.setTemplateVariables(CollectionUtils.isEmpty(dto.getTemplateVariables())
                 ? null : JsonUtils.objectToJsonNode(dto.getTemplateVariables()));
@@ -116,17 +118,18 @@ final class SmsMessageHandler {
 
     /**
      * An object of a variable set ({@code @TemplateVariableSet}), sent through a template that names a set, must
-     * be of that set — the wrong one would go out with its {@code {{ names }}} unfilled. A template
-     * that cannot be found is left to the first delivery attempt, which records why.
+     * be of that set — the wrong one would go out with its {@code {{ names }}} unfilled. Checked against the
+     * template's row for the number's country; a code without a row for it is left to the first delivery
+     * attempt, which records why.
      */
-    private void requireMatchingVariables(SendSmsDTO dto) {
+    private void requireMatchingVariables(SendSmsDTO dto, String regionCode) {
         if (!StringUtils.hasText(dto.getVariableSetName()) || !StringUtils.hasText(dto.getTemplateCode())) {
             return;
         }
         SmsTemplate template;
         try {
             // Platform configuration: not something the person whose action sends the SMS holds a permission on.
-            template = ContextUtils.withoutPermissionChecks(() -> templateService.resolve(dto.getTemplateCode()));
+            template = ContextUtils.withoutPermissionChecks(() -> templateService.resolve(dto.getTemplateCode(), regionCode));
         } catch (BusinessException e) {
             return;
         }

@@ -47,7 +47,7 @@ known on its record. A caller that must tell its user at once — "Failed to
 send" rather than a success that never arrives — asks first with
 `requireMailRoute(MessageScope)` / `requireSmsRoute(phoneNumber)`: each throws
 a `BusinessException` naming what is missing (no send server for the tier, a
-number that does not parse, no enabled provider for its country and no default)
+number that does not parse, no enabled provider for its country)
 and writes nothing. What only delivery can learn — a provider rejecting the
 number, a bounce, a used-up quota — is not checked.
 
@@ -98,7 +98,7 @@ data live in separate tables, by two rules:
   | Received mail | `PlatformMailReceiveRecord` | `MailReceiveRecord` |
   | IMAP watermark | `PlatformMailFetchWatermark` | `MailFetchImapWatermark` |
   | Mail template | `PlatformMailTemplate` | `MailTemplate` |
-  | SMS provider, country routing, template, template binding | `SmsProviderConfig`, `SmsProviderRegion`, `SmsTemplate`, `SmsTemplateProviderBinding` — not multi-tenant, no tenant column: SMS is a platform service | — |
+  | SMS provider, country routing, template, registered template id | `SmsProviderConfig`, `SmsProviderRegion`, `SmsTemplate`, `SmsTemplateProviderBinding` — not multi-tenant, no tenant column: SMS is a platform service | — |
   | Inbox notification | — | `InboxNotification` |
 
   Each pair shares its fields through an abstract base class
@@ -450,6 +450,46 @@ existing `Aliyun` keeps its stored code, shown as "Aliyun Mainland". Both Aliyun
 now sign with Alibaba Cloud's V3 algorithm (`ACS3-HMAC-SHA256`) and send every parameter in
 the query; the mainland adapter no longer reads `regionId` from `extConfig` — the endpoint
 is the region, and a `regionId` left there is ignored.
+
+### Upgrading to SMS templates by country
+
+`SmsTemplate` gets a required country (`region_code VARCHAR(2)`), and its unique key
+becomes (`code`, `region_code`) — `uk_sms_template_code_region` in place of
+`uk_sms_template_code`. Every existing row becomes the row of one country.
+
+- **Before the new jar** (old jar stopped): add the column and fill it with the
+  country the rows have been sent to — the new jar resolves a template by code and
+  country, and the scanner adds a required column as `NOT NULL`, which fails on rows
+  without a value:
+  ```sql
+  ALTER TABLE sms_template ADD COLUMN IF NOT EXISTS region_code varchar(2);
+  UPDATE sms_template SET region_code = 'SG' WHERE region_code IS NULL;
+  ```
+  A deployment sending one code to several countries needs a row for each of them
+  before their numbers can be sent it (see *Template resolution*).
+- `uk_sms_template_code` is dropped by the scanner where `scanner-scope` covers
+  message-starter; elsewhere drop it with the release — until then a second country's
+  row of a code is refused.
+- `sms_send_record.region_code` is new and nullable: written at acceptance, empty on
+  older records, which take the country from their number if they are prepared after
+  the upgrade.
+
+`SmsTemplateProviderBinding` keeps only the registered template id: `region_code`,
+`priority` and `sign_name` are no longer read, and its three indexes become
+`uk_sms_tmpl_provider` (`template_id`, `provider_config_id`). An installation without
+bindings (`SELECT count(*) FROM sms_template_provider_binding` is 0) has nothing to
+move. One that sends through Aliyun Mainland or Tencent Cloud, before the new jar:
+
+- a binding with a country: point it at that country's template row;
+- the signature: put it on the provider config's Sender ID. A config used with several
+  signatures becomes one config per signature, each with its own bindings;
+- priority: gone — the routes' order decides; deactivate a binding to make a row bypass
+  its provider;
+- keep one binding per (template row, provider), and delete those for other providers:
+  the new unique key refuses duplicates, and the write validator any other provider.
+
+The scanner drops the three columns and the old indexes where `scanner-scope` covers
+message-starter; elsewhere they stay, unread, until the release drops them.
 
 ### Push notifications
 
@@ -931,8 +971,8 @@ deployment gap.
 
 > Naming note: the field is called `sequence` (not `priority`) because the
 > mail side uses the value for UI / default ordering, not a retry chain. The SMS
-> side keeps `priority` because country routing and template bindings both use
-> it as explicit provider-selection order.
+> side keeps `priority` because country routing uses it as the explicit
+> provider-selection order.
 
 #### Use cases for `preferredServerConfigId`
 
@@ -1156,26 +1196,44 @@ Unread -> Read -> Archived
 
 #### Config resolution
 
-SMS is a platform service: providers, country routing, templates and template
-bindings exist once, for every tenant, in tables that are not multi-tenant.
+SMS is a platform service: providers, country routing, templates and their
+registered template ids exist once, for every tenant, in tables that are not multi-tenant.
 Provider selection is by the recipient's country (see *SMS Provider Routing*); a
 country without a route fails with a `BusinessException`. Provider configs are cached in Redis (5 min TTL) and evicted
 after every committed write, from any endpoint (`ConfigCacheEvictor`).
 
-A provider that sends a template registered with it (a binding's external
-template id — Aliyun Mainland, Tencent Cloud) is sent the record's template variables,
-not the rendered text: Aliyun fills them by name, Tencent by position. Every other
-provider, Aliyun Global included, is sent the rendered text and needs no binding. Positions
+A provider that sends only templates registered with it (Aliyun Mainland, Tencent Cloud —
+`SmsProvider.isRegisteredTemplatesOnly()`) is sent the registered template id and the
+record's template variables, not the rendered text: Aliyun fills them by name, Tencent by
+position. Every other provider, Aliyun Global included, is sent the rendered text and needs
+no registered id (see *Registered template ids*). Positions
 follow the order the softa template's content names the variables (`{{ code }}`
 before `{{ expiryMinutes }}` makes `code` `{1}`); preparation fixes that order on
 the record, so every retry sends the same.
 
 #### Template resolution
 
-SMS templates are resolved by `code` alone — there is one tier, and the send's
-`MessageScope` changes nothing for SMS beyond being recorded: the record is filed
-under, and draws on the quotas of, the tenant the send is made for (the
-calling context's; the platform when there is none).
+An SMS template is one row per country: `SmsTemplate` is unique on (`code`,
+`regionCode`), and a send of a code is rendered from the row of the recipient's
+country — the country libphonenumber places the number in, the same one that picks the
+provider. Acceptance stores that country on the record (`SmsSendRecord.regionCode`); a
+record accepted before it carried one takes it from its number when it is prepared.
+
+A country's row is its own text, written for its rules — Malaysia forbids links and
+phone numbers in an SMS and wants the `RM0.00` prefix, for instance — so the rows of a
+code may differ in everything but the code and its variables: the sender passes one set
+of variables for the code, so the write validator refuses a row naming a different
+variable set from another country's row of the same code. A country without a row for a
+code cannot be sent it: the record fails at its first attempt with
+`TEMPLATE_NOT_RESOLVABLE` ("No SMS template 'user.invitation' for country MY."), and
+adding the row and retrying the record recovers it. `requireSmsRoute` and `canSendSms`
+look at the routes only, so for a code sent with no mail to fall back on — a sign-in code
+— give a country its rows before its route. To add a country, duplicate an existing row,
+change the country and the text, and save.
+
+There is one tier, and the send's `MessageScope` changes nothing for SMS beyond being
+recorded: the record is filed under, and draws on the quotas of, the tenant the send is
+made for (the calling context's; the platform when there is none).
 
 Template placeholders use the unified Softa syntax: `{{ variable }}`. A date or
 time variable is passed as the object itself and prints as the API writes it
@@ -1291,12 +1349,16 @@ messageService.sendSms(sms);
 POST /SmsTemplate/createOne
 {
   "code": "VERIFY_CODE",
+  "regionCode": "SG",
   "name": "Verification Code",
   "content": "Your verification code is {{ code }}. Valid for {{ minutes }} minutes.",
   "category": "OTP",
   "active": true
 }
 ```
+
+The same code for Malaysian numbers is a second row with `"regionCode": "MY"` and
+Malaysia's text.
 
 ### SMS Provider Routing (by country)
 
@@ -1346,8 +1408,9 @@ disabled on the routing list itself are not judged — a provider left with no
 active route is simply never chosen. `uk_sms_provider_region`
 (provider, country) refuses a second route for the same pair with a message of
 its own; it counts disabled routes too — re-enable one instead. The provider
-references on `SmsTemplateProviderBinding` and `SmsSendRecord` are many-to-one
-as well (no delete strategy), so lists show the provider's name.
+reference on `SmsSendRecord` is many-to-one as well (no delete strategy), so lists
+show the provider's name; a registered template id (`SmsTemplateProviderBinding`)
+is deleted with its provider.
 
 `region_code` is the ISO 3166-1 alpha-2 country code (`CN`, `TW`, `US`, …),
 validated on every write path — the routing page, a provider's page, import,
@@ -1371,12 +1434,13 @@ directly — the framework derives it from `region_code`.
    config. There is no magic `region_code='*'` row and no default provider:
    `region_code` is always an ISO 3166 alpha-2 value.
 2. **Order** — the candidates are ordered by the row's `priority` (lower first),
-   then by config id. A template with provider bindings narrows them to the bound
-   providers, ordered by binding priority first (see *Template-level provider
-   bindings*).
+   then by config id, and the first that can send the message is used. Every
+   provider can send rendered text; Aliyun Mainland and Tencent Cloud send only
+   templates registered with them, so for a template row they are skipped unless
+   the row has a registered id for them (see *Registered template ids*).
 3. **Backup is manual** — a record keeps the provider chosen at its first
    delivery. A lower-priority row is used only once the rows above it, or their
-   configs, are disabled.
+   configs, are disabled, or cannot send the message.
 
 This keeps misrouting impossible by omission: a country nobody configured is
 refused rather than sent through a provider chosen for somewhere else (e.g. TW
@@ -1409,7 +1473,7 @@ Dispatch behaviour:
 
 | Recipient | Resolved provider list | Notes |
 |---|---|---|
-| `+8613800138000` (CN) | `[Aliyun, Tencent]` | Tencent is used only while Aliyun is disabled |
+| `+8613800138000` (CN) | `[Aliyun, Tencent]` | Tencent is used only while Aliyun is disabled, or for a template row with a registered id for Tencent and none for Aliyun |
 | `+886912345678` (TW)  | `[Twilio]`           | |
 | `+33123456789` (FR)   | throws `BusinessException` | No FR row: France is not supported until one is added |
 
@@ -1417,27 +1481,51 @@ Dispatch behaviour:
 
 None: routing is the platform's, one set of rows for every tenant.
 
-#### Template-level provider bindings
+#### Registered template ids
 
-`sms_provider_region` (above) decides **which provider accounts are eligible
-to send to a country**. `SmsTemplateProviderBinding` (separate table) layers
-on top of that to express **per-(template, provider) details**: provider-side
-external template ID, signName, optional `region_code`, and binding-level
-priority. The dispatcher runs first to filter eligible providers by country;
-`SmsRoutingPlanner` then intersects those providers with template bindings and
-persists one selected provider plus the external IDs/signNames. The two concerns are
-deliberately split — country eligibility on the provider, template-specific
-overrides on the binding.
+Aliyun Mainland and Tencent Cloud send only templates registered with them: the
+text is approved on their side, and a send names the id they issued for it, its
+variables and the approved signature. `SmsTemplateProviderBinding` holds those ids —
+one per (template row, provider), unique on the pair — and a template's page edits
+them as its **Registered Templates** (`SmsTemplate.registeredTemplates`, a
+one-to-many onto the binding's `templateId`). A row is one country's text, and each
+of the two registers it under its own id, so a row may have both: a country then
+moves from one to the other by reordering its routes, or sends some templates
+through each. The write validator (`SmsTemplateProviderBindingWriteValidator`)
+refuses an id for any other provider, which would never be read. Register a row's
+content as it is: the provider fills the same variables into its copy.
+
+The signature sent with the id is the provider config's `senderId`. One provider
+account with several signatures is several provider configs, one per signature.
+
+Bindings do not choose the provider; the country's routes do, in order. Routing only
+skips Aliyun Mainland or Tencent Cloud for a row that has no enabled binding for it,
+so deactivating a binding sends that row through the next route. When every route is
+skipped, the record fails with `CONFIG_NOT_RESOLVABLE` naming the row and the
+providers ("SMS template 'user.verification-code' (CN) has no registered template id
+for Aliyun Mainland #12 or Tencent #13."); adding the id and retrying recovers it.
+
+| To | Configure |
+|---|---|
+| Send CN through Aliyun only | CN routes: Aliyun. Each CN row: an Aliyun id |
+| Move CN to Tencent | Register the CN rows with Tencent, add their Tencent ids, then put Tencent's route first. Keep the Aliyun ids: moving back is reordering the routes |
+| Send the sign-in code through Tencent, the rest through Aliyun | Aliyun's route first; the sign-in code's row has no Aliyun id, or its Aliyun id deactivated |
 
 ### SMS Provider Selection and Retry
 
-When a template is bound to multiple eligible SMS providers, planning at the
-first delivery attempt selects one provider in `priority` order (lower =
-preferred):
+Planning at the first delivery attempt (`SmsRoutingPlanner`) takes the country's
+routes in order — or only the provider the sender pinned (`SendSmsDTO.providerConfigId`) —
+and selects the first that can send the message:
 
 ```text
-country route candidates ∩ template bindings -> selected provider
+country route candidates -> first that can send -> selected provider
+  text providers:                  always
+  Aliyun Mainland, Tencent Cloud:  with a registered id — the sender's, else the row's
 ```
+
+The registered id is the sender's `externalTemplateId` when given, else the row's
+binding for the provider; the signature is the sender's `signName` when given, else
+the provider config's `senderId`.
 
 - `SmsSendRecord` stores the selected provider's `provider_config_id`,
   `provider_type`, `external_template_id`, and `sign_name`.

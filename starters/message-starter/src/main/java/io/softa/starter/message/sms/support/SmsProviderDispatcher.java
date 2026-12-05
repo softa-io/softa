@@ -25,8 +25,8 @@ import io.softa.starter.message.sms.service.SmsProviderRegionService;
  * no such row is not supported, and resolving it throws
  * {@link BusinessException} — there is no catchall provider, so a number is
  * never sent through an account nobody routed to its country.
- * Template-provider bindings are resolved later by {@link SmsRoutingPlanner};
- * they do not bypass country eligibility.
+ * {@link SmsRoutingPlanner} picks among them; a template row's registered
+ * template ids never add a provider the country is not routed to.
  *
  * <p><b>Explicit provider resolution</b>
  * ({@link #resolveProviderById(Long)}): used by code paths that already carry
@@ -46,9 +46,9 @@ public class SmsProviderDispatcher {
 
     /**
      * Country-aware: resolve every eligible provider for an E.164 phone number,
-     * ordered by routing priority. This is used by template-aware planning, where
-     * the country route is intersected with template-provider bindings before a
-     * single provider is selected.
+     * ordered by routing priority. {@code SmsRoutingPlanner} takes the first that
+     * can send the message, skipping a provider that sends only registered
+     * templates when the template row has no registered id for it.
      */
     public List<SmsProviderConfig> resolveProviders(String e164PhoneNumber) {
         String region = resolveRegion(e164PhoneNumber);

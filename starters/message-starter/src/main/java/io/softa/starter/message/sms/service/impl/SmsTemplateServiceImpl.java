@@ -13,18 +13,18 @@ import io.softa.starter.message.sms.service.SmsTemplateService;
 /**
  * Implementation of {@link SmsTemplateService}.
  * <p>
- * SMS templates are platform-owned and not multi-tenant: a code is unique
- * across the table and resolves the same way from any context.
+ * SMS templates are platform-owned and not multi-tenant: a code and a country
+ * name one row of the table and resolve the same way from any context.
  */
 @Service
 public class SmsTemplateServiceImpl extends EntityServiceImpl<SmsTemplate, Long>
         implements SmsTemplateService {
 
     @Override
-    public SmsTemplate resolve(String code) {
+    public SmsTemplate resolve(String code, String regionCode) {
         // active = true is appended by the framework's active control.
-        return searchOne(new Filters().eq(SmsTemplate::getCode, code))
-                .orElseThrow(() -> new BusinessException("No SMS template found for code ''{0}''.", code));
+        return searchOne(new Filters().eq(SmsTemplate::getCode, code).eq(SmsTemplate::getRegionCode, regionCode))
+                .orElseThrow(() -> new BusinessException("No SMS template ''{0}'' for country {1}.", code, regionCode));
     }
 
     @Override

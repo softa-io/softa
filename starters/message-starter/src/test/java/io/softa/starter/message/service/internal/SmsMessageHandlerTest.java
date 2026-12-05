@@ -144,6 +144,18 @@ class SmsMessageHandlerTest {
     }
 
     @Test
+    void theNumbersCountryIsStoredToPickTheTemplatesRowForIt() {
+        when(providerDispatcher.resolveRegion("+60123456789")).thenReturn("MY");
+        SendSmsDTO dto = new SendSmsDTO();
+        dto.setPhoneNumber("+60 12-345 6789");
+        dto.setTemplateCode("user.invitation");
+
+        handler.send(dto);
+
+        assertEquals("MY", capturedRecord().getRegionCode());
+    }
+
+    @Test
     void canSendAnswersFromTheNumberAndTheRoutes() {
         when(providerDispatcher.resolveProviders("+6591234567")).thenReturn(List.of(new SmsProviderConfig()));
         when(providerDispatcher.resolveProviders("+60123456789"))

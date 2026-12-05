@@ -69,7 +69,9 @@ class MessageVariableSetTest {
         mail = new MailMessageHandler(mailRecords, locator);
         smsRecords = mock(SmsSendRecordService.class);
         smsTemplates = mock(SmsTemplateService.class);
-        sms = new SmsMessageHandler(smsRecords, mock(SmsProviderDispatcher.class), smsTemplates);
+        SmsProviderDispatcher smsDispatcher = mock(SmsProviderDispatcher.class);
+        when(smsDispatcher.resolveRegion("+6591234567")).thenReturn("SG");
+        sms = new SmsMessageHandler(smsRecords, smsDispatcher, smsTemplates);
     }
 
     @AfterEach
@@ -184,7 +186,7 @@ class MessageVariableSetTest {
 
     @Test
     void anSmsObjectOfTheTemplatesSetIsAccepted() {
-        when(smsTemplates.resolve("user.verification-code")).thenReturn(smsTemplate("user.verification-code", "test.code"));
+        when(smsTemplates.resolve("user.verification-code", "SG")).thenReturn(smsTemplate("user.verification-code", "test.code"));
 
         ContextHolder.runWith(new Context("trace-1"), () -> sms.send(SendSmsDTO.ofTemplate("+6591234567",
                 "user.verification-code", new CodeVariables("123456", 10, null), MessageScope.PLATFORM)));
@@ -198,7 +200,7 @@ class MessageVariableSetTest {
 
     @Test
     void anSmsObjectOfAnotherSetIsRefused() {
-        when(smsTemplates.resolve("user.verification-code")).thenReturn(smsTemplate("user.verification-code", "test.code"));
+        when(smsTemplates.resolve("user.verification-code", "SG")).thenReturn(smsTemplate("user.verification-code", "test.code"));
 
         BusinessException e = assertThrows(BusinessException.class, () -> ContextHolder.runWith(new Context("trace-1"),
                 () -> sms.send(SendSmsDTO.ofTemplate("+6591234567", "user.verification-code",
