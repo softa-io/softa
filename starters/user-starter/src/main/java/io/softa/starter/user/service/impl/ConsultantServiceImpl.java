@@ -30,6 +30,7 @@ import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Orders;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.orm.service.impl.EntityServiceImpl;
+import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.entity.ConsultantAuthorization;
 import io.softa.starter.user.entity.ConsultantProfile;
 import io.softa.starter.user.entity.UserAccount;
@@ -46,6 +47,7 @@ import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserProfile;
 import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserProfileService;
+import io.softa.starter.user.service.UserSessionService;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.user.util.LoginIdentifiers;
 
@@ -78,6 +80,9 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
 
     @Autowired
     private UserProfileService profileService;
+
+    @Autowired
+    private UserSessionService sessionService;
 
     /** Only ever used to drop {@link ConsultantAccessCheckerImpl}'s per-membership answers — see
      *  {@link #forgetEntryAnswers}. Reached through the cache rather than through that bean, which
@@ -383,6 +388,10 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
      * the class says so itself. The comparison is against the canonical form too, or an unchanged
      * number would be rewritten on every save.
      *
+     * <p>A change ends the person's sessions in every company, as any credential change does: whoever
+     * holds the old address or number may be signed in. The session making the change stays, for an
+     * administrator editing their own profile.
+     *
      * @return true when either identifier was actually changed
      */
     private boolean moveLoginIdentifiers(Long profileId, String email, String mobile) {
@@ -408,6 +417,8 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
             }
             if (changed) {
                 identityService.updateOne(patch);
+                sessionService.revokePerson(profileId, sessionService.currentSessionId(),
+                        SessionRevokeReason.LOGIN_IDENTIFIER_CHANGED);
             }
             return changed;
         }).orElse(false);

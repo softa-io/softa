@@ -68,7 +68,7 @@ public class LoginHistoryRecorder {
             case LOGOUT -> LoginEvent.LOGOUT;
             case ORG_UNAVAILABLE -> LoginEvent.ORG_UNAVAILABLE;
             case RESET_USER, UNBOUND -> LoginEvent.RESET_USER;
-            case KICKED_BY_OTHER_DEVICE, PASSWORD_RESET -> LoginEvent.KICKED;
+            case KICKED_BY_OTHER_DEVICE, PASSWORD_RESET, LOGIN_IDENTIFIER_CHANGED -> LoginEvent.KICKED;
             // Replaced by a new session the switch itself records; nothing ended for the person.
             case SWITCHED_TENANT, LEFT_TENANT -> null;
         };
@@ -80,8 +80,11 @@ public class LoginHistoryRecorder {
         UserLoginHistory row = baseRow(loginEvent, session.profileId(), session.accountId(), session.tenantId(),
                 session.platform(), session.appVersion(), session.deviceModel(), session.osVersion());
         row.setStatus(LoginStatus.SUCCESS);
-        row.setFailureReason(event.reason() == SessionRevokeReason.PASSWORD_RESET
-                ? "Password reset" : null);
+        row.setFailureReason(switch (event.reason()) {
+            case PASSWORD_RESET -> "Password reset";
+            case LOGIN_IDENTIFIER_CHANGED -> "Login email or mobile changed";
+            default -> null;
+        });
         this.write(row);
     }
 

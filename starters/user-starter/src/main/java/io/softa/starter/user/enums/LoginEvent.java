@@ -24,7 +24,7 @@ public enum LoginEvent {
     RESET_USER("ResetUser"),
     TENANT_SWITCHED("TenantSwitched"),
     LOGOUT("Logout"),
-    /** Ended because the password or login mobile was changed on another device, or reset. */
+    /** Ended because the password or a login identifier was changed elsewhere, or the password reset. */
     KICKED("Kicked"),
     ;
 
