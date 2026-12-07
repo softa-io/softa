@@ -14,6 +14,7 @@ import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.enums.ConvertType;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.jdbc.database.SqlWrapper;
+import io.softa.framework.orm.meta.CascadeFieldWalker;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 
@@ -103,7 +104,7 @@ public class SelectBuilder extends BaseBuilder implements SqlClauseBuilder {
         Set<String> dependentFields = new HashSet<>();
         fieldNames.forEach(field -> {
             if (field.contains(".")) {
-                String xToOneField = StringUtils.split(field, ".")[0];
+                String xToOneField = CascadeFieldWalker.requireSegments(field).getFirst();
                 Assert.isTrue(ModelManager.existField(mainModelName, xToOneField),
                         "Model {0} does not have relation field {1} in cascade field {2}.",
                         mainModelName, xToOneField, field);

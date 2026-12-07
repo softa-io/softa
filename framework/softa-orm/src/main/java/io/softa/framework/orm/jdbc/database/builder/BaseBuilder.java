@@ -1,6 +1,5 @@
 package io.softa.framework.orm.jdbc.database.builder;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
@@ -12,6 +11,7 @@ import io.softa.framework.orm.domain.AggFunctions;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.jdbc.database.SqlWrapper;
+import io.softa.framework.orm.meta.CascadeFieldWalker;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 
@@ -47,7 +47,7 @@ public abstract class BaseBuilder {
             // Non-cascade field, directly add the main table alias and return
             return this.parseStoredField(logicField, isSelect);
         }
-        List<String> cascadeFields = Arrays.asList(StringUtils.split(logicField, "."));
+        List<String> cascadeFields = CascadeFieldWalker.requireSegments(logicField);
         // Due to database performance considerations, the cascade field cannot exceed the limited level!
         Assert.isTrue(cascadeFields.size() - 1 <= BaseConstant.CASCADE_LEVEL, "The cascade field {0} cannot exceed the {1} level!", logicField, BaseConstant.CASCADE_LEVEL);
         String modelName = this.mainModelName;
