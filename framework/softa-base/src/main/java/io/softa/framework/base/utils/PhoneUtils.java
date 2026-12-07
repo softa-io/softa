@@ -14,8 +14,8 @@ import io.softa.framework.base.exception.BusinessException;
  * national number, digits only ({@code +6591234567}).
  * <p>
  * Every check here reads the number ranges bundled with libphonenumber, so it is only as current as
- * that library's version. That is why a number is held to its country's <b>length</b>
- * ({@code isPossibleNumber}) and never to its country's <b>assigned ranges</b>
+ * that library's version. That is why a number is held to the <b>length</b> a mobile or a landline of
+ * its country has ({@link #hasDigitsOfItsCountry}) and never to its country's <b>assigned ranges</b>
  * ({@code isValidNumber}): a range a country opens after the bundled metadata was built would be
  * refused until the library is upgraded. A number in an unassigned range is left to the SMS
  * provider to refuse.
@@ -27,8 +27,9 @@ public final class PhoneUtils {
 
     /**
      * The stored shape, for {@code @Field(pattern = PhoneUtils.E164)}: {@code +}, a non-zero digit,
-     * then 6 to 14 more — no spaces or dashes. Shape only; {@link #toE164} also checks the length
-     * for the country.
+     * then 6 to 14 more — no spaces or dashes. Shape only, as a pattern; on a {@code PHONE}-widget
+     * field it also asks the write to hold the number to its country's length
+     * ({@link #hasDigitsOfItsCountry}).
      */
     public static final String E164 = "^\\+[1-9]\\d{6,14}$";
 
@@ -63,9 +64,30 @@ public final class PhoneUtils {
     }
 
     /**
+     * Whether {@code number}, with its calling code, has as many digits as a mobile or a landline of its country.
+     * False when it names no country.
+     * <p>
+     * Not as many as any number of the country may have ({@code isPossibleNumber}): Singapore's toll-free numbers
+     * have 10 and 11 digits, which would let +65 followed by 6580117034 — the calling code typed a second time —
+     * through, and no message reaches it.
+     */
+    public static boolean hasDigitsOfItsCountry(String number) {
+        return typed(number)
+                .map(parsed -> UTIL.isPossibleNumberForType(parsed, PhoneNumberUtil.PhoneNumberType.FIXED_LINE_OR_MOBILE))
+                .orElse(false);
+    }
+
+    /** Whether the national number starts with its own calling code, as one does when the code was typed twice. */
+    public static boolean repeatsCallingCode(String number) {
+        return typed(number)
+                .map(parsed -> UTIL.getNationalSignificantNumber(parsed).startsWith(String.valueOf(parsed.getCountryCode())))
+                .orElse(false);
+    }
+
+    /**
      * The stored form of a typed number: separators dropped, and the national trunk prefix typed after the calling
-     * code dropped ("+64 021 123 4678" → "+64211234678"), checked for a calling code and for the number of digits its
-     * country uses. "+65 9123-4567" → "+6591234567".
+     * code dropped ("+64 021 123 4678" → "+64211234678"), checked for a calling code and for the number of digits a
+     * mobile or a landline of its country has. "+65 9123-4567" → "+6591234567".
      *
      * @throws BusinessException when the number is blank, has no calling code, contains letters,
      *                           names no country, or has too few or too many digits for its country
@@ -76,7 +98,7 @@ public final class PhoneUtils {
             throw new BusinessException(E164_MESSAGE);
         }
         Phonenumber.PhoneNumber number = parse(value).orElseThrow(() -> new BusinessException(E164_MESSAGE));
-        if (!UTIL.isPossibleNumber(number)) {
+        if (!hasDigitsOfItsCountry(value)) {
             throw new BusinessException("{0} has the wrong number of digits for its country code.", value);
         }
         return UTIL.format(number, PhoneNumberUtil.PhoneNumberFormat.E164);
@@ -90,7 +112,8 @@ public final class PhoneUtils {
      * "+640211234678" are "+64211234678", as "+44 07700 900123" is "+447700900123". Which digit is a trunk prefix,
      * and where it is part of the number (Italy keeps its 0), is libphonenumber's metadata for the country, not a
      * list kept here. Anything else — blank, no calling code, letters, too few or too many digits — is returned as it
-     * was, for the field's own pattern to judge.
+     * was, for the field's own pattern to judge. The digits are those of any number of the country, not only of a
+     * mobile or a landline: this spells a number, stored ones included, and refuses none.
      */
     public static String canonical(String input) {
         String value = StringUtils.trimToNull(input);
@@ -147,15 +170,17 @@ public final class PhoneUtils {
      * not for checking one: empty when it does not parse, has no calling code or contains letters.
      */
     public static Optional<Parts> split(String number) {
-        String value = StringUtils.trimToNull(number);
-        if (value == null || !TYPED_NUMBER.matcher(value).matches()) {
-            return Optional.empty();
-        }
-        return parse(value).map(parsed -> {
+        return typed(number).map(parsed -> {
             String region = UTIL.getRegionCodeForNumber(parsed);
             return new Parts(String.valueOf(parsed.getCountryCode()), UTIL.getNationalSignificantNumber(parsed),
                     region == null || PhoneNumberUtil.REGION_CODE_FOR_NON_GEO_ENTITY.equals(region) ? null : region);
         });
+    }
+
+    /** A typed number read leniently; empty when it does not parse, has no calling code or contains letters. */
+    private static Optional<Phonenumber.PhoneNumber> typed(String number) {
+        String value = StringUtils.trimToNull(number);
+        return value == null || !TYPED_NUMBER.matcher(value).matches() ? Optional.empty() : parse(value);
     }
 
     private static Optional<Phonenumber.PhoneNumber> parse(String value) {

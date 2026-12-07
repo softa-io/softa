@@ -104,8 +104,9 @@ finds it in a search (`searchName`).
   which are HR's per-company data and keep their case.
 - **Mobiles are E.164** (`+6591234567`). `UserAccount.mobile` declares
   `pattern = PhoneUtils.E164` and the `PHONE` widget, so a form, an import and the API refuse a
-  number without its country code; `UserIdentity.loginMobile` and `UserInvitation.mobile` are
-  copies of it and carry the widget only, so a row stored before the pattern still copies.
+  number without its country code, or a changed one with the wrong number of digits for its country
+  (softa-orm's `PhoneNumberWriteValidator`); `UserIdentity.loginMobile` and `UserInvitation.mobile` are
+  copies of it and carry the widget only, so a row stored before these checks still copies.
   `/me/mobile/checkNew` also counts the digits for the number's country, and refuses a country no
   SMS route serves (`MessageService.canSendSms`) before a code is sent and before the number counts
   toward the day's probes. The sign-in and join screens do not say so: they answer the same

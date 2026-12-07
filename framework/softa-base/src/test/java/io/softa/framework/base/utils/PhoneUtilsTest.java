@@ -79,10 +79,30 @@ class PhoneUtilsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"+65 912 3456", "+65 9123 45678", "+64 2112"})
+    @ValueSource(strings = {"+65 912 3456", "+65 9123 45678", "+64 2112", "+65 6580117034", "+65 1800 123 4567"})
     void toE164RefusesTheWrongNumberOfDigitsForTheCountry(String typed) {
         BusinessException e = Assertions.assertThrows(BusinessException.class, () -> PhoneUtils.toE164(typed));
         Assertions.assertTrue(e.getMessage().contains("number of digits"), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"+6580117034", "+6561234567", "+64211234678", "+6493001234", "+60123456789", "+601112345678",
+            "+8613800138000", "+12025550123", "+919876543210", "+639171234567", "+6281234567890", "+447700900123",
+            "+84912345678", "+85291234567", "+886912345678", "+8801712345678", "+959791234567", "+390212345678", "+6834002"})
+    void aMobileOrALandlineHasTheDigitsOfItsCountry(String number) {
+        Assertions.assertTrue(PhoneUtils.hasDigitsOfItsCountry(number));
+    }
+
+    @Test
+    void aCallingCodeTypedTwiceIsTooLong_thoughTollFreeNumbersHaveAsManyDigits() {
+        Assertions.assertFalse(PhoneUtils.hasDigitsOfItsCountry("+656580117034"));
+        Assertions.assertTrue(PhoneUtils.repeatsCallingCode("+656580117034"));
+        Assertions.assertFalse(PhoneUtils.hasDigitsOfItsCountry("+659123456789"));
+        Assertions.assertFalse(PhoneUtils.repeatsCallingCode("+659123456789"));
+        Assertions.assertFalse(PhoneUtils.hasDigitsOfItsCountry("80117034"));
+        Assertions.assertFalse(PhoneUtils.hasDigitsOfItsCountry(null));
+        // Spelling a stored one is not refusing it: whoever signs in with it still finds their row.
+        Assertions.assertEquals("+656580117034", PhoneUtils.canonical("+65 6580 117034"));
     }
 
     @Test

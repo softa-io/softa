@@ -1296,8 +1296,8 @@ Acceptance refuses, before anything is written, a number without its country cod
 `006591234567`), one with letters or an extension, one with the wrong number of digits for its
 country, and one whose shared calling code (+1, +7, +44, +61) the bundled number ranges cannot place.
 
-The checks are `PhoneUtils` (softa-base). The digits are counted for the country
-(`isPossibleNumber`); the country's assigned ranges are not checked (`isValidNumber`), so a range a
+The checks are `PhoneUtils` (softa-base). The digits are counted as a mobile or a
+landline of the country has them (`PhoneUtils.hasDigitsOfItsCountry`); the country's assigned ranges are not checked (`isValidNumber`), so a range a
 country opens after the bundled libphonenumber version is still accepted, and a number in an
 unassigned range is the provider's to refuse. Keeping the library current matters most for the
 shared calling codes, whose new ranges cannot be placed in a country until it knows them.
