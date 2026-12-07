@@ -548,10 +548,13 @@ Consequences:
 - a filter on a per-row field matches only rows where it is visible; a sort on it is dropped; a
   grouping or aggregate on it is refused (`guardQuery`); a filter on a blocked field matches nothing.
   This holds on reads that ignore the row scope too (`searchName`);
-- a path through many-to-one / one-to-one relations into another model's sensitive field
-  (`employeeId.salary`) is judged by that model's plan: blocked matches nothing; per-row becomes
-  `employeeId IN` the target ids where the condition holds and the field is visible, read up front;
-  sorts and groupings on such a path follow the same rules. To-many paths are not followed;
+- a path through relations, to-one or to-many, into another model's sensitive field
+  (`employeeId.salary`, `payItems.amount`) is judged by that model's plan: blocked matches nothing;
+  per-row becomes `employeeId IN` the target ids where the condition holds and the field is visible,
+  read up front; sorts and groupings on such a path follow the same rules. Through a to-many relation
+  a negative condition (`!=`, `NOT IN`, `NOT CONTAINS`, …) asks about every related row, hidden ones
+  included, so on a per-row field it matches nothing. `conditionFieldsNotSeenEverywhere` judges both
+  kinds of path alike, so a dynamic role's rule testing such a field is refused;
 - a *selected* path into another model's sensitive field (`managerId.salary` in a list's fields, or a
   `dynamic` cascaded field declared over one) is masked by that model's plan with no extra step: the
   read pipeline fills it from the target rows it re-reads by id through `searchListIgnoringRowScope`,
@@ -559,9 +562,7 @@ Consequences:
   per-row fields masked by the target rows' ids, so the value lands null unless a role granting the
   field there reaches the related row. The same holds for to-many expansions (sub-queries): the child
   rows are re-read and masked by the child model's plan;
-- known limits: a condition, sort or grouping through a to-many path, or on a `dynamic` cascaded field
-  (named by its own field name, rewritten to the cascade path only when the SQL is built), is not
-  guarded by the target model's plan; and a *stored* cascaded field is a copy written onto the model
+- known limit: a *stored* cascaded field is a copy written onto the model
   that declares it, so only that model's own sensitive sets cover it — register the copy in a set of
   its own model if it must be masked;
 - a write is judged by what it changes, not by the keys it carries: a sensitive field given as null
