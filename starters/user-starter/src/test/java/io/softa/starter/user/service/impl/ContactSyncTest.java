@@ -13,8 +13,10 @@ import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
+import io.softa.starter.user.dto.UserProfileDTO;
 import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.service.UserInvitationService;
+import io.softa.starter.user.service.UserProfileService;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.SecurityAction;
@@ -58,6 +60,8 @@ class ContactSyncTest {
         doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
         doReturn(true).when(accountService).updateOne(any(UserAccount.class), anyBoolean());
         doReturn(null).when(accountService).enterpriseEmailRefusal(eq(ACCOUNT), any());
+        // The account's person has an account elsewhere, unless a test says otherwise.
+        doReturn(List.of(ACCOUNT, 200L)).when(accountService).listAccountIdsOf(7L);
     }
 
     @Test
@@ -185,7 +189,53 @@ class ContactSyncTest {
         accountService.syncInviteMobile(ACCOUNT, "+6592222222");
 
         assertThat(account.getMobile()).isEqualTo("+6592222222");
+        verify(this.profileService(), never()).registerUserProfile(any(), any());
         verify(identityService, never()).updateLoginMobile(any(), any());
+    }
+
+    @Test
+    void aPersonWhoSetAPasswordButNeverJoined_givesWayToANewPlaceholder_whenTheInvitationMobileChanges() {
+        // Kept, they refused whoever verified the new number at /join, on every invitation after.
+        UserIdentityService identityService = this.neverJoined("+6591111111");
+
+        accountService.syncInviteMobile(ACCOUNT, "+6592222222");
+
+        assertThat(account.getMobile()).isEqualTo("+6592222222");
+        ArgumentCaptor<UserProfileDTO> placeholder = ArgumentCaptor.forClass(UserProfileDTO.class);
+        verify(this.profileService()).registerUserProfile(eq(ACCOUNT), placeholder.capture());
+        assertThat(placeholder.getValue().getFullName()).isEqualTo("Ada");
+        verify(identityService, never()).updateLoginMobile(any(), any());
+    }
+
+    @Test
+    void aPersonWhoSignsInWithTheNewNumberAlready_staysTheAccounts() {
+        this.neverJoined("+6592222222");
+
+        accountService.syncInviteMobile(ACCOUNT, "+6592222222");
+
+        assertThat(account.getProfileId()).isEqualTo(7L);
+        verify(this.profileService(), never()).registerUserProfile(any(), any());
+    }
+
+    private UserProfileService profileService() {
+        return (UserProfileService) ReflectionTestUtils.getField(accountService, "profileService");
+    }
+
+    /** The account's person has a password, so is no placeholder, and no account but this one. */
+    private UserIdentityService neverJoined(String loginMobile) {
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(accountService, "identityService", identityService);
+        UserInvitationService invitations = mock(UserInvitationService.class);
+        ReflectionTestUtils.setField(accountService, "invitationService", invitations);
+        when(invitations.isPlaceholderPerson(7L, ACCOUNT)).thenReturn(false);
+        doReturn(List.of(ACCOUNT)).when(accountService).listAccountIdsOf(7L);
+        UserIdentity identity = new UserIdentity();
+        identity.setProfileId(7L);
+        identity.setLoginMobile(loginMobile);
+        when(identityService.findByProfile(7L)).thenReturn(Optional.of(identity));
+        account.setStatus(AccountStatus.INVITED);
+        account.setNickname("Ada");
+        return identityService;
     }
 
     @Test

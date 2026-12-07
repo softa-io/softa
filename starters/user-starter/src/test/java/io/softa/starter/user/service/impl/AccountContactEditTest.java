@@ -7,18 +7,22 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
+import io.softa.starter.user.dto.UserProfileDTO;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserProfileService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -83,6 +87,10 @@ class AccountContactEditTest {
         return row;
     }
 
+    private UserProfileService profileService() {
+        return (UserProfileService) ReflectionTestUtils.getField(accountService, "profileService");
+    }
+
     /** Runs the edit; true when the write itself was reached. */
     private boolean edit(Map<String, Object> row) {
         AtomicBoolean written = new AtomicBoolean();
@@ -113,10 +121,34 @@ class AccountContactEditTest {
         given(AccountStatus.INVITED, null, "+6590000001");
         UserIdentity identity = person(null, "+6590000001");
         when(invitations.isPlaceholderPerson(PROFILE, ACCOUNT)).thenReturn(false);
+        doReturn(List.of(ACCOUNT, 200L)).when(accountService).listAccountIdsOf(PROFILE);
 
         assertThat(edit(patch("mobile", "+6590000002"))).isTrue();
 
         assertThat(identity.getLoginMobile()).isEqualTo("+6590000001");
+        verify(this.profileService(), never()).registerUserProfile(any(), any());
+        verify(identityService, never()).updateLoginMobile(any(), any());
+    }
+
+    @Test
+    void aPersonWhoNeverJoinedAnything_givesWayToANewPlaceholder_whenTheMobileIsEdited() {
+        given(AccountStatus.INVITED, null, "+6590000001");
+        person(null, "+6590000001");
+        when(invitations.isPlaceholderPerson(PROFILE, ACCOUNT)).thenReturn(false);
+        doReturn(List.of(ACCOUNT)).when(accountService).listAccountIdsOf(PROFILE);
+        UserAccount account = accountService.getById(ACCOUNT).orElseThrow();
+        account.setNickname("Ada");
+
+        // Only after the write: the placeholder's login mobile is taken from the account's.
+        accountService.updateCarryingLoginIdentifiers(List.of(patch("mobile", "+6590000002")), () -> {
+            verify(this.profileService(), never()).registerUserProfile(any(), any());
+            account.setMobile("+6590000002");
+            return true;
+        });
+
+        ArgumentCaptor<UserProfileDTO> placeholder = ArgumentCaptor.forClass(UserProfileDTO.class);
+        verify(this.profileService()).registerUserProfile(eq(ACCOUNT), placeholder.capture());
+        assertThat(placeholder.getValue().getFullName()).isEqualTo("Ada");
         verify(identityService, never()).updateLoginMobile(any(), any());
     }
 
