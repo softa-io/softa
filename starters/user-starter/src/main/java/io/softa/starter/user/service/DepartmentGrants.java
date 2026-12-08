@@ -8,7 +8,6 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 import io.softa.framework.base.exception.BusinessException;
-import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.scope.DepartmentGrantRules;
 import io.softa.framework.orm.service.ModelService;
 
@@ -48,20 +47,7 @@ public final class DepartmentGrants {
     /** What separates the segments of the department model's materialized path. */
     private static final String SEPARATOR = "/";
 
-    /** The role-data-scope field exempting a card from the grant. */
-    private static final String EXEMPT_FIELD = "departmentGrantExempt";
-
     private DepartmentGrants() {
-    }
-
-    /** Whether the role model declares the grant at all; an application that has not added it cannot write one. */
-    public static boolean declared() {
-        return ModelManager.getModelFieldOrNull("Role", FIELD) != null;
-    }
-
-    /** Whether the role data scope model declares the exemption; one that has not added it cannot read it. */
-    public static boolean exemptDeclared() {
-        return ModelManager.getModelFieldOrNull("RoleDataScope", EXEMPT_FIELD) != null;
     }
 
     /** No grant configured: null, or a JSON null. */

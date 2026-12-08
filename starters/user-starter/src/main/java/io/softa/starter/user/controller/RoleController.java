@@ -332,15 +332,8 @@ public class RoleController extends SystemRoleGuardedController<RoleService, Rol
      * the way it reads: {@code ALL}, or department subtrees with fixed roots and conditions worked out for the
      * holder, possibly none — see {@link DepartmentGrants}. Absent from the payload leaves the stored grant as it is, so a client
      * that does not know the grant does not wipe it; an explicit null clears it ({@link #saveWizard}).
-     *
-     * <p>Refused outright where the role model does not declare the column: the value would be dropped
-     * on the way to the database and the role saved as unrestricted, which is the one outcome the
-     * person writing a department grant did not ask for.
      */
     private static JsonNode parseDepartmentGrant(JsonNode departmentGrant) {
-        if (!DepartmentGrants.declared()) {
-            throw new BusinessException("Department grants are not available in this application.");
-        }
         DepartmentGrants.validate(departmentGrant);
         return departmentGrant;
     }

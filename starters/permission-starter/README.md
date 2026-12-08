@@ -464,8 +464,7 @@ A model whose department reference is configuration rather than ownership names 
 (not `departmentId`), and is not bounded. A person's own department and managed departments are read from the
 request's employee (`emp-info:` cache), which `EmployeeIdentityCacheEvictor` drops after any write moving them or
 creating, deleting or changing the managers of a department (`EmployeeContextEnricher.MANAGING_FIELDS`), for the
-managers before and after, and which reads managed departments enabled or not, as the tree does. With no role carrying a grant, nothing changes; an application
-whose `Role` model does not declare the column is not asked for it.
+managers before and after, and which reads managed departments enabled or not, as the tree does. With no role carrying a grant, nothing changes.
 
 **Rows, per action.** The row scope of an action on a model is the OR of the scopes of the roles that
 hold that action (`holders`), each role bounded by its own company grant and its own `scopeCondition`

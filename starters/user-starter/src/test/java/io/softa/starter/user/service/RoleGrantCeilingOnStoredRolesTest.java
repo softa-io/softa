@@ -67,8 +67,6 @@ class RoleGrantCeilingOnStoredRolesTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         modelManager = Mockito.mockStatic(ModelManager.class);
-        modelManager.when(() -> ModelManager.getModelFieldOrNull("Role", DepartmentGrants.FIELD))
-                .thenReturn(mock(MetaField.class));
         modelManager.when(() -> ModelManager.existModel(TICKET)).thenReturn(true);
         modelManager.when(() -> ModelManager.existModel(ModelConstant.DEPARTMENT_MODEL)).thenReturn(true);
         modelManager.when(() -> ModelManager.getModelFieldOrNull(ModelConstant.DEPARTMENT_MODEL, "idPath"))
