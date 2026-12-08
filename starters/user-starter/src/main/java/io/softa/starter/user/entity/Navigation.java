@@ -18,11 +18,10 @@ import io.softa.starter.user.enums.NavigationType;
  * Forms a tree via parentId; type ∈ GROUP / MENU / BUTTON / TAB.
  * Loaded from data-system/navigation.json at startup.
  *
- * <p><b>Metadata note:</b> these annotations are reconciled only where the app's {@code scanner-scope} names
- * this package ({@code io.softa.starter.user.entity}); elsewhere the authoritative metadata is the live
- * {@code sys_*} rows, and a field added here — {@code moduleId} — needs its column and {@code sys_field} row
- * added the way that deployment adds catalog columns. Until it has them the plan gate reads every navigation
- * by its id's first segment, and a navigation seed that carries the field is refused.
+ * <p><b>Metadata note:</b> a field added here reaches the database with the application's schema upgrade — DDL
+ * applied automatically at boot, or SQL shipped with its release — before the new jar starts: the permission
+ * snapshot reads {@code moduleId} while the application starts (tenant-starter README, "Which module a page
+ * counts under").
  */
 @Data
 @EqualsAndHashCode(callSuper = true)

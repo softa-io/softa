@@ -206,12 +206,8 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
             ancestorChains = Map.of();
             return;
         }
-        // Asked for only where declared, so an application whose catalog has no such column reads its
-        // navigations as before and every one counts under its id's first segment.
-        boolean moduleDeclared = ModelManager.getModelFieldOrNull(M_NAV, F_NAV_MODULE) != null;
-        List<String> fields = moduleDeclared ? List.of("id", "parentId", F_NAV_MODULE) : List.of("id", "parentId");
-        List<NavigationView> all = modelService.searchList(M_NAV, new FlexQuery(fields, new Filters()),
-                NavigationView.class);
+        List<NavigationView> all = modelService.searchList(M_NAV,
+                new FlexQuery(List.of("id", "parentId", F_NAV_MODULE), new Filters()), NavigationView.class);
         Map<String, String> modules = new HashMap<>();
         for (NavigationView n : all) {
             if (n.getId() != null && n.getModuleId() != null && !n.getModuleId().isBlank()) {

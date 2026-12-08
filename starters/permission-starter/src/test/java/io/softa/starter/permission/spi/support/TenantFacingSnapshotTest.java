@@ -12,7 +12,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.utils.JsonUtils;
 import io.softa.framework.orm.domain.FlexQuery;
-import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.EntitlementService;
 import io.softa.framework.orm.service.ModelService;
@@ -155,8 +154,6 @@ class TenantFacingSnapshotTest {
         ReflectionTestUtils.setField(provider, "entitlementService", entitlement);
         try (MockedStatic<ModelManager> models = Mockito.mockStatic(ModelManager.class)) {
             models.when(() -> ModelManager.existModel("Navigation")).thenReturn(true);
-            models.when(() -> ModelManager.getModelFieldOrNull("Navigation", "moduleId"))
-                    .thenReturn(mock(MetaField.class));
             provider.build();
         }
 
