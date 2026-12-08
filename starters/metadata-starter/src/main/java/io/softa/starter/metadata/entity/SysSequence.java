@@ -64,7 +64,7 @@ public class SysSequence extends AuditableModel {
     private String template;
 
     @Field(required = true,
-            description = "First number after each reset (default 1)")
+            description = "First number, also after each reset. Changing it restarts numbering from the new value; codes already in use are skipped.")
     private Long startValue;
 
     @Field(required = true, description = "Step size; v1 enforces 1")
@@ -89,7 +89,8 @@ public class SysSequence extends AuditableModel {
      * can touch it either way — a readonly field is dropped from the write payload rather than
      * rejected, so the loader's null never reaches the column. The allocator is unaffected: it
      * advances the counter in its own {@code UPDATE} through {@code JdbcProxy}, below the field
-     * processors. A first insert leaves the column out entirely and takes the DB-level default this
+     * processors; so does an admin's change of the start value, which sets the counter to just before
+     * it. A first insert leaves the column out entirely and takes the DB-level default this
      * {@code defaultValue} is materialized into, which is why the declared 0 still lands on a new row.
      */
     @Field(readonly = true, defaultValue = "0",
