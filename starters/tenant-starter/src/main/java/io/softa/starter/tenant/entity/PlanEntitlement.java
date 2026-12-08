@@ -31,6 +31,6 @@ public class PlanEntitlement extends AuditableModel {
     @Field(required = true, length = 64, description = "Plan code (= plan.id); no physical FK")
     private String planId;
 
-    @Field(required = true, length = 32, description = "Module id: a navigation's declared moduleId, else its id's first segment — core-hr / attendance / ai / …")
+    @Field(required = true, length = 32, description = "Module id (nav id first segment): core-hr / attendance / ai / …")
     private String moduleId;
 }

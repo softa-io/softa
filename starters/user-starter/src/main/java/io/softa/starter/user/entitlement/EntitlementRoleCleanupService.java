@@ -14,20 +14,19 @@ import io.softa.starter.user.entity.RoleDataScope;
 import io.softa.starter.user.entity.RoleNavigation;
 import io.softa.starter.user.entity.RoleSensitiveFieldSet;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.service.NavigationModelResolver;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleDataScopeService;
 import io.softa.starter.user.service.RoleNavigationService;
 import io.softa.starter.user.service.RoleSensitiveFieldSetService;
 import io.softa.starter.user.service.UserAccountService;
+import io.softa.framework.base.utils.NavIds;
 
 /**
  * Physically removes a tenant's over-plan role grants after a downgrade (版本计费 v2 §2.2 —
  * 2026-07-14 decision: hard clean, re-upgrade = admin re-selects, no auto-restore). Two passes:
  * <ol>
  *   <li><b>Nav grants</b> — delete each {@code role_navigation} grant whose navigation module is no
- *       longer entitled — the module the navigation declares, else its id's first segment — so this
- *       is module-precise.</li>
+ *       longer entitled (nav ids carry their module, so this is module-precise).</li>
  *   <li><b>Orphaned scope / sensitive grants</b> — for any role the downgrade left with <b>zero</b>
  *       remaining nav grants, delete its {@code role_data_scope} + {@code role_sensitive_field_set}
  *       rows too. These are keyed by <i>model</i> (not module), so they can't be filtered by the
@@ -61,20 +60,17 @@ public class EntitlementRoleCleanupService {
     private final RoleSensitiveFieldSetService roleSensitiveFieldSetService;
     private final UserAccountService userAccountService;
     private final PermissionCacheInvalidator cacheInvalidator;
-    private final NavigationModelResolver navigationModelResolver;
 
     public EntitlementRoleCleanupService(RoleNavigationService roleNavigationService,
                                          RoleDataScopeService roleDataScopeService,
                                          RoleSensitiveFieldSetService roleSensitiveFieldSetService,
                                          UserAccountService userAccountService,
-                                         PermissionCacheInvalidator cacheInvalidator,
-                                         NavigationModelResolver navigationModelResolver) {
+                                         PermissionCacheInvalidator cacheInvalidator) {
         this.roleNavigationService = roleNavigationService;
         this.roleDataScopeService = roleDataScopeService;
         this.roleSensitiveFieldSetService = roleSensitiveFieldSetService;
         this.userAccountService = userAccountService;
         this.cacheInvalidator = cacheInvalidator;
-        this.navigationModelResolver = navigationModelResolver;
     }
 
     /**
@@ -90,7 +86,7 @@ public class EntitlementRoleCleanupService {
         Set<Long> affectedRoles = new HashSet<>();
         int removed = 0;
         for (RoleNavigation grant : grants) {
-            String module = NavigationModelResolver.moduleOf(navigationModelResolver, grant.getNavigationId());
+            String module = NavIds.moduleOf(grant.getNavigationId());
             if (module != null && !entitledModules.contains(module)) {
                 roleNavigationService.deleteById(grant.getId());
                 if (grant.getRoleId() != null) {

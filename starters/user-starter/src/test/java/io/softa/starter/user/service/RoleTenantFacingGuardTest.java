@@ -20,7 +20,6 @@ import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.service.EntitlementService;
 import io.softa.framework.orm.service.ModelService;
-import io.softa.starter.user.entity.Navigation;
 import io.softa.starter.user.entity.RoleNavigation;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -57,8 +56,6 @@ class RoleTenantFacingGuardTest {
         when(models.searchList(eq("Permission"), any(FlexQuery.class))).thenAnswer(inv -> unscoped() ? List.of(
                 Map.of("id", "permission.employee.view", "navigationId", "navigation.corehr.employee"),
                 Map.of("id", "permission.payroll.run", "navigationId", "navigation.payroll.run"),
-                Map.of("id", "permission.corehr.overtime.create", "navigationId",
-                        "navigation.corehr.requests.overtime"),
                 Map.of("id", "permission.system.tenant-info.view", "navigationId",
                         "navigation.system.tenant-data.tenant-info")) : List.of());
         // The stored role: it already holds a platform page, saved before the check existed.
@@ -68,13 +65,7 @@ class RoleTenantFacingGuardTest {
         held.setPermissionIds(JsonUtils.stringToObject("[\"permission.system.tenant-info.view\"]", JsonNode.class));
         RoleNavigationService stored = mock(RoleNavigationService.class);
         when(stored.searchList(any(Filters.class))).thenAnswer(inv -> unscoped() ? List.of(held) : List.of());
-        // A page in core HR's menu that belongs to the overtime module's plan.
-        Navigation overtime = new Navigation();
-        overtime.setId("navigation.corehr.requests.overtime");
-        overtime.setModuleId("overtime");
-        NavigationModelResolver navigations = mock(NavigationModelResolver.class);
-        when(navigations.findNavigation("navigation.corehr.requests.overtime")).thenReturn(overtime);
-        guard = new RoleTenantFacingGuard(models, stored, navigations);
+        guard = new RoleTenantFacingGuard(models, stored);
         ReflectionTestUtils.setField(guard, "platformNavPrefixesCsv", "navigation.system.,navigation.studio.");
         EntitlementService entitlement = mock(EntitlementService.class);
         when(entitlement.entitledModules(anyLong())).thenReturn(Set.of("corehr"));
@@ -139,27 +130,6 @@ class RoleTenantFacingGuardTest {
                 [{"navigationId":"navigation.payroll.run","permissionIds":["permission.payroll.run"]}]
                 """))).isInstanceOf(BusinessException.class)
                 .hasMessageContaining("navigation.payroll.run");
-    }
-
-    /** The module a page declares decides, not the menu it sits in. */
-    @Test
-    void aPageOfAModuleThePlanDoesNotIncludeIsRefusedWhereverItSits() {
-        assertThatThrownBy(() -> saveIn(TENANT, false, rows("""
-                [{"navigationId":"navigation.corehr.requests.overtime",
-                  "permissionIds":["permission.corehr.overtime.create"]}]
-                """))).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("navigation.corehr.requests.overtime")
-                .hasMessageContaining("permission.corehr.overtime.create");
-    }
-
-    /** Filed under an entitled page, a permission of such a page is still refused. */
-    @Test
-    void aPermissionOfAPageDeclaringAnotherModuleIsRefusedUnderAnEntitledPage() {
-        assertThatThrownBy(() -> saveIn(TENANT, false, rows("""
-                [{"navigationId":"navigation.corehr.employee",
-                  "permissionIds":["permission.employee.view","permission.corehr.overtime.create"]}]
-                """))).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("permission.corehr.overtime.create");
     }
 
     /** A permission since removed from the catalog names no endpoint; its row's page decides. */
