@@ -18,9 +18,11 @@ import io.softa.starter.user.enums.NavigationType;
  * Forms a tree via parentId; type ∈ GROUP / MENU / BUTTON / TAB.
  * Loaded from data-system/navigation.json at startup.
  *
- * <p><b>Metadata note:</b> this package ({@code io.softa.starter.user.entity}) is NOT in scanner-scope,
- * so these annotations are NOT reconciled at runtime — the authoritative metadata lives in {@code sys_*}
- * (studio-managed). Annotations mirror the live {@code sys_field} for documentation / future scanning.
+ * <p><b>Metadata note:</b> these annotations are reconciled only where the app's {@code scanner-scope} names
+ * this package ({@code io.softa.starter.user.entity}); elsewhere the authoritative metadata is the live
+ * {@code sys_*} rows, and a field added here — {@code moduleId} — needs its column and {@code sys_field} row
+ * added the way that deployment adds catalog columns. Until it has them the plan gate reads every navigation
+ * by its id's first segment, and a navigation seed that carries the field is refused.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -54,6 +56,15 @@ public class Navigation extends AuditableModel {
 
     @Field(description = "Sort order within siblings")
     private Integer sortOrder;
+
+    /**
+     * The module this navigation counts under for the tenant's plan, when it is not the first segment of its
+     * id — see {@code NavIds.moduleOf(String, String)}. Written on the row itself, never inherited from the
+     * parent: the frontend's generator writes a page's value onto its tabs.
+     */
+    @Field(length = 32, description = "Plan module this navigation counts under (= PlanEntitlement.moduleId); "
+            + "null = the first segment of its id")
+    private String moduleId;
 
     @Field(fieldType = FieldType.ONE_TO_MANY, relatedModel = Permission.class, relatedField = "navigationId",
             description = "Permissions registered under this navigation")

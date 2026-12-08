@@ -1,6 +1,7 @@
 package io.softa.starter.user.service.impl;
 
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -11,7 +12,6 @@ import tools.jackson.databind.JsonNode;
 import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.enums.BuiltinRole;
-import io.softa.framework.base.utils.NavIds;
 import io.softa.framework.orm.annotation.SkipPermissionCheck;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
@@ -167,7 +167,9 @@ public class UiContextBuilder {
 
         // Navigation + permission grants. A tenant's own role never reaches the platform's menus,
         // whatever it was granted (mirrors DefaultPermissionSnapshotProvider): a grant saved before a
-        // menu became platform-only, or written around the wizard, opens nothing.
+        // menu became platform-only, or written around the wizard, opens nothing. Nor past the tenant's
+        // plan, as in the engine's build: this build answers /me/uiContext when the engine's snapshot is
+        // not cached, and the two have to agree or the menus show what the gate refuses.
         Set<String> navigations = new HashSet<>();
         Set<String> permissions = new HashSet<>();
         boolean tenantSide = isTenantSide(tenantId);
@@ -175,11 +177,13 @@ public class UiContextBuilder {
         List<RoleNavigation> navGrants = roleNavigationService.searchList(new FlexQuery(
                 List.of("navigationId", "permissionIds"),
                 new Filters().in(RoleNavigation::getRoleId, roleIds)));
+        PlanGate plan = tenantSide ? planGate(tenantId, navGrants) : PlanGate.ALL;
         for (RoleNavigation rn : navGrants) {
-            if (rn.getNavigationId() == null || (tenantSide && isPlatformNav(rn.getNavigationId()))) continue;
+            if (rn.getNavigationId() == null || (tenantSide && isPlatformNav(rn.getNavigationId()))
+                    || !plan.allowsNavigation(rn.getNavigationId())) continue;
             navigations.add(rn.getNavigationId());
             for (String pid : JsonArrayUtils.toStringList(rn.getPermissionIds(), true)) {
-                if (!platformPermissions.contains(pid)) {
+                if (!platformPermissions.contains(pid) && plan.allowsPermission(pid, rn.getNavigationId())) {
                     permissions.add(pid);
                 }
             }
@@ -284,17 +288,23 @@ public class UiContextBuilder {
             return List.of();
         }
         List<Long> roleIds = new ArrayList<>(byRole.keySet());
-        boolean tenantSide = isTenantSide(ContextHolder.getContext() == null ? null : ContextHolder.getContext().getTenantId());
+        Long tenantId = ContextHolder.getContext() == null ? null : ContextHolder.getContext().getTenantId();
+        boolean tenantSide = isTenantSide(tenantId);
         Set<String> platformPermissions = tenantSide ? platformPermissionIds() : Set.of();
-        for (RoleNavigation rn : roleNavigationService.searchList(new FlexQuery(
+        List<RoleNavigation> navGrants = roleNavigationService.searchList(new FlexQuery(
                 List.of("roleId", "navigationId", "permissionIds"),
-                new Filters().in(RoleNavigation::getRoleId, roleIds)))) {
+                new Filters().in(RoleNavigation::getRoleId, roleIds)));
+        // Narrowed by the plan as the engine narrows each role's pair, so the panel shows what holds.
+        PlanGate plan = tenantSide ? planGate(tenantId, navGrants) : PlanGate.ALL;
+        for (RoleNavigation rn : navGrants) {
             RoleGrantView view = byRole.get(rn.getRoleId());
-            if (view == null || (tenantSide && rn.getNavigationId() != null && isPlatformNav(rn.getNavigationId()))) {
+            String navId = rn.getNavigationId();
+            if (view == null || (tenantSide && navId != null && isPlatformNav(navId))
+                    || (navId != null && !plan.allowsNavigation(navId))) {
                 continue;
             }
             for (String pid : JsonArrayUtils.toStringList(rn.getPermissionIds(), true)) {
-                if (!platformPermissions.contains(pid)) {
+                if (!platformPermissions.contains(pid) && plan.allowsPermission(pid, navId)) {
                     view.getPermissions().add(pid);
                 }
             }
@@ -556,13 +566,60 @@ public class UiContextBuilder {
         return entitlementService.entitledModules(tenantId);
     }
 
-    /** Plan narrowing — mirrors the FE {@code navModuleOf} gating. Null set → everything entitled. */
-    private static boolean isEntitled(String navId, Set<String> entitled) {
+    /** Plan narrowing — mirrors the FE {@code navigationModuleOf} gating: the module the navigation declares, else
+     *  its id's first segment. Null set → everything entitled. */
+    private boolean isEntitled(String navId, Set<String> entitled) {
         if (entitled == null) {
             return true;
         }
-        String moduleId = NavIds.moduleOf(navId);
+        String moduleId = NavigationModelResolver.moduleOf(navigationModelResolver, navId);
         return moduleId == null || entitled.contains(moduleId);
+    }
+
+    /**
+     * Which of a customer tenant's role grants its plan includes: navigations of an entitled module, and
+     * permissions registered under such navigations. Mirrors the engine's own gate
+     * ({@code DefaultPermissionSnapshotProvider.planGate}); {@link PlanGate#ALL} without a gate.
+     */
+    private PlanGate planGate(Long tenantId, Collection<RoleNavigation> navGrants) {
+        Set<String> entitled = entitledModulesOrNull(tenantId);
+        if (entitled == null) {
+            return PlanGate.ALL;
+        }
+        Set<String> permissionIds = new HashSet<>();
+        for (RoleNavigation rn : navGrants) {
+            permissionIds.addAll(JsonArrayUtils.toStringList(rn.getPermissionIds(), true));
+        }
+        Map<String, String> navigationOf = new HashMap<>();
+        if (!permissionIds.isEmpty()) {
+            for (Map<String, Object> p : modelService.searchList("Permission", new FlexQuery(
+                    List.of("id", "navigationId"), new Filters().in("id", new ArrayList<>(permissionIds))))) {
+                Object id = p.get("id");
+                Object navId = p.get("navigationId");
+                if (id != null && navId != null) {
+                    navigationOf.put(id.toString(), navId.toString());
+                }
+            }
+        }
+        return new PlanGate(navId -> navId != null && isEntitled(navId, entitled), navigationOf);
+    }
+
+    /**
+     * The plan's answer for a role's grants; {@link #ALL} where every grant stands. A permission is judged by
+     * the navigation it is registered under, wherever the role row filed it; one the catalog does not know is
+     * judged by its row's navigation.
+     */
+    private record PlanGate(Predicate<String> navigation, Map<String, String> navigationOf) {
+        static final PlanGate ALL = new PlanGate(n -> true, Map.of());
+
+        boolean allowsNavigation(String navId) {
+            return navigation.test(navId);
+        }
+
+        boolean allowsPermission(String permissionId, String rowNavigation) {
+            String registered = navigationOf.get(permissionId);
+            return navigation.test(registered != null ? registered : rowNavigation);
+        }
     }
 
     /** Roles for a user, filtered to active=true (inactive = revoked, per design §3.5). */
