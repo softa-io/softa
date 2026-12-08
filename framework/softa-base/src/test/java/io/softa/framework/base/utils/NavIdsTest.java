@@ -14,4 +14,19 @@ class NavIdsTest {
         assertThat(NavIds.moduleOf(null)).isNull();
         assertThat(NavIds.moduleOf("  ")).isNull();
     }
+
+    @Test
+    void moduleOf_prefersTheDeclaredModule() {
+        assertThat(NavIds.moduleOf("navigation.home.approvals.create-request.overtime", "overtime"))
+                .isEqualTo("overtime");
+        assertThat(NavIds.moduleOf("navigation.home.approvals.create-request.overtime", " overtime "))
+                .isEqualTo("overtime");
+    }
+
+    @Test
+    void moduleOf_fallsBackToTheFirstSegmentWhenNoneIsDeclared() {
+        assertThat(NavIds.moduleOf("navigation.home.approvals.create-request.leave", null)).isEqualTo("home");
+        assertThat(NavIds.moduleOf("navigation.home.approvals.create-request.leave", " ")).isEqualTo("home");
+        assertThat(NavIds.moduleOf(null, null)).isNull();
+    }
 }

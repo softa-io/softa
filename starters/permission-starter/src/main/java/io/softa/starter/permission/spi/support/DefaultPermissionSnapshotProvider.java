@@ -103,6 +103,8 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
     static final Set<String> DEPARTMENT_CONDITIONS = DepartmentGrantRules.HOLDER_CONDITIONS;
     /** The role data scope field exempting a model from the department grant. */
     private static final String F_DEPARTMENT_GRANT_EXEMPT = "departmentGrantExempt";
+    /** The plan module a navigation declares — see {@link NavIds#moduleOf(String, String)}. */
+    private static final String F_NAV_MODULE = "moduleId";
 
     private final CacheService cacheService;
     private final ModelService<?> modelService;
@@ -153,6 +155,10 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
      *  tree, whose rows change only at startup; null until then. */
     private volatile Map<String, List<String>> ancestorChains;
 
+    /** navId → the plan module its row declares, for the rows that declare one; built with
+     *  {@link #ancestorChains}, from the same rows. */
+    private volatile Map<String, String> declaredModules;
+
     public DefaultPermissionSnapshotProvider(CacheService cacheService,
                                              ModelService<?> modelService,
                                              SensitiveFieldSetCache sensitiveFieldSetCache,
@@ -189,12 +195,27 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
     }
 
     /**
-     * Build the leaf → ancestor-chain index from the Navigation tree; empty where the model is absent (a
-     * pure-enforce deployment), whose snapshot builds fail closed anyway.
+     * Build the leaf → ancestor-chain index from the Navigation tree, and the index of the plan modules
+     * navigations declare; empty where the model is absent (a pure-enforce deployment), whose snapshot
+     * builds fail closed anyway.
      */
     @Override
     public void build() {
-        ancestorChains = ModelManager.existModel(M_NAV) ? buildAncestorChains() : Map.of();
+        if (!ModelManager.existModel(M_NAV)) {
+            declaredModules = Map.of();
+            ancestorChains = Map.of();
+            return;
+        }
+        List<NavigationView> all = modelService.searchList(M_NAV,
+                new FlexQuery(List.of("id", "parentId", F_NAV_MODULE), new Filters()), NavigationView.class);
+        Map<String, String> modules = new HashMap<>();
+        for (NavigationView n : all) {
+            if (n.getId() != null && n.getModuleId() != null && !n.getModuleId().isBlank()) {
+                modules.put(n.getId(), n.getModuleId().trim());
+            }
+        }
+        declaredModules = Map.copyOf(modules);
+        ancestorChains = buildAncestorChains(all);
     }
 
     @Override
@@ -767,9 +788,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
         return built;
     }
 
-    private Map<String, List<String>> buildAncestorChains() {
-        List<NavigationView> all = modelService.searchList(M_NAV,
-                new FlexQuery(List.of("id", "parentId"), new Filters()), NavigationView.class);
+    private static Map<String, List<String>> buildAncestorChains(List<NavigationView> all) {
         if (all.isEmpty()) {
             return Map.of();
         }
@@ -920,14 +939,24 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
         }
     }
 
-    /** Plan narrowing — mirrors the FE {@code navModuleOf} gating. Null set (no gate installed, or no
-     *  tenant) → everything entitled. */
-    private static boolean isEntitled(String navId, Set<String> entitled) {
+    /** Plan narrowing — mirrors the FE {@code navigationModuleOf} gating: the module the navigation declares,
+     *  else its id's first segment. Null set (no gate installed, or no tenant) → everything entitled. */
+    private boolean isEntitled(String navId, Set<String> entitled) {
         if (entitled == null) {
             return true;
         }
-        String moduleId = NavIds.moduleOf(navId);
+        String moduleId = NavIds.moduleOf(navId, declaredModules().get(navId));
         return moduleId == null || entitled.contains(moduleId);
+    }
+
+    private Map<String, String> declaredModules() {
+        Map<String, String> built = declaredModules;
+        if (built == null) {
+            throw new IllegalStateException("The navigations' plan modules are read before they are built: they "
+                    + "are built at startup, once the seed files the build owns have loaded, and nothing may ask "
+                    + "them before.");
+        }
+        return built;
     }
 
     /**
@@ -1072,6 +1101,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
     @Data public static class NavigationView {
         private String id;
         private String parentId;
+        private String moduleId;
     }
 
     @Data public static class PermissionView {
