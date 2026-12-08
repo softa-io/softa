@@ -7,12 +7,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.softa.framework.orm.domain.Filters;
-import io.softa.starter.user.entity.Navigation;
 import io.softa.starter.user.entity.RoleDataScope;
 import io.softa.starter.user.entity.RoleNavigation;
 import io.softa.starter.user.entity.RoleSensitiveFieldSet;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.service.NavigationModelResolver;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleDataScopeService;
 import io.softa.starter.user.service.RoleNavigationService;
@@ -40,7 +38,6 @@ class EntitlementRoleCleanupServiceTest {
     private RoleSensitiveFieldSetService roleSensitiveFieldSetService;
     private UserAccountService userAccountService;
     private PermissionCacheInvalidator cacheInvalidator;
-    private NavigationModelResolver navigationModelResolver;
     private EntitlementRoleCleanupService service;
 
     @BeforeEach
@@ -50,10 +47,9 @@ class EntitlementRoleCleanupServiceTest {
         roleSensitiveFieldSetService = mock(RoleSensitiveFieldSetService.class);
         userAccountService = mock(UserAccountService.class);
         cacheInvalidator = mock(PermissionCacheInvalidator.class);
-        navigationModelResolver = mock(NavigationModelResolver.class);
         service = new EntitlementRoleCleanupService(
                 roleNavigationService, roleDataScopeService, roleSensitiveFieldSetService,
-                userAccountService, cacheInvalidator, navigationModelResolver);
+                userAccountService, cacheInvalidator);
         when(userAccountService.searchList(any(Filters.class)))
                 .thenReturn(List.of(account(1_001L), account(1_002L)));
     }
@@ -107,25 +103,6 @@ class EntitlementRoleCleanupServiceTest {
         verify(roleNavigationService).deleteById(3L);
         verify(roleNavigationService, never()).deleteById(1L);           // entitled grant kept
         verify(cacheInvalidator).evictBatch(TENANT, Set.of(1_001L, 1_002L));   // every user, not just 100/200
-    }
-
-    /** A page counts under the module it declares, not the menu it sits in. */
-    @Test
-    void aPageDeclaringADroppedModuleIsRemovedFromAnEntitledMenu() {
-        Navigation overtime = new Navigation();
-        overtime.setId("navigation.home.approvals.create-request.overtime");
-        overtime.setModuleId("overtime");
-        when(navigationModelResolver.findNavigation("navigation.home.approvals.create-request.overtime"))
-                .thenReturn(overtime);
-        RoleNavigation keep = grant(1L, 100L, "navigation.home.approvals.create-request.leave");
-        RoleNavigation drop = grant(2L, 100L, "navigation.home.approvals.create-request.overtime");
-        when(roleNavigationService.searchList(any(Filters.class))).thenReturn(List.of(keep, drop));
-
-        int removed = service.cleanup(TENANT, Set.of("home", "leave"));
-
-        assertThat(removed).isEqualTo(1);
-        verify(roleNavigationService).deleteById(2L);
-        verify(roleNavigationService, never()).deleteById(1L);
     }
 
     @Test

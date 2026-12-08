@@ -75,16 +75,6 @@ tenant-starter needs no user-starter dependency:
     it the floor would be the cheapest *paid* plan and expired tenants would keep it for free. The floor
     lookup deliberately does **not** filter on `active`, so an unsellable placeholder plan works as the
     floor; the "`planId` must not be the floor" guard then also stops ops from selling it by hand.
-- **Which module a page counts under** is the module its `Navigation` row declares (`moduleId`), else the
-  first segment of its id (`navigation.core-hr.employee → core-hr`) — `NavIds.moduleOf` in softa-base,
-  the one rule the permission snapshot, the role screen's guard, the `/me/uiContext` build and the
-  downgrade cleanup all read. A page declares one when it sits in one module's menu but belongs to
-  another's plan (a Home tab for overtime requests); the row carries its own value, never its parent's.
-  **Upgrading:** the column `navigation.module_id` (`VARCHAR(32)`, nullable) and its `sys_field` row
-  (`Navigation.moduleId`, `STRING`, length 32 — the shape of `Navigation.model`) must exist before the
-  version that adds them starts, because the permission snapshot reads the field while the application
-  starts and an unknown field stops the start. An application that applies DDL at boot gets both then; any
-  other adds them by SQL with its release. No backfill: null is the first segment.
 - **`SubscriptionProjectionService`** is the **only** writer of the main table. `refresh(tenant)` is
   staleness-gated (no-op when `projectedForDate` already equals the tenant's local today); `refreshNow`
   is the unconditional variant the write path uses; `refreshAll` batches the scheduled warm-up in two

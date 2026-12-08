@@ -292,56 +292,52 @@ class UiContextBuilderTest {
     // ordinary role's grants unnarrowed, so a grant on a module the plan does not include showed in the
     // menus there while the gate refused it.
 
-    /** An employee role in tenant 7 holding Home's leave and overtime tabs; overtime is its own module. */
-    private void employeeWithRequestTabs() {
+    /** An employee role in tenant 7 holding a leave page and an overtime page, each of its own module. */
+    private void employeeWithRequestPages() {
         when(userRoleRelService.searchList(any(FlexQuery.class))).thenReturn(List.of(rel(42L, 100L)));
         when(roleService.searchList(any(FlexQuery.class))).thenReturn(List.of(role(100L, "EMPLOYEE")));
         when(roleNavigationService.searchList(any(FlexQuery.class))).thenReturn(List.of(
-                roleNav("home.requests.leave", "leave.create"),
-                roleNav("home.requests.overtime", "overtime.create")));
+                roleNav("leave.my-requests", "leave.create"),
+                roleNav("overtime.my-requests", "overtime.create")));
         when(modelService.searchList(eq("Permission"), any(FlexQuery.class))).thenReturn(List.of(
-                Map.of("id", "leave.create", "navigationId", "home.requests.leave"),
-                Map.of("id", "overtime.create", "navigationId", "home.requests.overtime")));
-        Navigation overtime = nav("home.requests.overtime", null, NavigationType.TAB);
-        overtime.setModuleId("overtime");
-        when(navigationModelResolver.findNavigation("home.requests.overtime")).thenReturn(overtime);
+                Map.of("id", "leave.create", "navigationId", "leave.my-requests"),
+                Map.of("id", "overtime.create", "navigationId", "overtime.my-requests")));
     }
 
     @Test
     void build_ordinaryRole_dropsAPageOfAModuleThePlanDoesNotInclude() {
-        employeeWithRequestTabs();
+        employeeWithRequestPages();
         EntitlementService gate = mock(EntitlementService.class);
-        when(gate.entitledModules(7L)).thenReturn(Set.of("home"));
+        when(gate.entitledModules(7L)).thenReturn(Set.of("leave"));
         ReflectionTestUtils.setField(builder, "entitlementService", gate);
 
         UiContext out = builder.build(42L, 7L);
 
-        // The overtime tab sits in Home's menu but counts under the overtime module it declares.
-        assertThat(out.getNavigations()).containsExactly("home.requests.leave");
+        assertThat(out.getNavigations()).containsExactly("leave.my-requests");
         assertThat(out.getPermissions()).containsExactly("leave.create");
     }
 
     @Test
     void build_ordinaryRole_keepsThePageOnceThePlanIncludesItsModule() {
-        employeeWithRequestTabs();
+        employeeWithRequestPages();
         EntitlementService gate = mock(EntitlementService.class);
-        when(gate.entitledModules(7L)).thenReturn(Set.of("home", "overtime"));
+        when(gate.entitledModules(7L)).thenReturn(Set.of("leave", "overtime"));
         ReflectionTestUtils.setField(builder, "entitlementService", gate);
 
         UiContext out = builder.build(42L, 7L);
 
-        assertThat(out.getNavigations()).containsExactlyInAnyOrder("home.requests.leave", "home.requests.overtime");
+        assertThat(out.getNavigations()).containsExactlyInAnyOrder("leave.my-requests", "overtime.my-requests");
         assertThat(out.getPermissions()).containsExactlyInAnyOrder("leave.create", "overtime.create");
     }
 
     /** A permission is judged by the page it is registered under, whichever row filed it. */
     @Test
     void build_ordinaryRole_dropsAPermissionOfAnExcludedPageFiledUnderAnIncludedOne() {
-        employeeWithRequestTabs();
+        employeeWithRequestPages();
         when(roleNavigationService.searchList(any(FlexQuery.class))).thenReturn(List.of(
-                roleNav("home.requests.leave", "leave.create", "overtime.create")));
+                roleNav("leave.my-requests", "leave.create", "overtime.create")));
         EntitlementService gate = mock(EntitlementService.class);
-        when(gate.entitledModules(7L)).thenReturn(Set.of("home"));
+        when(gate.entitledModules(7L)).thenReturn(Set.of("leave"));
         ReflectionTestUtils.setField(builder, "entitlementService", gate);
 
         UiContext out = builder.build(42L, 7L);
@@ -351,31 +347,14 @@ class UiContextBuilderTest {
 
     @Test
     void build_ordinaryRole_onThePlatformTenant_isNotNarrowed() {
-        employeeWithRequestTabs();
+        employeeWithRequestPages();
         EntitlementService gate = mock(EntitlementService.class);
-        when(gate.entitledModules(any())).thenReturn(Set.of("home"));
+        when(gate.entitledModules(any())).thenReturn(Set.of("leave"));
         ReflectionTestUtils.setField(builder, "entitlementService", gate);
 
         UiContext out = builder.build(42L, io.softa.framework.base.constant.BaseConstant.PLATFORM_TENANT_ID);
 
-        assertThat(out.getNavigations()).containsExactlyInAnyOrder("home.requests.leave", "home.requests.overtime");
-    }
-
-    @Test
-    void build_tenantAdmin_dropsAPageDeclaringAModuleThePlanDoesNotInclude() {
-        tenantAdminOf(7L);
-        Navigation payslips = nav("core-hr.payslips", null, NavigationType.MENU);
-        payslips.setModuleId("payroll");
-        when(navigationModelResolver.allNavigations()).thenReturn(List.of(
-                nav("core-hr.employee", null, NavigationType.MENU), payslips));
-        when(navigationModelResolver.findNavigation("core-hr.payslips")).thenReturn(payslips);
-        EntitlementService gate = mock(EntitlementService.class);
-        when(gate.entitledModules(7L)).thenReturn(Set.of("core-hr"));
-        ReflectionTestUtils.setField(builder, "entitlementService", gate);
-
-        UiContext out = buildAsTenantAdmin();
-
-        assertThat(out.getNavigations()).containsExactly("core-hr.employee");
+        assertThat(out.getNavigations()).containsExactlyInAnyOrder("leave.my-requests", "overtime.my-requests");
     }
 
     // ─── build() for a consultant — the half that was missed ───

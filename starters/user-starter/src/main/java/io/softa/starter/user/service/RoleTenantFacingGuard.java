@@ -21,6 +21,7 @@ import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.context.ContextUtils;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.utils.JsonUtils;
+import io.softa.framework.base.utils.NavIds;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.service.EntitlementService;
@@ -52,7 +53,6 @@ public class RoleTenantFacingGuard {
 
     private final ModelService<?> modelService;
     private final RoleNavigationService roleNavigationService;
-    private final NavigationModelResolver navigationModelResolver;
 
     @Value("${permission.platform-nav-prefixes:}")
     private String platformNavPrefixesCsv;
@@ -61,11 +61,9 @@ public class RoleTenantFacingGuard {
     @Autowired(required = false)
     private EntitlementService entitlementService;
 
-    public RoleTenantFacingGuard(ModelService<?> modelService, @Lazy RoleNavigationService roleNavigationService,
-                                 NavigationModelResolver navigationModelResolver) {
+    public RoleTenantFacingGuard(ModelService<?> modelService, @Lazy RoleNavigationService roleNavigationService) {
         this.modelService = modelService;
         this.roleNavigationService = roleNavigationService;
-        this.navigationModelResolver = navigationModelResolver;
     }
 
     /**
@@ -152,7 +150,7 @@ public class RoleTenantFacingGuard {
         if (entitled == null) {
             return true;
         }
-        String moduleId = NavigationModelResolver.moduleOf(navigationModelResolver, navId);
+        String moduleId = NavIds.moduleOf(navId);
         return moduleId == null || entitled.contains(moduleId);
     }
 

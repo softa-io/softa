@@ -1,12 +1,9 @@
 package io.softa.framework.base.utils;
 
 /**
- * Helpers for {@code navigation.*} ids. The <b>module id</b> — what a tenant's plan entitles — is the
- * module the navigation row declares ({@code Navigation.moduleId}), and otherwise the first path segment
- * after the {@code navigation.} prefix — e.g. {@code navigation.core-hr.employee.list → core-hr}. A page
- * declares one when it sits in one module's menu but belongs to another's plan: Home's overtime tab, which
- * only a plan with overtime opens. This mirrors
- * the FE {@code navigationModuleOf}; kept as the single BE definition so the RBAC consumers cannot drift —
+ * Helpers for {@code navigation.*} ids. The <b>module id</b> is the first path segment after the
+ * {@code navigation.} prefix — e.g. {@code navigation.core-hr.employee.list → core-hr}. This mirrors
+ * the FE {@code navModuleOf}; kept as the single BE definition so the RBAC consumers cannot drift —
  * {@code UiContextBuilder} plan-narrowing and {@code EntitlementRoleCleanupService} downgrade cleanup
  * in user-starter, and the snapshot / route gate in permission-starter.
  *
@@ -24,24 +21,7 @@ public final class NavIds {
     private NavIds() {
     }
 
-    /**
-     * The module a navigation counts under for the plan: {@code declaredModuleId} — the row's
-     * {@code Navigation.moduleId} — when it has one, else {@link #moduleOf(String) the id's first segment}.
-     * The navigation row is not read here: this class has no ORM in it, so a caller holding the row, or an
-     * index built from the rows, passes its value.
-     */
-    public static String moduleOf(String navId, String declaredModuleId) {
-        if (declaredModuleId != null && !declaredModuleId.isBlank()) {
-            return declaredModuleId.trim();
-        }
-        return moduleOf(navId);
-    }
-
-    /**
-     * The first segment after {@code navigation.} (tolerates a prefix-less id; null/blank → null). The plan's
-     * module for a navigation that declares none; a caller that can see the row asks
-     * {@link #moduleOf(String, String)}.
-     */
+    /** Module id = first segment after {@code navigation.} (tolerates a prefix-less id; null/blank → null). */
     public static String moduleOf(String navId) {
         if (navId == null || navId.isBlank()) {
             return null;

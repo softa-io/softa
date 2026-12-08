@@ -12,6 +12,7 @@ import tools.jackson.databind.JsonNode;
 import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.enums.BuiltinRole;
+import io.softa.framework.base.utils.NavIds;
 import io.softa.framework.orm.annotation.SkipPermissionCheck;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
@@ -562,13 +563,12 @@ public class UiContextBuilder {
         return entitlementService.entitledModules(tenantId);
     }
 
-    /** Plan narrowing — mirrors the FE {@code navigationModuleOf} gating: the module the navigation declares, else
-     *  its id's first segment. Null set → everything entitled. */
-    private boolean isEntitled(String navId, Set<String> entitled) {
+    /** Plan narrowing — mirrors the FE {@code navModuleOf} gating. Null set → everything entitled. */
+    private static boolean isEntitled(String navId, Set<String> entitled) {
         if (entitled == null) {
             return true;
         }
-        String moduleId = NavigationModelResolver.moduleOf(navigationModelResolver, navId);
+        String moduleId = NavIds.moduleOf(navId);
         return moduleId == null || entitled.contains(moduleId);
     }
 
