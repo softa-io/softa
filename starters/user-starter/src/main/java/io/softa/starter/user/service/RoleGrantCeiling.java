@@ -710,14 +710,10 @@ public class RoleGrantCeiling {
     static final String UNRESOLVED_ROOT = "?";
 
     /**
-     * Each role's department grant, as the {@code idPath} of every department it names. Read only where
-     * the role model declares the grant; a role without one keeps {@code null}, which is every role of an
-     * application that has not configured any.
+     * Each role's department grant, as the {@code idPath} of every department it names; a role without
+     * one keeps {@code null}.
      */
     private void loadDepartmentPaths(Map<Long, Grants> grants, @Nullable EmpInfo employee) {
-        if (!DepartmentGrants.declared()) {
-            return;
-        }
         Map<Long, Set<Long>> rootsByRole = new LinkedHashMap<>();
         for (Role role : roleService.searchList(new Filters().in(Role::getId, grants.keySet()))) {
             Set<Long> roots = DepartmentGrants.roots(role.getDepartmentGrant());

@@ -515,11 +515,8 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
 
         // 3b. Row-scope grants, keyed by model.
         Map<String, List<ScopeRule>> modelScopeMap = new HashMap<>();
-        List<String> scopeFields = new ArrayList<>(List.of("roleId", "model", "dataScopes", "scopeCondition"));
-        // Asked for only where declared, as the role's department grant is (loadActiveRolesFor).
-        if (ModelManager.getModelFieldOrNull(M_ROLE_SCOPE, F_DEPARTMENT_GRANT_EXEMPT) != null) {
-            scopeFields.add(F_DEPARTMENT_GRANT_EXEMPT);
-        }
+        List<String> scopeFields =
+                List.of("roleId", "model", "dataScopes", "scopeCondition", F_DEPARTMENT_GRANT_EXEMPT);
         List<RoleDataScopeView> scopeGrants = modelService.searchList(M_ROLE_SCOPE,
                 new FlexQuery(scopeFields, new Filters().in("roleId", roleIds)),
                 RoleDataScopeView.class);
@@ -748,12 +745,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
         if (roleIds.isEmpty()) {
             return List.of();
         }
-        List<String> fields = new ArrayList<>(List.of("id", "code", "name", "active"));
-        // Asked for only where the column is declared, so an application that has not added it yet
-        // builds exactly the snapshot it built before rather than failing on an unknown field.
-        if (ModelManager.getModelFieldOrNull(M_ROLE, F_DEPARTMENT_GRANT) != null) {
-            fields.add(F_DEPARTMENT_GRANT);
-        }
+        List<String> fields = List.of("id", "code", "name", "active", F_DEPARTMENT_GRANT);
         return modelService.searchList(M_ROLE,
                 new FlexQuery(fields, new Filters().in("id", roleIds).eq("active", true)),
                 RoleView.class);

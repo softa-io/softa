@@ -18,7 +18,6 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import io.softa.framework.base.exception.BusinessException;
-import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.dto.WizardSaveDTO;
@@ -60,7 +59,6 @@ class RoleDepartmentGrantWizardTest {
     @BeforeEach
     void setUp() {
         modelManager = Mockito.mockStatic(ModelManager.class);
-        declareColumn(true);
         roleService = mock(RoleService.class);
         when(roleService.createOne(any(Role.class))).thenReturn(42L);
         ceiling = mock(RoleGrantCeiling.class);
@@ -91,11 +89,6 @@ class RoleDepartmentGrantWizardTest {
     @AfterEach
     void tearDown() {
         modelManager.close();
-    }
-
-    private void declareColumn(boolean declared) {
-        modelManager.when(() -> ModelManager.getModelFieldOrNull("Role", DepartmentGrants.FIELD))
-                .thenReturn(declared ? mock(MetaField.class) : null);
     }
 
     private static ObjectNode roleUpdate(String departmentGrant) {
@@ -161,14 +154,6 @@ class RoleDepartmentGrantWizardTest {
         assertThatThrownBy(() -> controller.createWithWizard(body(roleUpdate("[{\"scopeType\":\"DEPT_SUBTREE\"}]"))))
                 .isInstanceOf(BusinessException.class);
         verify(roleService, never()).createOne(any(Role.class));
-    }
-
-    @Test
-    void aGrantIsRefusedWhereTheRoleModelHasNoColumnForIt() {
-        declareColumn(false);
-
-        assertThatThrownBy(() -> controller.createWithWizard(body(roleUpdate(SUBTREE_5))))
-                .isInstanceOf(BusinessException.class);
     }
 
     // ---- role-save validators ----------------------------------------------

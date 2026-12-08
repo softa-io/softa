@@ -309,11 +309,7 @@ public class UiContextBuilder {
                 }
             }
         }
-        List<String> scopeFields = new ArrayList<>(List.of("roleId", "model", "dataScopes", "scopeCondition"));
-        // Asked for only where declared, as the department grant below is.
-        if (DepartmentGrants.exemptDeclared()) {
-            scopeFields.add("departmentGrantExempt");
-        }
+        List<String> scopeFields = List.of("roleId", "model", "dataScopes", "scopeCondition", "departmentGrantExempt");
         for (RoleDataScope rds : roleDataScopeService.searchList(new FlexQuery(
                 scopeFields, new Filters().in(RoleDataScope::getRoleId, roleIds)))) {
             RoleGrantView view = byRole.get(rds.getRoleId());
@@ -630,11 +626,7 @@ public class UiContextBuilder {
         Set<Long> roleIds = rels.stream()
                 .map(UserRoleRel::getRoleId).filter(Objects::nonNull).collect(Collectors.toSet());
         if (roleIds.isEmpty()) return List.of();
-        List<String> fields = new ArrayList<>(List.of("id", "code", "name", "active"));
-        // Asked for only where declared, so an application that has not added it reads its roles as before.
-        if (DepartmentGrants.declared()) {
-            fields.add(DepartmentGrants.FIELD);
-        }
+        List<String> fields = List.of("id", "code", "name", "active", DepartmentGrants.FIELD);
         return roleService.searchList(new FlexQuery(
                 fields, new Filters().in(Role::getId, roleIds).eq(Role::getActive, true)));
     }

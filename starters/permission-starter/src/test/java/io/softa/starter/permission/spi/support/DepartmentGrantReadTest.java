@@ -64,11 +64,10 @@ class DepartmentGrantReadTest {
     }
 
     /**
-     * Two roles with the given department grants (null = no grant), built with or without the column
-     * declared on the role model.
+     * Two roles with the given department grants (null = no grant).
      */
     @SuppressWarnings("unchecked")
-    private static PermissionInfo build(String role1Grant, String role2Grant, boolean columnDeclared) {
+    private static PermissionInfo build(String role1Grant, String role2Grant) {
         ModelService<Long> modelService = mock(ModelService.class);
         lastModelService = modelService;
         when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class))).thenReturn(List.of());
@@ -76,14 +75,8 @@ class DepartmentGrantReadTest {
                 .thenReturn(List.of(
                         view(DefaultPermissionSnapshotProvider.UserRoleRelView.class, Map.of("roleId", 1)),
                         view(DefaultPermissionSnapshotProvider.UserRoleRelView.class, Map.of("roleId", 2))));
-        when(modelService.searchList(eq("Role"), any(FlexQuery.class), any(Class.class))).thenAnswer(inv -> {
-            FlexQuery query = inv.getArgument(1);
-            boolean asked = query.getFields().contains(DefaultPermissionSnapshotProvider.F_DEPARTMENT_GRANT);
-            List<DefaultPermissionSnapshotProvider.RoleView> roles = new ArrayList<>();
-            roles.add(role(1, asked ? role1Grant : null));
-            roles.add(role(2, asked ? role2Grant : null));
-            return roles;
-        });
+        when(modelService.searchList(eq("Role"), any(FlexQuery.class), any(Class.class)))
+                .thenReturn(List.of(role(1, role1Grant), role(2, role2Grant)));
         for (String model : List.of("RoleNavigation", "RoleDataScope", "RoleSensitiveFieldSet", "Navigation")) {
             when(modelService.searchList(eq(model), any(FlexQuery.class), any(Class.class))).thenReturn(List.of());
         }
@@ -115,10 +108,6 @@ class DepartmentGrantReadTest {
             models.when(() -> ModelManager.existModel(ModelConstant.DEPARTMENT_MODEL)).thenReturn(true);
             models.when(() -> ModelManager.getModelFieldOrNull(ModelConstant.DEPARTMENT_MODEL, IdPath.FIELD))
                     .thenReturn(mock(MetaField.class));
-            if (columnDeclared) {
-                models.when(() -> ModelManager.getModelFieldOrNull("Role",
-                        DefaultPermissionSnapshotProvider.F_DEPARTMENT_GRANT)).thenReturn(mock(MetaField.class));
-            }
             DefaultPermissionSnapshotProvider provider = new DefaultPermissionSnapshotProvider(null, modelService,
                     mock(SensitiveFieldSetCache.class), () -> null, List.of(), List.of());
             provider.build();
@@ -135,7 +124,7 @@ class DepartmentGrantReadTest {
 
     @Test
     void aRoleWithoutAGrantIsUnrestrictedAndCostsNoRead() {
-        PermissionInfo info = build(null, null, true);
+        PermissionInfo info = build(null, null);
 
         assertThat(info.getRoleGrants()).allSatisfy(g -> assertThat(g.getGrantedDepartmentPaths()).isNull());
         verify(lastModelService, never()).searchList(eq(ModelConstant.DEPARTMENT_MODEL), any(FlexQuery.class));
@@ -143,7 +132,7 @@ class DepartmentGrantReadTest {
 
     @Test
     void aGrantKeepsItsRootsPathsForTheTreeToBeReadLive() {
-        PermissionInfo info = build("[" + subtree("1") + "]", "[" + subtree("5") + "," + subtree("50") + "]", true);
+        PermissionInfo info = build("[" + subtree("1") + "]", "[" + subtree("5") + "," + subtree("50") + "]");
 
         // The roots only: what sits under them is matched at query time, so a department created or moved under
         // one later is in the grant without the snapshot being rebuilt.
@@ -153,7 +142,7 @@ class DepartmentGrantReadTest {
 
     @Test
     void disabledRootsAreReadToo() {
-        build("[" + subtree("1") + "]", null, true);
+        build("[" + subtree("1") + "]", null);
 
         // A disabled root still bounds the enabled departments under it.
         verify(lastModelService).searchList(eq(ModelConstant.DEPARTMENT_MODEL), argThat((FlexQuery q) ->
@@ -162,7 +151,7 @@ class DepartmentGrantReadTest {
 
     @Test
     void allIsUnrestrictedAndEmptyIsNothing() {
-        PermissionInfo info = build("[{\"scopeType\":\"ALL\"}]", "[]", true);
+        PermissionInfo info = build("[{\"scopeType\":\"ALL\"}]", "[]");
 
         assertThat(info.getRoleGrants().get(0).getGrantedDepartmentPaths()).isNull();
         assertThat(info.getRoleGrants().get(1).getGrantedDepartmentPaths()).isEmpty();
@@ -172,7 +161,7 @@ class DepartmentGrantReadTest {
     @Test
     void aGrantNothingCanResolveFailsClosed() {
         // A root that no longer exists, and a rule of a type the grant does not take.
-        PermissionInfo info = build("[" + subtree("777") + "]", "[{\"scopeType\":\"MANAGED_DEPARTMENTS\"}]", true);
+        PermissionInfo info = build("[" + subtree("777") + "]", "[{\"scopeType\":\"MANAGED_DEPARTMENTS\"}]");
 
         assertThat(info.getRoleGrants().get(0).getGrantedDepartmentPaths()).isEmpty();
         assertThat(info.getRoleGrants().get(1).getGrantedDepartmentPaths()).isEmpty();
@@ -181,17 +170,10 @@ class DepartmentGrantReadTest {
     @Test
     void rolesWithTheSameGrantShareOneResolution() {
         String grant = "[" + subtree("5") + "]";
-        PermissionInfo info = build(grant, grant, true);
+        PermissionInfo info = build(grant, grant);
 
         assertThat(info.getRoleGrants().get(1).getGrantedDepartmentPaths()).containsExactly("/1/5");
         // One read of the roots — for both roles.
         verify(lastModelService, times(1)).searchList(eq(ModelConstant.DEPARTMENT_MODEL), any(FlexQuery.class));
-    }
-
-    @Test
-    void anApplicationWithoutTheColumnBuildsTheSnapshotItAlwaysDid() {
-        PermissionInfo info = build("[" + subtree("1") + "]", "[]", false);
-
-        assertThat(info.getRoleGrants()).allSatisfy(g -> assertThat(g.getGrantedDepartmentPaths()).isNull());
     }
 }
