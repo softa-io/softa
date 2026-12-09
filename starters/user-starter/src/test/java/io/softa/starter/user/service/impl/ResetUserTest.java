@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
@@ -19,6 +20,7 @@ import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.SecurityAction;
+import io.softa.starter.user.event.LoginMobileChangedEvent;
 import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserSecurityLogService;
 import io.softa.starter.user.service.UserSessionService;
@@ -94,6 +96,24 @@ class ResetUserTest {
         assertThat(person.getPassword()).isEqualTo("hash");
         // The account list shows and finds the number the person now signs in with.
         assertThat(account.getMobile()).isEqualTo(NEW);
+    }
+
+    @Test
+    void everyCompanyThePersonJoined_isToldOfTheNewNumber_thisOneIncluded() {
+        UserAccount elsewhere = new UserAccount();
+        elsewhere.setId(200L);
+        elsewhere.setTenantId(2L);
+        elsewhere.setProfileId(PROFILE);
+        elsewhere.setStatus(AccountStatus.FROZEN);
+        doReturn(List.of(account, elsewhere)).when(accountService).listMembershipsOf(PROFILE);
+
+        accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
+
+        ApplicationEventPublisher events = AccountServiceTestSupport.events(accountService);
+        // The other company's records would keep the old number otherwise. This company's employee
+        // record is where the number came from: told all the same, it has nothing to change.
+        verify(events).publishEvent(new LoginMobileChangedEvent(2L, 200L, NEW));
+        verify(events).publishEvent(new LoginMobileChangedEvent(1L, ACCOUNT, NEW));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package io.softa.starter.user.service.impl;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.starter.user.entity.UserSecurityLog;
@@ -14,7 +15,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * Collaborators every account-service test needs and none of them is about: the security log, the
- * session revocations and the invitation links that a status change touches on the side.
+ * session revocations and the invitation links that a status change touches on the side, and the
+ * events a login-mobile change publishes.
  */
 final class AccountServiceTestSupport {
 
@@ -35,6 +37,12 @@ final class AccountServiceTestSupport {
         ReflectionTestUtils.setField(accountService, "loginHistory", mock(LoginHistoryRecorder.class));
         ReflectionTestUtils.setField(accountService, "mobileFormat", InvitationServiceTestSupport.mobileFormat());
         ReflectionTestUtils.setField(accountService, "profileService", mock(UserProfileService.class));
+        ReflectionTestUtils.setField(accountService, "events", mock(ApplicationEventPublisher.class));
         return securityLog;
+    }
+
+    /** The event publisher {@link #quiet} wired, for tests that assert on what was published. */
+    static ApplicationEventPublisher events(UserAccountServiceImpl accountService) {
+        return (ApplicationEventPublisher) ReflectionTestUtils.getField(accountService, "events");
     }
 }

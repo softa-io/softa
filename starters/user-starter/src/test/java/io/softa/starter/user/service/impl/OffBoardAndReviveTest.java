@@ -1,12 +1,15 @@
 package io.softa.starter.user.service.impl;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.dto.WorkContacts;
@@ -14,6 +17,7 @@ import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.enums.SecurityLogSource;
+import io.softa.starter.user.event.LoginMobileChangedEvent;
 import io.softa.starter.user.service.UserInvitationService;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserIdentityService;
@@ -25,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.never;
@@ -289,6 +294,47 @@ class OffBoardAndReviveTest {
         verify(accountService).updateOne(joined, false);
         // Before joining, the invitation mobile is what the list shows.
         assertThat(invited.getMobile()).isEqualTo("+6590000001");
+    }
+
+    @Test
+    void eachCompanyThePersonJoined_isToldOfTheNewLoginMobile_inItsOwnTenant() {
+        UserAccount here = account(AccountStatus.ACTIVE, "a@acme.com", "+6590000001");
+        here.setTenantId(1L);
+        UserAccount frozen = account(AccountStatus.FROZEN, "a@globex.com", "+6590000001");
+        frozen.setId(200L);
+        frozen.setTenantId(2L);
+        UserAccount invited = account(AccountStatus.INVITED, "a@initech.com", "+6590000001");
+        invited.setId(300L);
+        invited.setTenantId(3L);
+        doReturn(List.of(here, frozen, invited)).when(accountService).listMembershipsOf(PROFILE);
+        doReturn(true).when(accountService).updateOne(any(UserAccount.class), anyBoolean());
+        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.of(identity(null, "+6598765432")));
+        ApplicationEventPublisher events = AccountServiceTestSupport.events(accountService);
+        List<Long> toldIn = new ArrayList<>();
+        doAnswer(invocation -> toldIn.add(ContextHolder.getContext().getTenantId()))
+                .when(events).publishEvent(any(Object.class));
+
+        accountService.followLoginMobile(PROFILE);
+
+        verify(events).publishEvent(new LoginMobileChangedEvent(1L, ACCOUNT, "+6598765432"));
+        verify(events).publishEvent(new LoginMobileChangedEvent(2L, 200L, "+6598765432"));
+        // Not the invited one: its mobile is the invitation's, which follows the employee record.
+        verify(events, times(2)).publishEvent(any(Object.class));
+        // Each in the tenant it is about, so a listener's plain reads and writes land in that company.
+        assertThat(toldIn).containsExactly(1L, 2L);
+    }
+
+    @Test
+    void aLoginMobileTakenAway_isNotTold_theRecordsKeepTheirNumber() {
+        UserAccount joined = account(AccountStatus.ACTIVE, "a@acme.com", "+6590000001");
+        doReturn(List.of(joined)).when(accountService).listMembershipsOf(PROFILE);
+        doReturn(true).when(accountService).updateOne(any(UserAccount.class), anyBoolean());
+        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.of(identity(null, null)));
+
+        accountService.followLoginMobile(PROFILE);
+
+        assertThat(joined.getMobile()).isNull();
+        verify(AccountServiceTestSupport.events(accountService), never()).publishEvent(any(Object.class));
     }
 
     @Test

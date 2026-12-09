@@ -86,8 +86,10 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * Put the person's login mobile on every account they have joined, so the account list shows and
-     * finds the number they sign in with. Accounts not joined yet keep their invitation mobile, and
-     * closed ones the number they closed with.
+     * finds the number they sign in with, and tell each of those companies
+     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}), so the application's records of
+     * the person follow too. Accounts not joined yet keep their invitation mobile, and closed ones the
+     * number they closed with; neither is told.
      */
     void followLoginMobile(Long profileId);
 
@@ -403,21 +405,21 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void unfreezeAccounts(List<Long> userIds, String reason);
 
     /**
-     * Reset a membership's work contacts, keeping the person.
+     * Reset User: replace the person's login mobile with the personal mobile on the employee record
+     * behind this joined account, keeping the person.
      *
      * <p>The everyday case Unbind & Re-invite is too big a hammer for: the RIGHT person holds this
-     * membership, their email or phone simply changed. So the person stays attached, their password
-     * is untouched, and no invitation is issued — they keep signing in exactly as before.
+     * membership, their number simply changed and they can no longer get a code. So the person stays
+     * attached, their enterprise email and password are untouched, and no invitation is issued.
      *
-     * <p>What has to move with the contact is the LOGIN identifier. It was seeded from the work
-     * contact, so leaving it behind means the person keeps signing in with an address this company
-     * no longer recognises, while the recycled one becomes a route into their account for whoever
-     * receives it next. Only the identifier THIS company issued is rewritten — a personal login
-     * email is not ours to change, which is why it compares before writing.
+     * <p>The login mobile is the person's, so the new number holds in every company they have joined:
+     * each account there lists it, and each company is told
+     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}) so the application's records
+     * follow. Every device of the person is signed out.
      *
-     * <p>The OLD address is notified, not the new one: if this reset was not the person's own doing,
-     * the message reaches where they can still read it. Telling only the new address would inform
-     * whoever now holds it.
+     * <p>The OLD number and the enterprise email are notified, not the new number: if this reset was
+     * not the person's own doing, the message reaches where they can still read it. Telling only the
+     * new number would inform whoever now holds it.
      */
     void resetWorkContacts(Long userId, String reason);
 
