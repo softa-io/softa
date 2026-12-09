@@ -261,7 +261,8 @@ class PasswordLockoutTest {
         assertThatThrownBy(() -> loginService.authenticateByPassword(EMAIL, "wrong"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getErrorCode()).isEqualTo("PASSWORD_INCORRECT");
-                    assertThat(e.getErrorDetails()).containsEntry("remainingAttempts", 2L);
+                    // An Integer, so it goes out as a JSON number; a Long is serialized as a string.
+                    assertThat(e.getErrorDetails()).containsEntry("remainingAttempts", 2);
                 });
         givenWrongPasswordIsFailureNumber(identity(null), 10);
         assertThatThrownBy(() -> loginService.authenticateByPassword(EMAIL, "wrong"))
