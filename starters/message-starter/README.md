@@ -496,7 +496,10 @@ message-starter; elsewhere they stay, unread, until the release drops them.
 An inbox message whose sender sets `SendInboxDTO.push` is also pushed to the recipient's APP devices: APNs (HTTP/2,
 token authentication) for iOS, FCM (HTTP v1) for Android. Nothing else is pushed, and nothing is recorded beyond the
 log: a push is an instant reminder, and the inbox message holds what it said. flow-starter's approval messages set it,
-all but an approval's failure (its text is the system's error, and administrators get it too).
+all but an approval's failure (its text is the system's error, and administrators get it too). A sender may word the
+push apart from the message with `pushTitle` / `pushBody`, neither stored: a lock screen shows one line of title, so
+flow-starter puts what happened there ("Pending approval") and what it is about in the body, where the inbox
+message's title carries both.
 
 ```
 sendInbox(push = true) ─► InboxNotificationsCreated ─► AppPushDispatcher ─► push-send ─► AppPushSendConsumer
@@ -515,8 +518,9 @@ sendInbox(push = true) ─► InboxNotificationsCreated ─► AppPushDispatcher
   never tried again** — a blocked network or a wrong key fails the same way on every try, and one timeout lost costs
   one reminder. Each line carries the notification id, the tenant, the platform and the token's last six characters,
   never the title, the body or a whole token. Alerting groups by the cause: a network down logs one ERROR per device.
-- **What it says**: the message's title (cut to 200 bytes), and its content made one line and cut to 100 characters —
-  about what a lock screen shows; the content is left out when empty or the title again. Its data is
+- **What it says**: its title — the sender's `pushTitle`, else the message's title — cut to 200 bytes, and its body —
+  `pushBody`, else the message's content — made one line and cut to 100 characters, about what a lock screen shows;
+  the body is left out when empty or the title again. Its data is
   `notificationId`, `tenantId`, `sourceModel` and `sourceId`, all strings: the APP decides from the model which page
   opens. `apns-collapse-id` and FCM's `android.notification.tag` are the notification id, so a message delivered twice
   shows once; `thread-id` is the source model. A device offline keeps it for 24 hours.

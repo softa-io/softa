@@ -35,7 +35,7 @@ class AppPushDispatcherTest {
 
     private static Created item(Long id, boolean push) {
         return new Created(id, 5L, NotificationType.WORKFLOW, "FlowInstance", "900", 10L, "Title " + id,
-                "Content " + id, push);
+                "Content " + id, push, null, null);
     }
 
     @Test
@@ -55,10 +55,22 @@ class AppPushDispatcherTest {
     }
 
     @Test
+    void aPushWordedApartSaysItsOwnTitleAndBody() {
+        dispatcher.dispatch(new InboxNotificationsCreated(List.of(new Created(81L, 5L, NotificationType.WORKFLOW,
+                "FlowInstance", "900", 10L, "Pending approval: Overtime · Ann", "Pending approval: Overtime · Ann", true,
+                "Pending approval", "Overtime · Ann"))));
+
+        ArgumentCaptor<AppPushMessage> queued = ArgumentCaptor.forClass(AppPushMessage.class);
+        verify(queue).publish(queued.capture());
+        assertThat(queued.getValue().title()).isEqualTo("Pending approval");
+        assertThat(queued.getValue().content()).isEqualTo("Overtime · Ann");
+    }
+
+    @Test
     void oneWithoutATenantOrRecipientIsNotQueued() {
         dispatcher.dispatch(new InboxNotificationsCreated(List.of(
-                new Created(81L, null, NotificationType.SYSTEM, null, null, 10L, "t", "c", true),
-                new Created(82L, 5L, NotificationType.SYSTEM, null, null, null, "t", "c", true))));
+                new Created(81L, null, NotificationType.SYSTEM, null, null, 10L, "t", "c", true, null, null),
+                new Created(82L, 5L, NotificationType.SYSTEM, null, null, null, "t", "c", true, null, null))));
 
         verify(queue, never()).publish(any());
     }

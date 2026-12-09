@@ -151,8 +151,14 @@ public class MessageApprovalNotificationService implements ApprovalNotificationS
      * to the recipients' phones where the application pushes.
      */
     private Runnable inbox(FlowExecutionState state, Notice notice, List<Long> recipients, boolean push) {
-        String title = fit(translate(tenantLanguage(), notice.title(), ApprovalNotices.subjectOf(state)), TITLE_MAX_LENGTH);
+        String language = tenantLanguage();
+        String subject = ApprovalNotices.subjectOf(state);
+        String title = fit(translate(language, notice.title(), subject), TITLE_MAX_LENGTH);
         String content = StringUtils.hasText(notice.content()) ? notice.content() : title;
+        // The push says what happened on top and what it is about under it, then the comment or reason: a lock
+        // screen shows one line of title, which cut a title that carries its subject. The body goes out on one line.
+        String pushTitle = translate(language, ApprovalNotices.headingOf(notice.title()));
+        String pushBody = StringUtils.hasText(notice.content()) ? subject + " · " + notice.content() : subject;
         List<SendInboxDTO> messages = recipients.stream().map(recipient -> {
             SendInboxDTO message = new SendInboxDTO();
             message.setRecipientId(recipient);
@@ -162,6 +168,8 @@ public class MessageApprovalNotificationService implements ApprovalNotificationS
             message.setSourceModel(INSTANCE_MODEL);
             message.setSourceId(state.getInstanceId());
             message.setPush(push);
+            message.setPushTitle(pushTitle);
+            message.setPushBody(pushBody);
             return message;
         }).toList();
         return () -> channel("inbox", state, () -> newTransaction.executeWithoutResult(status -> {
