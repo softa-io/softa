@@ -8,6 +8,7 @@ import lombok.Data;
 import io.softa.framework.base.enums.Language;
 import io.softa.framework.base.enums.Timezone;
 import io.softa.starter.user.enums.Gender;
+import io.softa.starter.user.enums.UserLayoutDensity;
 
 /**
  * User profile DTO
@@ -43,5 +44,8 @@ public class UserProfileDTO {
 
     @Schema(description = "Timezone")
     private Timezone timezone;
+
+    @Schema(description = "Layout density")
+    private UserLayoutDensity density;
 
 }

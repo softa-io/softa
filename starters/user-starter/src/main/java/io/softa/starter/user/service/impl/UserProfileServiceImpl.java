@@ -178,6 +178,7 @@ public class UserProfileServiceImpl extends EntityServiceImpl<UserProfile, Long>
         profile.setPhotoId(myProfileDTO.getPhotoId());
         profile.setLanguage(myProfileDTO.getLanguage());
         profile.setTimezone(myProfileDTO.getTimezone());
+        profile.setDensity(myProfileDTO.getDensity());
         // updateOne(profile, false) — nulls overwrite. The one-arg overload drops null keys before
         // they reach the update (BeanTool.objectToMap(entity, true)), which is the right default when
         // an entity is only partially populated: a Java object cannot tell "not supplied" from
@@ -187,8 +188,8 @@ public class UserProfileServiceImpl extends EntityServiceImpl<UserProfile, Long>
         // helper text says appears "in the workspace header, comments, approvals, and people
         // directories" cannot be removed, and the optional birth details cannot be taken back. Free
         // text escaped it only by accident — the form sends "" for a cleared string, and "" is not
-        // null. Safe because the fetch selects every column: the three fields the DTO does not carry
-        // (id, userId, density) are written back exactly as read.
+        // null. Safe because the fetch selects every column: the two fields the DTO does not carry
+        // (id, userId) are written back exactly as read.
         this.updateOne(profile, false);
         // The cached UserInfo carries name / language / timezone / photo — all editable here.
         // Evict EVERY membership's entry, not profile.getUserId(): the person is one, the cache is
