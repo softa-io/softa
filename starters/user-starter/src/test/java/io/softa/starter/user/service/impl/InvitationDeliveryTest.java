@@ -101,8 +101,6 @@ class InvitationDeliveryTest {
         assertThatThrownBy(this::invite)
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("Failed to send. Please try again.");
-        verify(messageService, never()).sendMail(any());
-        verify(messageService, never()).sendSms(any());
     }
 
     @Test
@@ -112,8 +110,33 @@ class InvitationDeliveryTest {
 
         assertThatCode(this::invite).doesNotThrowAnyException();
         verify(messageService).sendMail(any());
-        verify(messageService, never()).sendSms(any());
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+    }
+
+    /**
+     * A channel with no route is still sent to, so its send record is written, Failed with the reason, as for every
+     * other message: the invitation SMS of an unrouted country used to leave nothing behind, and looked never sent.
+     */
+    @Test
+    void aChannelWithNoRouteIsStillSentToAndLeavesItsRecord() {
+        doThrow(new BusinessException("No SMS provider configured for region SG"))
+                .when(messageService).requireSmsRoute(anyString());
+
+        invite();
+
+        ArgumentCaptor<SendSmsDTO> sms = ArgumentCaptor.forClass(SendSmsDTO.class);
+        verify(messageService).sendSms(sms.capture());
+        assertThat(sms.getValue().getPhoneNumber()).isEqualTo("+6591234567");
+        verify(messageService).sendMail(any());
+    }
+
+    /** A send message-starter refuses outright does not count as carried. */
+    @Test
+    void aRefusedSendDoesNotCountAsCarried() {
+        account.setMobile(null);
+        when(messageService.sendMail(any())).thenThrow(new BusinessException("Mail send rejected: address does not parse"));
+
+        assertThatThrownBy(this::invite).hasMessage("Failed to send. Please try again.");
     }
 
     @Test
