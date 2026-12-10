@@ -223,7 +223,8 @@ to lists, plus:
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend a membership (replaces the former Lock/Unlock, which collided with the password lockout) |
 | `rehire` | Revive a `DEACTIVATED` membership on its original row |
-| `resetWorkContacts` / `unbindAndReinvite` | Correct a mis-addressed or mis-bound invitation |
+| `resetWorkContacts` | Reset User: the person's login mobile becomes the personal mobile on their employee record, in every company they have joined — each told with a `LoginMobileChangedEvent` (*Programmatic API*); every device is signed out, the old number and the enterprise email are told |
+| `unbindAndReinvite` | Correct a mis-bound invitation: unbind the wrong person, correct the work contacts and invite again |
 | `logout`, `getMyAccount`, `saveMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `mustSetMyPassword` | The caller's own membership |
 
 `UserProfileController` (`/UserProfile/*`) — `getMyUserInfo` returns the session's `UserInfo`,
@@ -276,7 +277,7 @@ accepts (`{"ticket": "..."}`):
 | `POST /me/mobile/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password` | a ticket for `/me/mobile/checkNew` |
 | `POST /me/mobile/checkNew` | `ticket`, `newMobile` | a ticket for confirming; a code is sent to the new number |
 | `POST /me/mobile/resendCode` | `ticket` | another code, same ticket |
-| `POST /me/mobile/confirm` | `ticket`, `verificationCode` | — ; the number holds in every company, every other device is signed out, and the old number and the work mailbox of every company joined are told (`user.login-mobile-changed`), whichever proof was given |
+| `POST /me/mobile/confirm` | `ticket`, `verificationCode` | — ; the number holds in every company, each told with a `LoginMobileChangedEvent` (*Programmatic API*); every other device is signed out, and the old number and the work mailbox of every company joined are told (`user.login-mobile-changed`), whichever proof was given |
 
 They act on the caller only and carry no business permission: the application lists `/me/**` under
 `permission.authenticated-bypass-patterns`, as `uiContext` already needs.
@@ -417,6 +418,16 @@ Inject the service interfaces:
   (grant **and** the company's own availability), `grantStands(...)` (the grant
   alone), `save(form)`, `setActive(...)`, `replaceAuthorizations(...)`.
 - `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`.
+
+Listen for `LoginMobileChangedEvent(tenantId, accountId, loginMobile)` to keep the application's own
+copies of a person's number current, such as the personal phone on the employee record whose user
+id is `accountId`. It is fired when the person's login mobile becomes a new number — they changed it
+(`/me/mobile/confirm`) or HR reset it (Reset User) — once for each company they have joined (Active,
+Frozen or Locked). It is published synchronously, inside the change's transaction and in that
+company's tenant (`ContextUtils.inTenantContext`: permission checks off, whoever made the change kept
+for the change log), so a plain `@EventListener` writes in the right company, and what it throws
+undoes the change. Accounts not joined yet are not told: their mobile is the invitation's, which
+follows the employee record the other way.
 
 ## Configuration
 

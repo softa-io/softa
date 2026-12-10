@@ -322,7 +322,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
                 // Someone else confirmed the same number a moment earlier: theirs now.
                 throw this.mobileTaken();
             }
-            // The account list shows and finds the number the person signs in with, in every company.
+            // The account list shows and finds the number the person signs in with, in every company,
+            // and each company is told, so its records of the person follow (LoginMobileChangedEvent).
             accountService.followLoginMobile(identity.getProfileId());
             UserSecurityLog row = securityLog.entry(SecurityAction.LOGIN_MOBILE_CHANGED, this.source(), account, null);
             row.setOldValue(mobileFormat.format(previous).masked());

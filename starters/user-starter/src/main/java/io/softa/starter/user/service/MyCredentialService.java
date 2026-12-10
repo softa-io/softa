@@ -51,6 +51,10 @@ public interface MyCredentialService {
     /** Send the new number another code; the ticket stays the same. */
     void resendNewMobileCode(String ticket);
 
-    /** Check the code sent to the new number and make it the person's login mobile. */
+    /**
+     * Check the code sent to the new number and make it the person's login mobile, in every company
+     * they have joined — each of which is told
+     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}).
+     */
     void confirmNewMobile(String ticket, String code);
 }

@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,6 +49,7 @@ import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.enums.SecurityLogSource;
+import io.softa.starter.user.event.LoginMobileChangedEvent;
 import io.softa.starter.user.service.*;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.user.util.ClientInfo;
@@ -125,6 +127,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     /** The legal entity's calendar, for the time a security notice prints. */
     @Autowired(required = false)
     private CompanyClock companyClock;
+
+    /** Tells each company of a new login mobile — see followLoginMobile. */
+    @Autowired
+    private ApplicationEventPublisher events;
 
     /**
      * Every single-entity account write funnels through here, so this is the one place that has to
@@ -820,12 +826,22 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         String loginMobile = workContact(identityService.findByProfile(profileId)
                 .map(UserIdentity::getLoginMobile).orElse(null));
         for (UserAccount account : this.listMembershipsOf(profileId)) {
-            if (JOINED_STATUSES.contains(account.getStatus())
-                    && !Objects.equals(loginMobile, account.getMobile())) {
+            if (!JOINED_STATUSES.contains(account.getStatus())) {
+                continue;
+            }
+            if (!Objects.equals(loginMobile, account.getMobile())) {
                 // The whole loaded row, written null-preserving: a person with no login mobile left
                 // shows none.
                 account.setMobile(loginMobile);
                 acrossTenants(() -> this.updateOne(account, false));
+            }
+            // The application's records of the person in that company follow too. Told in the
+            // account's own tenant, where a listener's reads and writes belong, and inside this
+            // transaction: a listener that fails undoes the change. A number taken away is not told —
+            // the records keep the one they had.
+            if (loginMobile != null) {
+                ContextUtils.inTenantContext(account.getTenantId(), () -> events.publishEvent(
+                        new LoginMobileChangedEvent(account.getTenantId(), account.getId(), loginMobile)));
             }
         }
     }
@@ -896,7 +912,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      *
      * <p>The login mobile is the person's, so the change holds in every company, and the old number
      * stops signing in anywhere at once. The person stays the same person: the account binding, the
-     * enterprise email, the password, the status and the other companies' records are untouched.
+     * enterprise email, the password and the status are untouched. Every company the person has
+     * joined is told of the new number ({@link LoginMobileChangedEvent}, through followLoginMobile),
+     * so their records there follow it — the employee record in this one already holds it, it is where
+     * the number came from.
      */
     @SkipPermissionCheck
     @CrossTenant
