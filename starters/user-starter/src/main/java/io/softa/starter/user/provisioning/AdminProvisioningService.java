@@ -95,8 +95,8 @@ public class AdminProvisioningService {
         // tenant precisely so it would see other tenants — which is the rule that made a person who
         // already works somewhere unable to be this tenant's admin, the one case where "the same
         // address in a second company" is the intended outcome rather than a collision.
-        // registerInvitedUser now owns both halves: it links to the existing person instead of
-        // minting a rival, and still refuses a duplicate WITHIN this tenant.
+        // registerInvitedUser now owns both halves: it leaves such an account unbound for /join to
+        // bind instead of minting a rival person, and still refuses a duplicate WITHIN this tenant.
 
         return inTenantContext(request.getTenantId(), () -> {
             // INVITED account (no password) — the admin sets their own password via the invitation.

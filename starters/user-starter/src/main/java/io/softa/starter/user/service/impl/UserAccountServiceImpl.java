@@ -421,13 +421,18 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         userAccount.setStatus(AccountStatus.PENDING);
         Long userId = this.createOne(userAccount);
 
-        // Their second company: link, do not mint. Note what is NOT carried over — the display name
-        // stays whatever this caller supplied. Reading the existing person's name back would turn a
-        // create form into a lookup for "who owns this address?", answerable by anyone who can
-        // create an account. The account lands PENDING either way, so the person still has to
-        // accept through /join before it becomes usable.
+        // Their second company: neither link nor mint. The mobile names somebody who already has a
+        // person record, but whether this hire IS them is decided at /join, by the number verified
+        // there — until then the row stays unbound, as a re-hire's reopened row does, and confirmJoin
+        // binds whoever proved it. Linking here filed the membership under that person before they
+        // had accepted it, or at all: a mistyped or recycled number put it under a stranger. Minting
+        // a placeholder instead would leave a second person for that number, orphaned by the join.
         if (existingPerson != null) {
-            return profileService.linkAccountToPerson(userId, existingPerson);
+            UserInfo unbound = new UserInfo();
+            unbound.setUserId(userId);
+            // The context's: the insert stamps the row's tenant, not this in-memory copy.
+            unbound.setTenantId(ContextHolder.getContext() == null ? null : ContextHolder.getContext().getTenantId());
+            return unbound;
         }
         return profileService.registerUserProfile(userId, profileInfo);
     }
@@ -457,9 +462,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * The one place that decides whether an account with these contacts may be created here.
      *
      * <p>Is this mobile already somebody's login? If so this is their SECOND company, not a
-     * duplicate: one person keeps one person record, and the account is linked to it instead of
-     * minting a rival. Refusing that is what used to make "a person in two tenants" unreachable
-     * through the product at all — every creation path funnels here, so the /join flow's own
+     * duplicate: one person keeps one person record, so the account is created unbound rather than
+     * with a rival person of its own, and /join binds it to whoever verifies the number. Refusing
+     * that is what used to make "a person in two tenants" unreachable through the product at all —
+     * every creation path funnels here, so the /join flow's own
      * find-or-create could never fire either: it needs an account carrying the person's identifier,
      * and that account was exactly what could not be created.
      *
