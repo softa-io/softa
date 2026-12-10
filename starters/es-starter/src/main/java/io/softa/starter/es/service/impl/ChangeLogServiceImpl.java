@@ -402,23 +402,39 @@ public class ChangeLogServiceImpl extends ESServiceImpl<ChangeLog> implements Ch
      * <p>A dropped entry still counts in the page's total, which comes from the index: the total is
      * an upper bound for a reader whose sets hide something, exact for everyone else.
      *
-     * <p>Readers with full data access, and calls made with permission checks bypassed, are blocked
-     * from nothing and get the logs as stored.
+     * <p>A field the model no longer declares is taken out too, for every reader. A log keeps what
+     * was written under the fields of its day; once a field is retired or moved to another model,
+     * no field set covers it any more, so the reader's sets cannot hide it — a sensitive figure
+     * moved onto another model stayed readable in the old model's history by anyone who could read
+     * the row. With nothing left to judge it by, it is not shown.
+     *
+     * <p>Calls made with permission checks bypassed get the logs as stored. Readers with full data
+     * access are blocked from nothing but still lose the fields their models no longer declare.
      */
     List<ChangeLog> withoutBlockedFields(List<ChangeLog> logs) {
+        boolean bypassed = !ContextHolder.existContext() || ContextHolder.getContext().isSkipPermissionCheck()
+                || ContextHolder.getContext().getUserId() == null;
         Map<String, Set<String>> blockedByModel = new HashMap<>();
+        Map<String, Set<String>> declaredByModel = new HashMap<>();
         List<ChangeLog> visible = new ArrayList<>(logs.size());
         for (ChangeLog log : logs) {
             Set<String> blocked = blockedByModel.computeIfAbsent(log.getModel(),
                     model -> permissionService.getUserBlockedModelFields(model, READ));
-            if (!blocked.isEmpty()) {
-                log.setDataBeforeChange(without(log.getDataBeforeChange(), blocked));
-                log.setDataAfterChange(without(log.getDataAfterChange(), blocked));
+            // Null when every key stands: a bypassed call, or a log of a model no longer known.
+            Set<String> declared = bypassed ? null : declaredByModel.computeIfAbsent(log.getModel(),
+                    model -> model != null && ModelManager.existModel(model)
+                            ? new HashSet<>(ModelManager.getModelStoredFields(model)) : Set.of());
+            if (declared != null && declared.isEmpty()) {
+                declared = null;
+            }
+            if (!blocked.isEmpty() || hasUndeclared(log, declared)) {
+                log.setDataBeforeChange(kept(log.getDataBeforeChange(), blocked, declared));
+                log.setDataAfterChange(kept(log.getDataAfterChange(), blocked, declared));
                 if (UPDATE.equals(log.getAccessType())
                         && (log.getDataAfterChange() == null || log.getDataAfterChange().isEmpty())) {
                     continue;
                 }
-                if (DELETE.equals(log.getAccessType())) {
+                if (!blocked.isEmpty() && DELETE.equals(log.getAccessType())) {
                     log.setDataBeforeChange(new HashMap<>());
                 }
             }
@@ -427,12 +443,24 @@ public class ChangeLogServiceImpl extends ESServiceImpl<ChangeLog> implements Ch
         return visible;
     }
 
-    private static Map<String, Object> without(Map<String, Object> data, Set<String> blocked) {
+    private static boolean hasUndeclared(ChangeLog log, Set<String> declared) {
+        if (declared == null) {
+            return false;
+        }
+        return (log.getDataBeforeChange() != null && !declared.containsAll(log.getDataBeforeChange().keySet()))
+                || (log.getDataAfterChange() != null && !declared.containsAll(log.getDataAfterChange().keySet()));
+    }
+
+    /** The data without the blocked fields and, when {@code declared} is given, without any it does not hold. */
+    private static Map<String, Object> kept(Map<String, Object> data, Set<String> blocked, Set<String> declared) {
         if (data == null) {
             return null;
         }
         Map<String, Object> kept = new HashMap<>(data);
         kept.keySet().removeAll(blocked);
+        if (declared != null) {
+            kept.keySet().retainAll(declared);
+        }
         return kept;
     }
 
