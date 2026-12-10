@@ -1765,6 +1765,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // Strength is enforced inside identityService.setPassword — see changeMyPassword.
         UserAccount user = this.getById(userId).orElseThrow(() -> new BusinessException("User not found."));
         identityService.setPassword(user, newPassword);
+        // Every device of the person, in every company: whoever knew the old password may be signed in.
+        sessionService.revokePerson(user.getProfileId(), null, SessionRevokeReason.PASSWORD_RESET);
 
         log.info("User ID {} password was reset by admin.", userId);
         return true;

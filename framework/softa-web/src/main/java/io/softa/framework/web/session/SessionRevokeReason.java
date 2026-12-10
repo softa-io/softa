@@ -15,8 +15,10 @@ public enum SessionRevokeReason {
     ORG_UNAVAILABLE,
     /** Another device of the same person changed the password or the login mobile. */
     KICKED_BY_OTHER_DEVICE,
-    /** The password was reset through forgot-password. */
+    /** The password was reset: through forgot-password, an invitation, or by an administrator. */
     PASSWORD_RESET,
+    /** An administrator changed the email or mobile the person signs in with. */
+    LOGIN_IDENTIFIER_CHANGED,
     /** HR ran Reset User on the person. */
     RESET_USER,
     /** HR unbound the account from its person to re-invite someone. */
