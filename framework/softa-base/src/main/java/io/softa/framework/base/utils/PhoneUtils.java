@@ -70,10 +70,15 @@ public final class PhoneUtils {
      * Not as many as any number of the country may have ({@code isPossibleNumber}): Singapore's toll-free numbers
      * have 10 and 11 digits, which would let +65 followed by 6580117034 — the calling code typed a second time —
      * through, and no message reaches it.
+     * <p>
+     * Nor as many as a number dialled from inside its own area has ({@code IS_POSSIBLE_LOCAL_ONLY}): +1 555 1234 is
+     * a number short of its area code, and with a calling code in front of it nothing reaches that either.
      */
     public static boolean hasDigitsOfItsCountry(String number) {
         return typed(number)
-                .map(parsed -> UTIL.isPossibleNumberForType(parsed, PhoneNumberUtil.PhoneNumberType.FIXED_LINE_OR_MOBILE))
+                .map(parsed -> UTIL.isPossibleNumberForTypeWithReason(
+                        parsed, PhoneNumberUtil.PhoneNumberType.FIXED_LINE_OR_MOBILE))
+                .map(PhoneNumberUtil.ValidationResult.IS_POSSIBLE::equals)
                 .orElse(false);
     }
 
