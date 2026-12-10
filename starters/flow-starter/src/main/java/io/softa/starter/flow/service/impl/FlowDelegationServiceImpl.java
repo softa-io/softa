@@ -71,10 +71,10 @@ public class FlowDelegationServiceImpl extends EntityServiceImpl<FlowDelegation,
     private ObjectProvider<FlowDesignService> designService;
 
     /**
-     * A rule routing the delegator's tasks to someone else who can act over its period — from its start time, or its
-     * creation without one, until its end time or its cancellation ({@link FlowDelegationStatus}) — a period that
-     * ends after it starts when it has both times, scoped to a flow or one of its approval steps that is in use. One
-     * the delegator makes and one an administrator makes for them alike.
+     * A rule routing the delegator's tasks to someone else — who can act when it is made — over its period: from its
+     * start time, or its creation without one, until its end time or its cancellation ({@link FlowDelegationStatus}) —
+     * a period that ends after it starts when it has both times, scoped to a flow or one of its approval steps that is
+     * in use. One the delegator makes and one an administrator makes for them alike.
      */
     @Override
     public FlowDelegation createDelegation(FlowDelegation delegation) {
@@ -90,7 +90,8 @@ public class FlowDelegationServiceImpl extends EntityServiceImpl<FlowDelegation,
             throw new FlowActionValidationException("The delegation must end after it starts");
         }
         requireScopeInUse(delegation);
-        // A task delegated to someone who cannot act would wait on nobody: the rule would never apply.
+        // Picked from the people who can act, as the picker offers them. Once made, the rule applies whatever their
+        // account becomes: a task it routes to them waits on them until an administrator moves it.
         if (actorAccounts != null) {
             actorAccounts.requireUsable(List.of(delegation.getDelegateId()));
         }

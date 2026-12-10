@@ -17,9 +17,9 @@ import io.softa.starter.flow.runtime.nodeconfig.ApprovalNodeConfig;
 
 /**
  * Warns of the users a flow names who cannot act now ({@link ActorAccounts}) — the specific people ({@code Users}) of
- * an approval step's groups or a CC rule's source. A warning, never an error: an account changes after the flow is published, and the
- * engine already passes over whoever cannot act when the step is reached (the step then follows its empty-approver
- * strategy, the CC skips them). A
+ * an approval step's groups or a CC rule's source. A warning, never an error: an account changes after the flow is
+ * published, and the engine hands the step to them, or CCs them, whatever their account's status — a task that waits
+ * on one who cannot sign in waits until an administrator moves it. A
  * {@link FlowValidator} bean, so the editor's validation and every publish run it; a compiler built without Spring
  * does not.
  */
@@ -78,8 +78,9 @@ public class ApproverAccountValidator implements FlowValidator {
                 if (approvers != null) {
                     d.add(CompileDiagnostic.fieldLevel(nodeId, APPROVAL_TYPE,
                             "config.approverSources." + i + "." + ApproverSourceType.USER_IDS, UNUSABLE_APPROVER,
-                            "Approval node '" + context.nodeName(nodeId) + "' names approvers who cannot act now and "
-                                    + "are passed over when the step is reached: " + approvers).asWarning());
+                            "Approval node '" + context.nodeName(nodeId) + "' names approvers who cannot act now: "
+                                    + "a task that reaches them waits until an administrator moves it: " + approvers)
+                            .asWarning());
                 }
             }
         });
@@ -87,7 +88,7 @@ public class ApproverAccountValidator implements FlowValidator {
             String recipients = reasons(recipients(rules.get(i)), unusable);
             if (recipients != null) {
                 d.add(CompileDiagnostic.flowLevel(UNUSABLE_CC_RECIPIENT, "CC rule " + (i + 1) + " names recipients "
-                        + "who cannot act now and are not CC'd: " + recipients).asWarning());
+                        + "who cannot act now, CC'd all the same: " + recipients).asWarning());
             }
         }
         return d;

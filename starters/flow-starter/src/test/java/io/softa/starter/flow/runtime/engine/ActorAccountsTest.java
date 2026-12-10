@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 /**
- * Who can act in an approval: only a user whose account signs in. Resolved people who cannot are dropped, keeping
- * the others' order; a person an action names is refused, named, with why — every reason a status gives.
+ * Who can act in an approval: only a user whose account signs in. A person an action names is refused, named, with
+ * why — every reason a status gives.
  */
 class ActorAccountsTest {
 
@@ -35,13 +35,6 @@ class ActorAccountsTest {
         statuses.put(1007L, "Suspended");
         statuses.put(1099L, null);
         return statuses;
-    }
-
-    @Test
-    void peopleWhoCannotActAreDroppedAndTheOthersKeepTheirOrder() {
-        assertEquals(List.of("2001", "1001", "approver-x"),
-                accounts.usable(List.of("2001", "1002", "1001", "1099", "approver-x")),
-                "an id that is no account id can act");
     }
 
     @Test
@@ -65,7 +58,8 @@ class ActorAccountsTest {
                 () -> accounts.requireUsable(List.of("1001", "1002", "1099")));
 
         assertEquals("Bob Wu's account is frozen; 1099 has no account.", refused.getMessage());
-        assertDoesNotThrow(() -> accounts.requireUsable(List.of("1001", "approver-x")));
+        assertDoesNotThrow(() -> accounts.requireUsable(List.of("1001", "approver-x")),
+                "an id that is no account id can act");
     }
 
     @Test
@@ -73,8 +67,8 @@ class ActorAccountsTest {
     void withoutAnOrganizationServiceEveryoneCanAct() {
         ActorAccounts none = new ActorAccounts(mock(ObjectProvider.class), mock(ObjectProvider.class));
 
-        assertEquals(List.of("1002", "1099"), none.usable(List.of("1002", "1099")));
-        assertEquals(Map.of(), none.whyUnusable(List.of("1002")));
+        assertEquals(Map.of(), none.whyUnusable(List.of("1002", "1099")));
+        assertDoesNotThrow(() -> none.requireUsable(List.of("1002", "1099")));
         assertEquals(Map.of("1002", "1002"), new HashMap<>(none.namesOf(List.of("1002"))));
     }
 }

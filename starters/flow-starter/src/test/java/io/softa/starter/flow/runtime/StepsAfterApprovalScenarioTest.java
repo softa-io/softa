@@ -1,10 +1,10 @@
 package io.softa.starter.flow.runtime;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import io.softa.starter.flow.design.DesignFlowDefinition;
 import io.softa.starter.flow.design.FlowGraphDocument;
@@ -21,7 +21,9 @@ import io.softa.starter.flow.runtime.exception.FlowActionValidationException;
 import io.softa.starter.flow.runtime.handler.ApprovalNodeExecutionHandler;
 import io.softa.starter.flow.runtime.handler.DefaultNodeHandlerRegistry;
 import io.softa.starter.flow.runtime.handler.PassThroughNodeExecutionHandler;
+import io.softa.starter.flow.runtime.spi.ApproverInfo;
 import io.softa.starter.flow.runtime.spi.FlowNotificationEvent;
+import io.softa.starter.flow.runtime.spi.OrganizationService;
 import io.softa.starter.flow.runtime.state.ApprovalActionAuditEntry;
 import io.softa.starter.flow.runtime.state.ApprovalActionType;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
@@ -38,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * through — and the instance fails at the step that failed, remembering where to run again from, its initiator and
  * the tenant's administrators told. An administrator runs the steps again: the approval goes on, or fails again. An
  * approval flow holds people and routes only, so what stops it after an approval is the next step finding nobody to
- * approve it — here, its approver's account frozen — or a route out of the approval that cannot be decided.
+ * approve it — here, nobody holding its role — or a route out of the approval that cannot be decided.
  */
 class StepsAfterApprovalScenarioTest {
 
@@ -47,21 +49,22 @@ class StepsAfterApprovalScenarioTest {
     private static final String ALICE = "1001";
     private static final String BOB = "1002";
     private static final String ADMIN = "hr-admin";
+    private static final String PAYROLL_ROLE = "PAYROLL";
 
-    /** Accounts that cannot act now, by id: read at every resolution, so a test unfreezes Bob by removing him. */
-    private final Map<Long, String> unusable = new HashMap<>(Map.of(Long.valueOf(BOB), "Frozen"));
+    /** Who holds the payroll role, read at every resolution: nobody until a test gives it to Bob. */
+    private final List<ApproverInfo> payrollHolders = new ArrayList<>();
     private final StubFlowBundleRegistry bundleRegistry = new StubFlowBundleRegistry();
     private final FlowPublishServiceImpl publishService = new FlowPublishServiceImpl(new DefaultFlowCompiler(), bundleRegistry);
     private final ApprovalNodeExecutionHandler approvalHandler = new ApprovalNodeExecutionHandler();
     private final PersistingFlowInstanceStore store = new PersistingFlowInstanceStore();
     private final List<FlowNotificationEvent> told = new ArrayList<>();
-    private final FlowRuntimeEngine engine = TestFlowRuntimeFactory.createWithAccounts(
+    private final FlowRuntimeEngine engine = TestFlowRuntimeFactory.createWithNotifications(
             bundleRegistry,
             store,
             new DefaultNodeHandlerRegistry(List.of(approvalHandler, new PassThroughNodeExecutionHandler())),
             approvalHandler,
             told::add,
-            TestActorAccounts.of(unusable, Map.of(ALICE, "Alice Tan", BOB, "Bob Lee")));
+            payrollRole(payrollHolders));
 
     @Test
     void aStepFailingAfterTheApprovalFailsTheInstanceAndTheApprovalStands() {
@@ -86,7 +89,7 @@ class StepsAfterApprovalScenarioTest {
     void runAgainTheApprovalGoesOnOnceTheStepsGoThrough() {
         FlowExecutionState started = start();
         engine.approve(approve(started.getInstanceId(), ALICE, "approval"));
-        unusable.remove(Long.valueOf(BOB));
+        payrollHolders.add(new ApproverInfo(Long.valueOf(BOB), "Bob Lee"));
 
         FlowExecutionState state = engine.retry(retry(started.getInstanceId()));
 
@@ -123,7 +126,7 @@ class StepsAfterApprovalScenarioTest {
     void aRouteThatCannotBeDecidedAfterTheApprovalFailsTheInstanceAndTheApprovalStands() {
         // The amount kept as text and compared with a number: the route out of the approval cannot
         // be decided. Nothing the approver can put right, so the approval stands and the instance fails at its step.
-        unusable.clear();
+        payrollHolders.add(new ApproverInfo(Long.valueOf(BOB), "Bob Lee"));
         publishService.publish(FLOW_ID, routedFlow());
         FlowStartRequest start = new FlowStartRequest();
         start.setFlowId(FLOW_ID);
@@ -177,14 +180,30 @@ class StepsAfterApprovalScenarioTest {
         return request;
     }
 
-    private static FlowGraphNode approvalStep(String id, String label, String approver) {
+    /** The payroll role's holders: {@code holders} as they are when the step is reached. */
+    private static OrganizationService payrollRole(List<ApproverInfo> holders) {
+        OrganizationService organization = Mockito.mock(OrganizationService.class);
+        Mockito.when(organization.getUsersByRoleCodes(List.of(PAYROLL_ROLE)))
+                .thenAnswer(invocation -> List.copyOf(holders));
+        return organization;
+    }
+
+    private static FlowGraphNode approvalStep(String id, String label, Map<String, Object> source) {
         return FlowGraphNode.builder().id(id).type(FlowNodeType.APPROVAL).label(label)
-                .config(Map.of("approverSources", List.of(Map.of("type", "Users", "userIds", List.of(approver))),
+                .config(Map.of("approverSources", List.of(source),
                         "voteThreshold", "AnyOne", "emptyApproverStrategy", "Error"))
                 .build();
     }
 
-    /** Start, Alice's approval, then Bob's — payroll's — and the end. */
+    private static Map<String, Object> named(String approver) {
+        return Map.of("type", "Users", "userIds", List.of(approver));
+    }
+
+    private static Map<String, Object> payrollRole() {
+        return Map.of("type", "RoleQuery", "roleCodes", List.of(PAYROLL_ROLE));
+    }
+
+    /** Start, Alice's approval, then the payroll role's, and the end. */
     private static DesignFlowDefinition flow() {
         return DesignFlowDefinition.builder()
                 .name("Steps after approval")
@@ -193,8 +212,8 @@ class StepsAfterApprovalScenarioTest {
                 .graph(FlowGraphDocument.builder()
                         .nodes(List.of(
                                 FlowGraphNode.builder().id("start").type(FlowNodeType.START).label("start").build(),
-                                approvalStep("approval", "Manager", ALICE),
-                                approvalStep("payroll", "Payroll", BOB),
+                                approvalStep("approval", "Manager", named(ALICE)),
+                                approvalStep("payroll", "Payroll", payrollRole()),
                                 FlowGraphNode.builder().id("end").type(FlowNodeType.END).label("end").build()))
                         .edges(List.of(
                                 FlowGraphEdge.builder().id("e1").source("start").target("approval").build(),
@@ -204,7 +223,7 @@ class StepsAfterApprovalScenarioTest {
                 .build();
     }
 
-    /** Start, Alice's approval, then Bob's for large amounts, else the end. */
+    /** Start, Alice's approval, then the payroll role's for large amounts, else the end. */
     private static DesignFlowDefinition routedFlow() {
         return DesignFlowDefinition.builder()
                 .name("Steps after approval, routed")
@@ -213,8 +232,8 @@ class StepsAfterApprovalScenarioTest {
                 .graph(FlowGraphDocument.builder()
                         .nodes(List.of(
                                 FlowGraphNode.builder().id("start").type(FlowNodeType.START).label("start").build(),
-                                approvalStep("approval", "Manager", ALICE),
-                                approvalStep("payroll", "Payroll", BOB),
+                                approvalStep("approval", "Manager", named(ALICE)),
+                                approvalStep("payroll", "Payroll", payrollRole()),
                                 FlowGraphNode.builder().id("end").type(FlowNodeType.END).label("end").build()))
                         .edges(List.of(
                                 FlowGraphEdge.builder().id("e1").source("start").target("approval").build(),

@@ -2,7 +2,6 @@ package io.softa.starter.flow.runtime.engine;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,7 +10,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.starter.flow.entity.FlowDelegation;
 import io.softa.starter.flow.enums.FlowNodeType;
 import io.softa.starter.flow.runtime.NoopApprovalActionLedger;
-import io.softa.starter.flow.runtime.TestActorAccounts;
 import io.softa.starter.flow.runtime.bundle.CompiledFlowNode;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
 import io.softa.starter.flow.runtime.state.FlowExecutionTraceEntry;
@@ -25,8 +23,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
- * A delegation applies only while its delegate can act: one whose account is frozen leaves the task with whoever the
- * delegation chain reached before them, says why in the trace, and counts no use.
+ * A delegation in force applies whatever its delegate's account has become since it was made — a task it routes to
+ * someone who cannot sign in waits on them until an administrator moves it — followed to the end of its chain, each
+ * step said in the trace and counted as a use.
  */
 class AutoDelegationServiceTest {
 
@@ -46,35 +45,44 @@ class AutoDelegationServiceTest {
         ReflectionTestUtils.setField(service, "delegationService", delegations);
         ReflectionTestUtils.setField(service, "auditService",
                 new FlowAuditService(new ApprovalAuditReader(new NoopApprovalActionLedger())));
-        // Bob's account is frozen.
-        ReflectionTestUtils.setField(service, "actorAccounts",
-                TestActorAccounts.of(Map.of(2002L, "Frozen"), Map.of(BOB, "Bob Wu")));
     }
 
     @Test
-    void aDelegateWhoCannotActLeavesTheTaskWithTheApprover() {
+    void aDelegationAppliesWhateverItsDelegatesAccount() {
+        // Bob's account was frozen after Ann delegated to him: the service never asks.
         delegates(ANN, BOB, 1L);
         PendingApproval pending = pending(ANN);
 
         service.applyAutoDelegation(pending, state, node, true);
 
-        assertEquals(List.of(ANN), pending.getApprovers());
-        assertEquals(List.of("Delegation from 2001 to 2002 not applied at node manager: Bob Wu's account is frozen"),
+        assertEquals(List.of(BOB), pending.getApprovers());
+        assertEquals(List.of("Auto-delegated from 2001 to 2002 at node manager"),
                 state.getTrace().stream().map(FlowExecutionTraceEntry::getMessage).toList());
-        verify(delegations, never()).recordDelegationUsage(anyLong());
+        verify(delegations).recordDelegationUsage(1L);
     }
 
     @Test
-    void theChainStopsBeforeADelegateWhoCannotAct() {
+    void theChainIsFollowedToItsEnd() {
         delegates(ANN, CAT, 1L);
         delegates(CAT, BOB, 2L);
         PendingApproval pending = pending(ANN);
 
         service.applyAutoDelegation(pending, state, node, true);
 
-        assertEquals(List.of(CAT), pending.getApprovers());
+        assertEquals(List.of(BOB), pending.getApprovers());
         verify(delegations).recordDelegationUsage(1L);
-        verify(delegations, never()).recordDelegationUsage(2L);
+        verify(delegations).recordDelegationUsage(2L);
+    }
+
+    @Test
+    void aPreviewDelegatesWithoutCountingAUse() {
+        delegates(ANN, BOB, 1L);
+        PendingApproval pending = pending(ANN);
+
+        service.applyAutoDelegation(pending, state, node, false);
+
+        assertEquals(List.of(BOB), pending.getApprovers());
+        verify(delegations, never()).recordDelegationUsage(anyLong());
     }
 
     private void delegates(String delegator, String delegate, Long id) {

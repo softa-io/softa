@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 
 import io.softa.starter.flow.enums.FlowNodeType;
 import io.softa.starter.flow.enums.VoteThresholdMode;
-import io.softa.starter.flow.runtime.TestActorAccounts;
 import io.softa.starter.flow.runtime.bundle.CompiledFlowNode;
 import io.softa.starter.flow.runtime.nodeconfig.ApprovalNodeConfig;
 import io.softa.starter.flow.runtime.spi.ApproverInfo;
@@ -94,16 +93,16 @@ class ApproverResolutionServiceOrgTest {
         // The submitter's account has no employee profile.
         when(orgService.getEmployeeIdOfUser(100L)).thenReturn(null);
 
-        assertEquals("Alice Tan has no manager who can approve",
+        assertEquals("Alice Tan has no manager with an account",
                 service.whyNobody(approvalNode(Map.of("type", "Supervisor")), varsWithSubject(5000L), "100"));
-        assertEquals("Alice Tan has no manager 2 levels up who can approve",
+        assertEquals("Alice Tan has no manager 2 levels up with an account",
                 service.whyNobody(approvalNode(Map.of("type", "Supervisor", "level", 2)), varsWithSubject(5000L), "100"));
         assertEquals("the submitter has no employee profile",
                 service.whyNobody(approvalNode(Map.of("type", "Supervisor", "relativeTo", "INITIATOR")),
                         Map.of(), "100"));
-        assertEquals("Finance and the departments above it have no leader who can approve",
+        assertEquals("Finance has no leader with an account",
                 service.whyNobody(approvalNode(Map.of("type", "DeptLeader")), varsWithSubject(5000L), "100"));
-        assertEquals("nobody who can approve holds its roles",
+        assertEquals("nobody holds its roles",
                 service.whyNobody(approvalNode(Map.of("type", "RoleQuery", "roleIds", List.of(1))), Map.of(), null));
     }
 
@@ -370,26 +369,9 @@ class ApproverResolutionServiceOrgTest {
                 Map.of("type", "Supervisor"),
                 Map.of("type", "RoleQuery", "roleIds", List.of(1))));
         assertEquals(List.of(), service.resolveApprovers(nobody, varsWithSubject(5000L), "100"));
-        assertEquals("Alice Tan has no manager who can approve; nobody who can approve holds its roles",
+        assertEquals("Alice Tan has no manager with an account; nobody holds its roles",
                 service.whyNobody(nobody, varsWithSubject(5000L), "100"), "each group says why");
         assertEquals("it names no approver", service.whyNobody(approvalNode(List.of()), Map.of(), null));
-    }
-
-    @Test
-    void approversWhoCannotActAreDroppedFromEverySource() throws Exception {
-        var field = ApproverResolutionService.class.getDeclaredField("actorAccounts");
-        field.setAccessible(true);
-        field.set(service, TestActorAccounts.of(Map.of(2002L, "Frozen"), Map.of()));
-        CompiledFlowNode named = approvalNode(Map.of("type", "Users", "userIds", List.of("2001", "2002")));
-        when(orgService.getUsersByRoleIds(List.of(1L)))
-                .thenReturn(List.of(new ApproverInfo(2002L, "Frozen"), new ApproverInfo(2003L, "Finn")));
-
-        assertEquals(List.of("2001"), service.resolveApprovers(named, Map.of(), "100"), "specific people");
-        assertEquals(List.of("2003"), service.resolveApprovers(approvalNode(Map.of("type", "RoleQuery",
-                "roleIds", List.of(1))), Map.of(), "100"), "a role's holders");
-        FlowExecutionState state = FlowExecutionState.builder().initiatorId("100").variables(new LinkedHashMap<>()).build();
-        assertEquals(List.of(), service.resolvePeople(Map.of("type", "Users", "userIds", List.of("2002")), state),
-                "a CC rule's recipients");
     }
 
     // ── The employee the record is about ────────────────────────────────

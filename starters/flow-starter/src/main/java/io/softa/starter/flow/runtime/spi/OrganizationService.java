@@ -11,8 +11,9 @@ import java.util.Map;
  * employee id is an employee record's own id, the one a supervisor, a department leader or a record's
  * subject is stored as. Lookups relative to someone start from an employee: a record's subject is
  * one already, and a user is bridged through {@link #getEmployeeIdOfUser}. The approver lookups —
- * by role, department, position, supervisor, leader, HRBP — return only users who can approve, whose
- * account signs in; the lookups by user id return every user asked for, to name them. The default
+ * by role, department, position, supervisor, leader, HRBP — return the users the organization names,
+ * whatever their account's status: one who cannot sign in keeps the task until an administrator moves
+ * it; the lookups by user id return every user asked for, to name them. The default
  * {@code FlowOrgService} reads the conventional HR models; applications implement this interface
  * only to integrate a different organization system.
  * </p>
@@ -30,7 +31,7 @@ public interface OrganizationService {
     List<ApproverInfo> getUsersByRoleIds(List<Long> roleIds);
 
     /**
-     * Get users by department IDs.
+     * The users of the departments' employees in service — not those who left or have yet to start.
      *
      * @param deptIds          department IDs
      * @param includeSubDepts  whether to include sub-departments
@@ -38,7 +39,7 @@ public interface OrganizationService {
     List<ApproverInfo> getUsersByDeptIds(List<Long> deptIds, boolean includeSubDepts);
 
     /**
-     * Get users by position IDs.
+     * The users of the employees in service holding these positions.
      */
     List<ApproverInfo> getUsersByPositionIds(List<Long> positionIds);
 
@@ -53,11 +54,9 @@ public interface OrganizationService {
     Long getUserIdOfEmployee(Long employeeId);
 
     /**
-     * The supervisor {@code level} levels above an employee, as an approver. One who cannot approve — no account, or
-     * one that does not sign in (they left, or were never let in) — passes it on up: the first one above them who can
-     * takes it, as a department leader who cannot passes it to the department above. Null when the chain ends before
-     * {@code level}, or with nobody above who can. Levels count everyone on the chain: level 2 is the supervisor's
-     * supervisor whether or not the supervisor can approve.
+     * The supervisor {@code level} levels above an employee, by their login account, whatever its status. Null when the
+     * chain ends before {@code level}, or that supervisor has no account: never someone further up. Levels count
+     * everyone on the chain: level 2 is the supervisor's supervisor.
      *
      * @param employeeId the employee
      * @param level      1 = direct supervisor, 2 = the supervisor's supervisor, and so on
@@ -65,7 +64,8 @@ public interface OrganizationService {
     ApproverInfo getSupervisorOfEmployee(Long employeeId, int level);
 
     /**
-     * Get the department leader.
+     * The department's own leader, by their login account, whatever its status. Null when the department names none,
+     * or one without an account: never a parent department's.
      */
     ApproverInfo getDeptLeader(Long deptId);
 
@@ -88,8 +88,7 @@ public interface OrganizationService {
     }
 
     /**
-     * Get the department's HR business partner, walking up to the nearest department that has
-     * one. Null unless overridden.
+     * The department's own HR business partner, as {@link #getDeptLeader} finds its leader. Null unless overridden.
      */
     default ApproverInfo getDeptHrbp(Long deptId) {
         return null;
@@ -110,8 +109,9 @@ public interface OrganizationService {
 
     /**
      * Of these login accounts, the ones that cannot act in an approval — whose account does not sign in — each with
-     * its account status, or with null when there is no such account. Nobody approves, is CC'd on or is handed a
-     * task while their account cannot act. Empty unless overridden: every account can act.
+     * its account status, or with null when there is no such account. An action may not hand a step to one of them —
+     * a transfer, a reassignment, a CC, a new delegation — and the designer warns of one a flow names; the approvers a
+     * step finds are not asked. Empty unless overridden: every account can act.
      */
     default Map<Long, String> getUnusableAccounts(Collection<Long> userIds) {
         return Map.of();

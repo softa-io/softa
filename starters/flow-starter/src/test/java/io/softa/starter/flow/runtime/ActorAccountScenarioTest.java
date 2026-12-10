@@ -20,7 +20,6 @@ import io.softa.starter.flow.enums.FlowScenario;
 import io.softa.starter.flow.runtime.api.*;
 import io.softa.starter.flow.runtime.engine.FlowRuntimeEngine;
 import io.softa.starter.flow.runtime.exception.FlowActionValidationException;
-import io.softa.starter.flow.runtime.exception.FlowNoApproverException;
 import io.softa.starter.flow.runtime.handler.ApprovalNodeExecutionHandler;
 import io.softa.starter.flow.runtime.handler.DefaultNodeHandlerRegistry;
 import io.softa.starter.flow.runtime.handler.PassThroughNodeExecutionHandler;
@@ -34,10 +33,10 @@ import io.softa.starter.flow.service.impl.FlowPublishServiceImpl;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Only people whose account can act take part in an approval (START → Manager approval → END): approvers and CC
- * recipients the flow names who cannot act are passed over, a step left with nobody follows its empty-approver
- * strategy, and every action handing the step to someone who cannot act is refused, naming them. Each refusal names
- * the person and the step by its label.
+ * Account status in an approval (START → Manager approval → END): the approvers and CC recipients a flow names take
+ * part whatever their account's status — one who cannot sign in keeps the task until an administrator moves it — while
+ * every action handing the step to someone who cannot act now is refused, naming them. Each refusal names the person
+ * and the step by its label.
  */
 class ActorAccountScenarioTest {
 
@@ -66,24 +65,24 @@ class ActorAccountScenarioTest {
                     Map.of(ANN, "Ann Lee", BOB, "Bob Wu", CAT, "Cat Ng", DEE, "Dee Tan", EVE, "Eve Yu")));
 
     @Test
-    void approversAndCcRecipientsWhoCannotActArePassedOver() {
+    void approversAndCcRecipientsAreKeptWhateverTheirAccountsStatus() {
         FlowExecutionState state = start(List.of(ANN, BOB, CAT), "AutoApprove", List.of(DEE, EVE));
 
-        assertEquals(List.of(ANN, CAT), state.getPendingApprovals().getFirst().getApprovers());
-        assertEquals(List.of(DEE), ccTargets(state), "the CC rule copies in only who can act");
+        assertEquals(List.of(ANN, BOB, CAT), state.getPendingApprovals().getFirst().getApprovers());
+        assertEquals(List.of(DEE, EVE), ccTargets(state));
     }
 
     /**
-     * A step that only names its people, none of whom can act any more, stops and says why — its flow needs changing —
-     * whatever empty-approver strategy it holds: the strategy is for a step that finds its approvers by rule.
+     * A step that only names its people goes to them even when none of them can act now, whatever empty-approver
+     * strategy it holds: it waits until an administrator moves it, never approving itself or going to roles.
      */
     @Test
-    void aStepNamingOnlyPeopleWhoCannotActStopsWhateverItsStrategy() {
-        for (String strategy : List.of("AutoApprove", "AssignToRole")) {
-            FlowNoApproverException refused = assertThrows(FlowNoApproverException.class,
-                    () -> start(List.of(BOB), strategy, List.of()), strategy);
-            assertEquals("No approver was found for step 'Manager approval': none of its approvers can approve. "
-                    + "Ask your HR administrator to set one up, then try again.", refused.getMessage(), strategy);
+    void aStepNamingOnlyPeopleWhoCannotActWaitsOnThemWhateverItsStrategy() {
+        for (String strategy : List.of("Error", "AutoApprove", "AssignToRole")) {
+            FlowExecutionState state = start(List.of(BOB), strategy, List.of());
+
+            assertEquals(FlowExecutionStatus.WAITING, state.getStatus(), strategy);
+            assertEquals(List.of(BOB), state.getPendingApprovals().getFirst().getApprovers(), strategy);
         }
     }
 

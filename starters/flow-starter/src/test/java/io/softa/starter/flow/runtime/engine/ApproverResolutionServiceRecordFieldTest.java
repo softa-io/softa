@@ -74,12 +74,12 @@ class ApproverResolutionServiceRecordFieldTest {
     }
 
     /**
-     * Nobody, and the reason says which: the field is empty, the employee in it has no account who can approve, or the
-     * flow reads a field that no longer names a person. Nobody takes it up for the person in the field, as for the
-     * people a step names: no manager of theirs, no department above.
+     * Nobody, and the reason says which: the field is empty, the employee in it has no account, or the flow reads a
+     * field that no longer names a person. Nobody takes it up for the person in the field: no manager of theirs, no
+     * department above.
      */
     @Test
-    void nobodyWhenTheFieldNamesNobodyWhoCanApprove() {
+    void nobodyWhenTheFieldNamesNobodyWithAnAccount() {
         when(orgService.getUserIdOfEmployee(7000L)).thenReturn(null);
         when(orgService.getEmployeeNames(List.of(7000L))).thenReturn(Map.of(7000L, "Ann Lee"));
 
@@ -88,7 +88,7 @@ class ApproverResolutionServiceRecordFieldTest {
                 service.whyNobody(step(NEW_MANAGER), record(NEW_MANAGER, null), "100"));
 
         assertTrue(service.resolveApprovers(step(NEW_MANAGER), record(NEW_MANAGER, 7000L), "100").isEmpty());
-        assertEquals("Ann Lee, New Manager on the request, cannot approve",
+        assertEquals("Ann Lee, New Manager on the request, has no account",
                 service.whyNobody(step(NEW_MANAGER), record(NEW_MANAGER, 7000L), "100"));
         verify(orgService, never()).getSupervisorOfEmployee(any(), anyInt());
 
