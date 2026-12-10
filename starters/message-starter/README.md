@@ -50,6 +50,9 @@ a `BusinessException` naming what is missing (no send server for the tier, a
 number that does not parse, no enabled provider for its country)
 and writes nothing. What only delivery can learn — a provider rejecting the
 number, a bounce, a used-up quota — is not checked.
+Asking decides what to tell the user, not whether to send: send anyway, and a
+send with no route is recorded FAILED with the reason, as every send is. A
+channel skipped because the check failed leaves nothing to trace it by.
 
 ## Requirements and Configuration
 
