@@ -47,8 +47,8 @@ public class AppPushDispatcher {
         String traceId = ContextHolder.existContext() ? ContextHolder.getContext().getTraceId() : null;
         for (InboxNotificationsCreated.Created item : event.items()) {
             if (item.push() && item.id() != null && item.tenantId() != null && item.recipientId() != null) {
-                queue.publish(new AppPushMessage(item.id(), item.tenantId(), item.recipientId(), item.title(),
-                        item.content(), item.sourceModel(), item.sourceId(), traceId));
+                queue.publish(new AppPushMessage(item.id(), item.tenantId(), item.recipientId(),
+                        item.pushTitleOrTitle(), item.pushBodyOrContent(), item.sourceModel(), item.sourceId(), traceId));
             }
         }
     }

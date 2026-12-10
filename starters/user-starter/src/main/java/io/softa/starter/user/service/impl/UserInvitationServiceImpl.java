@@ -2,6 +2,8 @@ package io.softa.starter.user.service.impl;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -546,24 +548,22 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         AccountLinkVariables variables = new AccountLinkVariables(link, EXPIRY_DAYS,
                 this.companyNameOf(account.getTenantId()), accountService.noticeNameOf(account));
         String mailTo = pinned ? deliverTo : account.getEmail();
-        // Whether any channel took the message. Delivery is asynchronous, so "took" means it passed
-        // the checks that can be made now — a server or provider to go out through, an address that
-        // parses — not that it arrived.
+        // Whether any channel can carry the message. Delivery is asynchronous, so "can carry" means it
+        // passed the checks that can be made now — a server or provider to go out through, an address
+        // that parses — not that it arrived. Each channel is sent to whether or not it can: a channel
+        // with nothing to go out through still leaves its send record, Failed with the reason, as
+        // every other message does, so an invitation that never reached a phone can be traced.
         boolean accepted = false;
         if (StringUtils.isNotBlank(mailTo)) {
             String template = purpose == InvitationPurpose.PASSWORD_RESET ? TEMPLATE_RESET : TEMPLATE_INVITE;
-            accepted = sendIn(sendFor, () -> {
-                messageService.requireMailRoute(scope);
-                messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), template, variables, scope));
-            });
+            accepted = sendIn(sendFor, () -> routed(() -> messageService.requireMailRoute(scope)),
+                    () -> messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), template, variables, scope)));
         }
         // Invitations only. A password reset is started from the login screen by typing an email,
         // so the address is known and SMS adds nothing but cost. Same tier as the mail above.
         if (!pinned && purpose != InvitationPurpose.PASSWORD_RESET && StringUtils.isNotBlank(account.getMobile())) {
-            accepted |= sendIn(sendFor, () -> {
-                messageService.requireSmsRoute(account.getMobile());
-                messageService.sendSms(SendSmsDTO.ofTemplate(account.getMobile(), TEMPLATE_INVITE, variables, scope));
-            });
+            accepted |= sendIn(sendFor, () -> routed(() -> messageService.requireSmsRoute(account.getMobile())),
+                    () -> messageService.sendSms(SendSmsDTO.ofTemplate(account.getMobile(), TEMPLATE_INVITE, variables, scope)));
         }
         if (requireDelivery && !accepted) {
             // Thrown, not returned: the token and the PENDING → INVITED change roll back with it, so
@@ -579,20 +579,31 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     /**
      * Send in the tenant named — the send is filed under it and counted against its quota — or, with
      * none, in the caller's own context: the public reset of someone in several companies, filed under
-     * the platform. A send message-starter rejects (an address on file that does not parse, nothing
-     * configured to carry it) is logged at ERROR and answered false; whether the invitation then stands
-     * is the caller's decision.
+     * the platform. Answers whether the channel can carry it, asked in the same tenant before the send.
+     * A send message-starter rejects outright (an address on file that does not parse) is logged at
+     * ERROR and answered false; whether the invitation then stands is the caller's decision.
      */
-    private static boolean sendIn(Long tenantId, Runnable send) {
+    private static boolean sendIn(Long tenantId, BooleanSupplier canCarry, Runnable send) {
+        Supplier<Boolean> sendAndAnswer = () -> {
+            boolean carried = canCarry.getAsBoolean();
+            send.run();
+            return carried;
+        };
         try {
-            if (tenantId == null) {
-                send.run();
-            } else {
-                ContextUtils.inTenantContext(tenantId, send);
-            }
-            return true;
+            return tenantId == null ? sendAndAnswer.get() : ContextUtils.inTenantContext(tenantId, sendAndAnswer);
         } catch (BusinessException e) {
             log.error("Invitation message not sent: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /** Whether a route check passes; one that fails is logged, as its send is recorded Failed anyway. */
+    private static boolean routed(Runnable check) {
+        try {
+            check.run();
+            return true;
+        } catch (BusinessException e) {
+            log.error("Invitation message has no route: {}", e.getMessage());
             return false;
         }
     }

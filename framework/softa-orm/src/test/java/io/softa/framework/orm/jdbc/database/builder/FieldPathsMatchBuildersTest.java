@@ -137,6 +137,45 @@ class FieldPathsMatchBuildersTest {
         assertSameAnswers(FieldPathUse.SORT, this::orderBuilds);
     }
 
+    /**
+     * A stray dot leaves a segment empty. Skipped, as the builders once did, {@code name.} ran as {@code name} while
+     * the permission guard, which judges a condition by the field it is written with, saw no field it knew.
+     */
+    @Test
+    void aPathWithAnEmptySegmentIsRefusedEverywhere() {
+        List<String> taken = new ArrayList<>();
+        for (String path : List.of("name.", ".name", "deptId..name", "deptId.name.", ".", "roleIds..code", "roleIds.")) {
+            if (whereBuilds(path)) taken.add("where " + path);
+            if (tupleBuilds(path)) taken.add("tuple " + path);
+            if (orderBuilds(path)) taken.add("order " + path);
+            if (selectBuilds(path)) taken.add("select " + path);
+            if (FieldPaths.problem(EMPLOYEE, path, FieldPathUse.FILTER) == null) taken.add("FieldPaths " + path);
+        }
+        assertEquals(List.of(), taken);
+        assertTrue(tupleBuilds("deptId.name") && selectBuilds("deptId.name"), "a well-formed path is still taken");
+    }
+
+    private boolean tupleBuilds(String path) {
+        try {
+            SqlWrapper sqlWrapper = new SqlWrapper(EMPLOYEE);
+            new WhereBuilder(sqlWrapper, new FlexQuery(
+                    Filters.of(List.of(path, "name"), Operator.IN, List.of(List.of("a", "b"))))).build();
+            return namesOnlyColumns(sqlWrapper, "whereClause");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private boolean selectBuilds(String path) {
+        try {
+            SqlWrapper sqlWrapper = new SqlWrapper(EMPLOYEE);
+            new SelectBuilder(sqlWrapper, new FlexQuery(List.of(path))).build();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** Every path answered alike, and the list holds both answers — a list all one way would prove nothing. */
     private void assertSameAnswers(FieldPathUse use, Predicate<String> builds) {
         List<String> differences = new ArrayList<>();

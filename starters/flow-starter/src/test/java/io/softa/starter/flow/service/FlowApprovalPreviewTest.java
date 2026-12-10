@@ -47,7 +47,6 @@ import io.softa.starter.flow.enums.FlowNodeType;
 import io.softa.starter.flow.enums.FlowScenario;
 import io.softa.starter.flow.runtime.LeaveRequest;
 import io.softa.starter.flow.runtime.StubFlowBundleRegistry;
-import io.softa.starter.flow.runtime.TestActorAccounts;
 import io.softa.starter.flow.runtime.bundle.CompiledFlowDefinition;
 import io.softa.starter.flow.runtime.engine.*;
 import io.softa.starter.flow.runtime.exception.FlowActionValidationException;
@@ -320,24 +319,6 @@ class FlowApprovalPreviewTest {
                 .approvalAuditDelta(new ArrayList<>())
                 .joinArrivalCounts(new HashMap<>())
                 .build()));
-    }
-
-    @Test
-    void aDelegationToSomeoneWhoCannotActDoesNotApply() {
-        publishService.publish("annual", chain("Annual leave", approval("manager", "Manager", Map.of("approverSources", List.of(Map.of("type", "Users", "userIds", List.of(MANAGER)))))));
-        FlowDelegation delegation = new FlowDelegation();
-        delegation.setId(9L);
-        delegation.setDelegatorId(MANAGER);
-        delegation.setDelegateId(DEPUTY);
-        when(delegations.findActiveDelegation(eq(MANAGER), any(), any(), any())).thenReturn(Optional.of(delegation));
-        // The deputy's account is frozen.
-        ReflectionTestUtils.setField(ReflectionTestUtils.getField(pendingApprovalFactory, "autoDelegationService"),
-                "actorAccounts", TestActorAccounts.of(Map.of(2003L, "Frozen"), NAMES));
-
-        FlowApprovalPreview preview = startService.previewRecord(MODEL, ROW, SUBMITTER);
-
-        // The step stays with the manager, as it would once submitted.
-        assertEquals(List.of(new Actor(MANAGER, "Bob")), preview.getSteps().getFirst().getApprovers());
     }
 
     @Test

@@ -11,6 +11,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.dto.ConsultantProfileDTO;
 import io.softa.starter.user.entity.ConsultantProfile;
 import io.softa.starter.user.entity.UserAccount;
@@ -19,6 +20,7 @@ import io.softa.starter.user.entity.UserProfile;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserProfileService;
+import io.softa.starter.user.service.UserSessionService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,6 +32,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -62,6 +65,7 @@ class ConsultantBasicInfoSaveTest {
     private UserAccountService accountService;
     private ConsultantAuthorizationService authorizationService;
     private CacheService cacheService;
+    private UserSessionService sessionService;
 
     @BeforeEach
     void setUp() {
@@ -71,6 +75,8 @@ class ConsultantBasicInfoSaveTest {
         accountService = mock(UserAccountService.class);
         authorizationService = mock(ConsultantAuthorizationService.class);
         cacheService = mock(CacheService.class);
+        sessionService = mock(UserSessionService.class);
+        ReflectionTestUtils.setField(service, "sessionService", sessionService);
         ReflectionTestUtils.setField(service, "cacheService", cacheService);
         ReflectionTestUtils.setField(service, "profileService", profileService);
         ReflectionTestUtils.setField(service, "identityService", identityService);
@@ -240,6 +246,27 @@ class ConsultantBasicInfoSaveTest {
         // A patch, not the row that was read: a password changed since that read is not put back.
         assertThat(credential.getValue().getId()).isEqualTo(11L);
         assertThat(credential.getValue().getPassword()).isNull();
+    }
+
+    @Test
+    void movingEitherLoginIdentifierSignsThePersonOut() {
+        // Whoever holds the old address or number may be signed in. The operator's own session is
+        // kept: it is only ever among the person's when they edit themselves.
+        when(sessionService.currentSessionId()).thenReturn("operator");
+
+        service.save(form("Old Name", "new@zingkey.com", MOBILE));
+        verify(sessionService).revokePerson(PROFILE, "operator", SessionRevokeReason.LOGIN_IDENTIFIER_CHANGED);
+
+        service.save(form("Old Name", "new@zingkey.com", "+6591234567"));
+        verify(sessionService, times(2))
+                .revokePerson(PROFILE, "operator", SessionRevokeReason.LOGIN_IDENTIFIER_CHANGED);
+    }
+
+    @Test
+    void renamingThePersonSignsNobodyOut() {
+        service.save(form("Ada Lovelace", "old@zingkey.com", MOBILE));
+
+        verify(sessionService, never()).revokePerson(any(), any(), any());
     }
 
     @Test

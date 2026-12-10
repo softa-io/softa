@@ -1,7 +1,6 @@
 package io.softa.starter.user.service.impl;
 
 import io.softa.starter.user.constant.AccountErrorCodes;
-import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.service.UserIdentityService;
@@ -21,10 +20,14 @@ final class CurrentPasswordCheck {
     }
 
     /**
+     * <p>A lock it brings on is the person's, not this company's: the password is shared by every company they
+     * work in, and signing in is refused at all of them. So it is recorded as a lock at the sign-in screen is, to
+     * each of those companies, not only to the one the session is in.
+     *
      * @param refusal what a wrong password is told; the attempts-left warning is appended to it
      */
     static void require(UserIdentityService identityService, LoginHistoryRecorder history,
-                        UserIdentity identity, UserAccount account, String password, String refusal) {
+                        UserIdentity identity, String password, String refusal) {
         // Lock checked BEFORE the password, so "locked" versus "incorrect" cannot confirm a guess.
         if (identityService.isPasswordLocked(identity)) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, LoginServiceImpl.lockedMessage());
@@ -32,8 +35,7 @@ final class CurrentPasswordCheck {
         if (!identityService.matchesPassword(identity, password)) {
             long failures = identityService.recordPasswordFailure(identity);
             if (failures >= UserIdentityService.FAILURES_BEFORE_LOCK) {
-                history.record(LoginEvent.LOCKED, identity.getProfileId(), account.getId(), account.getTenantId(),
-                        null, null, null);
+                history.record(LoginEvent.LOCKED, identity.getProfileId(), null, null, null, null, null);
                 throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, LoginServiceImpl.lockedMessage());
             }
             throw LoginServiceImpl.wrongPassword(refusal, failures);

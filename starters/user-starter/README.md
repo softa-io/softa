@@ -178,8 +178,18 @@ finds it in a search (`searchName`).
 - **Password/session policy is entity-driven**, not property-driven: create
   `UserSecurityPolicy` rows and assign them to accounts via `policyId`
   (complexity rules, expiry, device limits, allowed login methods).
-- **Auditing** — every login and failure is recorded (`UserLoginHistory` /
-  `UserAuthFailure`) with IP, user agent, and location.
+- **Auditing** — every sign-in, failure, lock and unlock is recorded in `UserLoginHistory`
+  with channel, method, failure reason, IP, user agent and device. (`UserAuthFailure` exists
+  as a model but nothing writes it.) A failed sign-in, a lock and an unlock are about the
+  person's password, which every company they work in shares, and mostly happen before a
+  company is chosen: a known person's is written once to each company they have joined and
+  not left, under their account there — a consultancy and the platform's own tenant
+  excepted — and otherwise once, without a company, for the platform. A lock or unlock the
+  person brings on inside a session is told the same way; only an unlock that comes with an
+  administrator freezing one account stays with that company. An attempt refused before any
+  credential was compared — while the password is locked, while codes are banned, with no
+  code sent or none to match — changes nothing and can be repeated without end, so it is
+  kept once, for the platform, never multiplied into every company's history.
 
 ## REST API
 
@@ -267,7 +277,7 @@ accepts (`{"ticket": "..."}`):
 | `POST /me/mobile/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password` | a ticket for `/me/mobile/checkNew` |
 | `POST /me/mobile/checkNew` | `ticket`, `newMobile` | a ticket for confirming; a code is sent to the new number |
 | `POST /me/mobile/resendCode` | `ticket` | another code, same ticket |
-| `POST /me/mobile/confirm` | `ticket`, `verificationCode` | — ; the number holds in every company, each told with a `LoginMobileChangedEvent` (*Programmatic API*); every other device is signed out |
+| `POST /me/mobile/confirm` | `ticket`, `verificationCode` | — ; the number holds in every company, each told with a `LoginMobileChangedEvent` (*Programmatic API*); every other device is signed out, and the old number and the work mailbox of every company joined are told (`user.login-mobile-changed`), whichever proof was given |
 
 They act on the caller only and carry no business permission: the application lists `/me/**` under
 `permission.authenticated-bypass-patterns`, as `uiContext` already needs.

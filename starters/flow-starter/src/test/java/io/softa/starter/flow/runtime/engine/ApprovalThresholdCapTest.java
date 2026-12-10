@@ -31,7 +31,7 @@ class ApprovalThresholdCapTest {
 
     @Test
     void aStepAskingMorePeopleThanItHasLeftAsksThoseItHas() {
-        // "Two of A and B": B left, and was dropped as the step started.
+        // "Two of them", and the step found only A — a role one person holds, say.
         CompiledFlowNode node = step(ApprovalNodeConfig.builder().approverSources(A_B_C)
                 .voteThreshold(VoteThresholdMode.MIN_COUNT).minCount(2).build());
 

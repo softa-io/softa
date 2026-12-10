@@ -43,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -238,7 +239,7 @@ class MyCredentialServiceTest {
         assertThatThrownBy(() -> signedIn(() -> service.verifyCurrentForMobile("password", null, "wrong")))
                 .satisfies(e -> {
                     assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-                    assertThat(((BusinessException) e).getErrorDetails()).containsEntry("remainingAttempts", 2L);
+                    assertThat(((BusinessException) e).getErrorDetails()).containsEntry("remainingAttempts", 2);
                 });
     }
 
@@ -474,11 +475,12 @@ class MyCredentialServiceTest {
 
         signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!"));
 
-        verify(history).record(eq(io.softa.starter.user.enums.LoginEvent.UNLOCKED), eq(ADA), any(), any(),
+        // The person's lock lifted: named without a company, so it is told to every one they work in.
+        verify(history).record(eq(io.softa.starter.user.enums.LoginEvent.UNLOCKED), eq(ADA), isNull(), isNull(),
                 any(), any(), any());
     }
 
-    // ── telling of a login-mobile change proven with the password ─────────────
+    // ── telling of a login-mobile change ─────────────
 
     private UserAccount membership(Long id, Long tenantId, AccountStatus status, String email) {
         UserAccount m = new UserAccount();
@@ -563,14 +565,39 @@ class MyCredentialServiceTest {
     }
 
     @Test
-    void aChangeProvenWithACodeFromTheOldNumber_isNotTold() {
+    void aChangeProvenWithACodeFromTheOldNumber_isToldAsWell() {
+        // The code only shows the old phone was in hand: a lost or borrowed phone gives the same.
         when(accountService.listMembershipsOf(ADA)).thenReturn(List.of(
                 membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com")));
 
         changeMobile("code");
 
-        assertThat(notices()).isEmpty();
-        assertThat(loggedChange().getReminderChannels()).isNull();
+        List<Sent> notices = notices();
+        assertThat(notices).extracting(s -> s.message() instanceof SendSmsDTO sms ? sms.getPhoneNumber()
+                : ((SendMailDTO) s.message()).getTo().get(0)).containsExactly(MOBILE, "ada@acme.com");
+        UserSecurityLog row = loggedChange();
+        assertThat(row.getReminderChannels()).isEqualTo("sms,email");
+        assertThat(row.getReminderResult()).isEqualTo("sms:sent,email:sent");
+    }
+
+    @Test
+    void aTicketIssuedWithTheProofOnIt_stillCompletesTheChange_andIsTold() {
+        // Issued by the version that recorded the proof on the ticket: six parts, the last "password"
+        // or empty. A change under way when this version starts goes through and is told.
+        when(accountService.listMembershipsOf(ADA)).thenReturn(List.of(
+                membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com")));
+        String verified = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
+        String confirm = signedIn(() -> service.checkNewMobile(verified, NEW_MOBILE));
+        String key = cache.keySet().stream().filter(k -> k.startsWith("me:ticket:")).findFirst().orElseThrow();
+        cache.put(key, cache.get(key) + "|");
+
+        signedIn(() -> {
+            service.confirmNewMobile(confirm, "654321");
+            return null;
+        });
+
+        assertThat(ada.getLoginMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(notices()).isNotEmpty();
     }
 
     @Test

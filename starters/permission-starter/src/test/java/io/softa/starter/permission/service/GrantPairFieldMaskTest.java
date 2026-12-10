@@ -802,13 +802,105 @@ class GrantPairFieldMaskTest {
         holdTheExampleRoles();
         Filters ordinary = Filters.of("employeeId.name", Operator.EQUAL, "E1");
         Filters unknownSegment = Filters.of("ghostId.basePay", Operator.GREATER_THAN, 5000);
-        // To-many paths are not followed: only many-to-one / one-to-one hops are resolved.
-        Filters toMany = Filters.of("approverIds.basePay", Operator.GREATER_THAN, 5000);
+        Filters ordinaryToMany = Filters.of("approverIds.name", Operator.EQUAL, "E1");
 
         assertThat(guardedOn("EmpLeave", ordinary)).isSameAs(ordinary);
         assertThat(guardedOn("EmpLeave", unknownSegment)).isSameAs(unknownSegment);
-        assertThat(guardedOn("EmpLeave", toMany)).isSameAs(toMany);
+        assertThat(guardedOn("EmpLeave", ordinaryToMany)).isSameAs(ordinaryToMany);
         verify(modelService, never()).getIds(anyString(), any(Filters.class));
+    }
+
+    // ─── paths through a to-many relation ───
+
+    /** A leave's approvers are one-to-many, its watchers many-to-many. */
+    private static final List<String> TO_MANY_PATHS = List.of("approverIds", "watcherIds");
+
+    private void toManyRelationsLeadToEmployee() {
+        relationsLeadToEmployee();
+        relation("EmpLeave", "watcherIds", io.softa.framework.orm.enums.FieldType.MANY_TO_MANY, "Employee");
+    }
+
+    @Test
+    @DisplayName("a to-many path into pay matches nothing, and is named as not seen, when no role grants pay")
+    void aToManyPathIntoAnUngrantedFieldMatchesNothing() {
+        toManyRelationsLeadToEmployee();
+        pi.setRoleGrants(List.of(role(3, Set.of(VIEW), ScopeType.ALL, null, false)));
+
+        for (String path : TO_MANY_PATHS) {
+            for (Operator operator : List.of(Operator.GREATER_THAN, Operator.NOT_EQUAL)) {
+                Filters condition = Filters.of(path + ".basePay", operator, 5000);
+                assertThat(guardedOn("EmpLeave", condition)).isEqualTo(ScopeRuleCompiler.matchNone());
+                assertThat(as(() -> service.conditionFieldsNotSeenEverywhere("EmpLeave", condition)))
+                        .containsExactly(path + ".basePay");
+            }
+        }
+        assertThat(guardedOn("EmpLeaveDay", Filters.of("leaveId.approverIds.basePay", Operator.GREATER_THAN, 5000)))
+                .isEqualTo(ScopeRuleCompiler.matchNone());
+        verify(modelService, never()).getIds(anyString(), any(Filters.class));
+    }
+
+    @Test
+    @DisplayName("a to-many path into pay seen on some rows matches through those rows only, and is named as not seen")
+    void aToManyPathIntoAPerRowFieldIsBoundToTheGrantingRolesRows() {
+        toManyRelationsLeadToEmployee();
+        holdTheExampleRoles();
+        when(modelService.getIds(eq("Employee"), any(Filters.class))).thenReturn(List.of(1L));
+
+        for (String path : TO_MANY_PATHS) {
+            Filters condition = Filters.of(path + ".basePay", Operator.GREATER_THAN, 5000);
+            assertThat(guardedOn("EmpLeave", condition)).isEqualTo(Filters.of(path, Operator.IN, List.of(1L)));
+            assertThat(as(() -> service.conditionFieldsNotSeenEverywhere("EmpLeave", condition)))
+                    .containsExactly(path + ".basePay");
+        }
+        ArgumentCaptor<Filters> asked = ArgumentCaptor.forClass(Filters.class);
+        verify(modelService, Mockito.times(2)).getIds(eq("Employee"), asked.capture());
+        assertThat(asked.getValue().toString()).contains("basePay", "5000", "employmentType");
+    }
+
+    @Test
+    @DisplayName("\"no related row holds this pay\" cannot be answered from the visible rows alone, so it matches nothing")
+    void aNegativeToManyConditionOnAPerRowFieldMatchesNothing() {
+        toManyRelationsLeadToEmployee();
+        holdTheExampleRoles();
+
+        for (String path : TO_MANY_PATHS) {
+            assertThat(guardedOn("EmpLeave", Filters.of(path + ".basePay", Operator.NOT_EQUAL, 5000)))
+                    .isEqualTo(ScopeRuleCompiler.matchNone());
+        }
+        verify(modelService, never()).getIds(anyString(), any(Filters.class));
+    }
+
+    @Test
+    @DisplayName("a to-many path into pay is left alone for a caller who sees pay on every employee")
+    void aToManyPathIntoAUniformlyVisibleFieldIsUntouched() {
+        toManyRelationsLeadToEmployee();
+        pi.setRoleGrants(List.of(role(4, Set.of(VIEW), ScopeType.ALL, null, true)));
+
+        for (String path : TO_MANY_PATHS) {
+            Filters condition = Filters.of(path + ".basePay", Operator.GREATER_THAN, 5000);
+            assertThat(guardedOn("EmpLeave", condition)).isSameAs(condition);
+            assertThat(as(() -> service.conditionFieldsNotSeenEverywhere("EmpLeave", condition))).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("a cascaded field right after a to-many relation is judged as the path it stands for")
+    void aCascadedFieldAfterAToManyRelationIsJudgedAsItsPath() {
+        relationsLeadToEmployee();
+        relation("LeavePlan", "leaves", io.softa.framework.orm.enums.FieldType.ONE_TO_MANY, "EmpLeave");
+        io.softa.framework.orm.meta.MetaField alias = new io.softa.framework.orm.meta.MetaField();
+        org.springframework.test.util.ReflectionTestUtils.setField(alias, "fieldName", "employeePay");
+        org.springframework.test.util.ReflectionTestUtils.setField(alias, "cascadedField", "employeeId.basePay");
+        models.when(() -> ModelManager.existField("EmpLeave", "employeePay")).thenReturn(true);
+        models.when(() -> ModelManager.getModelField("EmpLeave", "employeePay")).thenReturn(alias);
+        holdTheExampleRoles();
+        when(modelService.getIds(eq("Employee"), any(Filters.class))).thenReturn(List.of(1L));
+        Filters condition = Filters.of("leaves.employeePay", Operator.GREATER_THAN, 5000);
+
+        assertThat(guardedOn("LeavePlan", condition))
+                .isEqualTo(Filters.of("leaves.employeeId", Operator.IN, List.of(1L)));
+        assertThat(as(() -> service.conditionFieldsNotSeenEverywhere("LeavePlan", condition)))
+                .containsExactly("leaves.employeePay");
     }
 
     @Test

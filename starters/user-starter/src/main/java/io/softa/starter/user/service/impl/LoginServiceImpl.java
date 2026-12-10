@@ -497,9 +497,13 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 throw incorrectCode();
             }
         } catch (BusinessException e) {
-            history.record(LoginEvent.LOGIN_FAILED, profileId, null, null, channel, method,
-                    identity == null ? AccountErrorCodes.ACCOUNT_NOT_FOUND
-                            : StringUtils.defaultString(e.getErrorCode(), e.getMessage()));
+            String reason = identity == null ? AccountErrorCodes.ACCOUNT_NOT_FOUND
+                    : StringUtils.defaultString(e.getErrorCode(), e.getMessage());
+            if (VerificationCodeGuard.refusedUntried(e)) {
+                history.recordUntried(profileId, channel, method, reason);
+            } else {
+                history.record(LoginEvent.LOGIN_FAILED, profileId, null, null, channel, method, reason);
+            }
             throw e;
         }
         // A lock refuses the PASSWORD only; a code still signs the person in, and into every
@@ -624,7 +628,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (failures < WARN_FROM_FAILURE) {
             return AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_INCORRECT, refusal);
         }
-        long left = UserIdentityService.FAILURES_BEFORE_LOCK - failures;
+        // An int, not a long: errorDetails is serialized as it is, and a Long goes out as a JSON string, which a
+        // client reading remainingAttempts as a number cannot read.
+        int left = (int) (UserIdentityService.FAILURES_BEFORE_LOCK - failures);
         BusinessException e = AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_INCORRECT,
                 refusal + " " + left + (left == 1 ? " attempt" : " attempts")
                         + " left before password login locks for " + LOCK_MINUTES + " minutes.");

@@ -10,6 +10,7 @@ import io.softa.framework.base.enums.Operator;
 import io.softa.framework.orm.domain.FilterUnit;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.enums.LogicOperator;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.flow.runtime.spi.ApproverInfo;
@@ -21,9 +22,10 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link FlowOrgService} over the default HR conventions: approvers are login accounts that sign in,
- * employees without one count as nobody, a department without a leader or HRBP who can approve defers
- * to its parent, and every read skips the caller's permission checks.
+ * {@link FlowOrgService} over the default HR conventions: approvers are login accounts, whatever their status;
+ * employees without one count as nobody; the supervisor at the level asked and the department's own leader or HRBP,
+ * never someone further up; a department's or a position's people are its employees in service; and every read skips
+ * the caller's permission checks.
  */
 class FlowOrgServiceTest {
 
@@ -70,10 +72,12 @@ class FlowOrgServiceTest {
     }
 
     @Test
-    void aLeaderOrHrbpIsLookedForUpTheDepartmentTree() {
-        // Department 10's leader has no account and it has no HRBP: both defer to department 1.
-        assertEquals(new ApproverInfo(1004L, "Dora", 1L), org.getDeptLeader(10L));
-        assertEquals(1004L, org.getDeptHrbp(10L).getUserId());
+    void aLeaderOrHrbpIsTheDepartmentsOwnNeverItsParents() {
+        assertEquals(new ApproverInfo(1004L, "Dora", 1L), org.getDeptLeader(1L));
+        assertEquals(1004L, org.getDeptHrbp(1L).getUserId());
+        // Department 10's leader has no account and it has no HRBP: nobody, not department 1's Dora.
+        assertNull(org.getDeptLeader(10L));
+        assertNull(org.getDeptHrbp(10L));
     }
 
     @Test
@@ -93,64 +97,82 @@ class FlowOrgServiceTest {
     }
 
     @Test
-    void aSupervisorWhoLeftPassesTheStepToTheOneAboveAndStillCountsAsALevel() {
-        // Gina reports to Hank, who left (his account ended); Hank reported to Dora. Hank's step goes to Dora, as a
-        // department whose leader left goes to the department above; level 2 is Dora either way.
+    void aSupervisorWhoLeftIsStillTheSupervisorAtTheirLevel() {
+        // Gina reports to Hank, who left (his account ended); Hank reported to Dora. Hank's level is Hank's: nobody
+        // passes it on to Dora, who is level 2.
         employee(7L, 1007L, "Gina", 10L, 8L);
         employee(8L, 1008L, "Hank", 10L, 4L);
         accounts(Map.of(1007L, "Active", 1008L, "Deactivated", 1004L, "Active"));
 
         withAccounts(() -> {
-            assertEquals(1004L, org.getSupervisorOfEmployee(7L, 1).getUserId());
+            assertEquals(1008L, org.getSupervisorOfEmployee(7L, 1).getUserId());
             assertEquals(1004L, org.getSupervisorOfEmployee(7L, 2).getUserId());
         });
     }
 
     @Test
-    void aChainThatLoopsBackEndsWithNobodyInsteadOfRunningForever() {
-        // Jack and Kim report to each other, and neither signs in.
+    void aChainThatLoopsBackEndsWhereItWouldRepeat() {
+        // Jack and Kim report to each other.
         employee(11L, 1011L, "Jack", 10L, 12L);
         employee(12L, 1012L, "Kim", 10L, 11L);
-        accounts(Map.of(1011L, "Deactivated", 1012L, "Deactivated"));
 
-        withAccounts(() -> {
-            assertNull(org.getSupervisorOfEmployee(11L, 1));
-            assertNull(org.getSupervisorOfEmployee(11L, 3));
-        });
+        assertEquals(1012L, org.getSupervisorOfEmployee(11L, 1).getUserId());
+        assertNull(org.getSupervisorOfEmployee(11L, 2));
+        assertNull(org.getSupervisorOfEmployee(11L, 3));
     }
 
     @Test
-    void aChainOfSupervisorsNotYetInvitedOrNotYetAcceptedFindsNobody() {
+    void supervisorsNotYetInvitedOrNotYetAcceptedAreFoundAllTheSame() {
         employee(7L, 1007L, "Gina", 10L, 8L);
         employee(8L, 1008L, "Hank", 10L, 9L);
         employee(9L, 1009L, "Ivy", 10L, null);
         accounts(Map.of(1008L, "Pending", 1009L, "Invited"));
 
         withAccounts(() -> {
-            assertNull(org.getSupervisorOfEmployee(7L, 1));
-            assertNull(org.getSupervisorOfEmployee(7L, 2));
+            assertEquals(1008L, org.getSupervisorOfEmployee(7L, 1).getUserId());
+            assertEquals(1009L, org.getSupervisorOfEmployee(7L, 2).getUserId());
         });
     }
 
     @Test
-    void aLeaderWhoLeftDefersToTheParentDepartmentsLeader() {
+    void aLeaderWhoLeftIsStillTheDepartmentsLeader() {
         employee(8L, 1008L, "Hank", 20L, 4L);
         department(20L, 1L, 8L, null);
         accounts(Map.of(1008L, "Deactivated", 1004L, "Active"));
 
-        withAccounts(() -> assertEquals(1004L, org.getDeptLeader(20L).getUserId()));
+        withAccounts(() -> assertEquals(1008L, org.getDeptLeader(20L).getUserId()));
     }
 
     @Test
-    void roleHoldersAndMembersWhoDoNotSignInAreLeftOut() {
+    void roleHoldersAndMembersAreFoundWhateverTheirAccountsStatus() {
         accounts(Map.of(1001L, "Active", 1002L, "Frozen", 1004L, "Active", 1099L, "Pending"));
 
         withAccounts(() -> {
-            assertEquals(List.of(1004L),
+            assertEquals(List.of(1004L, 1099L),
                     org.getUsersByRoleCodes(List.of("HR_ADMIN")).stream().map(ApproverInfo::getUserId).toList());
-            assertEquals(Set.of(1001L, 1004L), org.getUsersByDeptIds(List.of(1L), true).stream()
+            assertEquals(Set.of(1001L, 1002L, 1004L), org.getUsersByDeptIds(List.of(1L), true).stream()
                     .map(ApproverInfo::getUserId).collect(java.util.stream.Collectors.toSet()));
         });
+    }
+
+    @Test
+    void aDepartmentsOrAPositionsPeopleAreItsEmployeesInService() {
+        // Frank left and Gwen has yet to start: both still hold department 10 and position 70, as Alice does.
+        employee(6L, 1006L, "Frank", 10L, 2L).put("status", "Inactive");
+        employee(7L, 1007L, "Gwen", 10L, 2L).put("status", "Pending");
+        tables.get("Employee").stream()
+                .filter(row -> List.of(1L, 6L, 7L).contains(row.get("id")))
+                .forEach(row -> row.put("jobPositionId", 70L));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.existModel("Employee")).thenReturn(true);
+            models.when(() -> ModelManager.existField("Employee", "status")).thenReturn(true);
+
+            assertEquals(Set.of(1001L, 1002L), org.getUsersByDeptIds(List.of(10L), false).stream()
+                    .map(ApproverInfo::getUserId).collect(java.util.stream.Collectors.toSet()));
+            assertEquals(List.of(1001L),
+                    org.getUsersByPositionIds(List.of(70L)).stream().map(ApproverInfo::getUserId).toList());
+        }
     }
 
     @Test
@@ -197,14 +219,17 @@ class FlowOrgServiceTest {
         assertTrue(permissionChecksSkipped.stream().allMatch(Boolean::booleanValue));
     }
 
-    private void employee(Long id, Long accountId, String name, Long deptId, Long supervisorId) {
+    /** An employee in service; the row, to change. */
+    private Map<String, Object> employee(Long id, Long accountId, String name, Long deptId, Long supervisorId) {
         Map<String, Object> row = new HashMap<>();
         row.put("id", id);
         row.put("userId", accountId);
         row.put("fullName", name);
         row.put("departmentId", deptId);
         row.put("piEmployeeId", supervisorId);
+        row.put("status", "Active");
         row("Employee", row);
+        return row;
     }
 
     private void department(Long id, Long parentId, Long leaderId, Long hrbpId) {
@@ -233,17 +258,25 @@ class FlowOrgServiceTest {
         tables.computeIfAbsent(model, k -> new ArrayList<>()).add(row);
     }
 
-    /** The rows of {@code model} matching a single EQUAL or IN condition — all FlowOrgService issues. */
+    /** The rows of {@code model} matching EQUAL or IN conditions, joined by AND — all FlowOrgService issues. */
     private List<Map<String, Object>> rows(String model, Filters filters) {
         permissionChecksSkipped.add(ContextHolder.existContext() && ContextHolder.getContext().isSkipPermissionCheck());
+        return tables.getOrDefault(model, List.of()).stream().filter(row -> matches(row, filters)).toList();
+    }
+
+    private static boolean matches(Map<String, Object> row, Filters filters) {
+        if (filters.getFilterUnit() == null) {
+            if (filters.getLogicOperator() != LogicOperator.AND) {
+                throw new IllegalArgumentException("Unexpected logic " + filters.getLogicOperator());
+            }
+            return filters.getChildren().stream().allMatch(child -> matches(row, child));
+        }
         FilterUnit unit = filters.getFilterUnit();
-        return tables.getOrDefault(model, List.of()).stream()
-                .filter(row -> switch (unit.getOperator()) {
-                    case EQUAL -> Objects.equals(row.get(unit.getField()), unit.getValue());
-                    case IN -> row.get(unit.getField()) != null
-                            && ((Collection<?>) unit.getValue()).contains(row.get(unit.getField()));
-                    default -> throw new IllegalArgumentException("Unexpected operator " + unit.getOperator());
-                })
-                .toList();
+        return switch (unit.getOperator()) {
+            case EQUAL -> Objects.equals(row.get(unit.getField()), unit.getValue());
+            case IN -> row.get(unit.getField()) != null
+                    && ((Collection<?>) unit.getValue()).contains(row.get(unit.getField()));
+            default -> throw new IllegalArgumentException("Unexpected operator " + unit.getOperator());
+        };
     }
 }

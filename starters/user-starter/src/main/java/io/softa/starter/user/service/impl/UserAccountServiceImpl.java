@@ -1099,7 +1099,36 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 identity.setLoginMobile(taken ? null : next);
                 identityService.updateLoginMobile(identity.getId(), identity.getLoginMobile());
             });
+        } else {
+            this.replacePersonWhoNeverJoined(account);
         }
+    }
+
+    /**
+     * The invitation mobile of an account nobody has joined changed: put a new placeholder in the
+     * place of a person who set a password on its join page and went no further.
+     *
+     * <p>The password ended their being a placeholder, so their login mobile is no longer moved along,
+     * and /join replaces nobody but a placeholder: whoever verified the new number was refused as not
+     * the account's person, on every invitation sent after. With a new placeholder the account is as
+     * HR first created it, under the new number. Someone with an account anywhere else, closed ones
+     * included, stays, and so does a person who signs in with the new number already.
+     *
+     * @param account the account with the new mobile already written: the placeholder's login mobile
+     *                is taken from there
+     */
+    private void replacePersonWhoNeverJoined(UserAccount account) {
+        Long person = account.getProfileId();
+        if (person == null || !this.listAccountIdsOf(person).stream().allMatch(account.getId()::equals)
+                || identityService.findByProfile(person)
+                        .filter(identity -> isSameLoginIdentifier(account.getMobile(), identity.getLoginMobile())).isPresent()) {
+            return;
+        }
+        UserProfileDTO placeholder = new UserProfileDTO();
+        placeholder.setFullName(account.getNickname());
+        profileService.registerUserProfile(account.getId(), placeholder);
+        log.info("Account {} got a new placeholder for profile {}, who never joined: its invitation mobile changed.",
+                account.getId(), person);
     }
 
     /**
@@ -1442,30 +1471,37 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @Override
     @Transactional
     public <T> T updateCarryingLoginIdentifiers(List<Map<String, Object>> rows, Supplier<T> write) {
+        List<Long> renumbered = new ArrayList<>();
         for (Map<String, Object> row : rows) {
-            if (row.containsKey(EMAIL_FIELD) || row.containsKey(MOBILE_FIELD)) {
-                this.carryLoginIdentifiers(row);
+            if ((row.containsKey(EMAIL_FIELD) || row.containsKey(MOBILE_FIELD)) && this.carryLoginIdentifiers(row)) {
+                renumbered.add(((Number) row.get("id")).longValue());
             }
         }
-        return write.get();
+        T result = write.get();
+        renumbered.forEach(id -> this.getById(id).ifPresent(this::replacePersonWhoNeverJoined));
+        return result;
     }
 
-    /** One row's share of {@link #updateCarryingLoginIdentifiers}: refuse, or move what changed. */
-    private void carryLoginIdentifiers(Map<String, Object> row) {
+    /**
+     * One row's share of {@link #updateCarryingLoginIdentifiers}: refuse, or move what changed.
+     *
+     * @return whether the account gets a new mobile that its person, no placeholder, does not follow
+     */
+    private boolean carryLoginIdentifiers(Map<String, Object> row) {
         Long id = row.get("id") instanceof Number number ? number.longValue() : null;
         if (id == null) {
-            return;     // the write itself rejects a row without an id
+            return false;     // the write itself rejects a row without an id
         }
         UserAccount account = this.getById(id).orElse(null);
         if (account == null) {
-            return;
+            return false;
         }
         boolean emailChanged = row.containsKey(EMAIL_FIELD)
                 && !sameContact(account.getEmail(), (String) row.get(EMAIL_FIELD));
         boolean mobileChanged = row.containsKey(MOBILE_FIELD)
                 && !sameContact(account.getMobile(), (String) row.get(MOBILE_FIELD));
         if (!emailChanged && !mobileChanged) {
-            return;
+            return false;
         }
         if (!CONTACTS_EDITABLE.contains(account.getStatus())) {
             throw new BusinessException(RESET_INSTEAD);
@@ -1474,13 +1510,13 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // joined account that carries it, so the account's own email is the whole of it; the
         // identity's login email is read for consultants alone, whose address is never a company's.
         if (account.getProfileId() == null || !mobileChanged) {
-            return;     // no person yet, or nothing they sign in with has changed
+            return false;     // no person yet, or nothing they sign in with has changed
         }
         // Only the placeholder minted with the account is the company's to renumber. A real person's
         // login mobile is theirs, in every company: an account form must not move it, silently, to
         // whatever number HR typed — that would sign them in, everywhere, wherever the code lands.
         if (!invitationService.isPlaceholderPerson(account.getProfileId(), account.getId())) {
-            return;
+            return true;
         }
         identityService.findByProfile(account.getProfileId())
                 .filter(identity -> isSameLoginIdentifier(account.getMobile(), identity.getLoginMobile()))
@@ -1488,6 +1524,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                     identity.setLoginMobile(this.claimableBy(identity, (String) row.get(MOBILE_FIELD)));
                     identityService.updateLoginMobile(identity.getId(), identity.getLoginMobile());
                 });
+        return false;
     }
 
     /**
@@ -1657,7 +1694,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         UserIdentity identity = identityService.requireIdentity(user);
         // The same lock and counter as signing in: a signed-in session is not a place to guess the
         // password without limit.
-        CurrentPasswordCheck.require(identityService, loginHistory, identity, user, currentPassword,
+        CurrentPasswordCheck.require(identityService, loginHistory, identity, currentPassword,
                 "Incorrect old password.");
         if (identityService.matchesPassword(identity, newPassword)) {
             throw new BusinessException("New password cannot be the same as the old password.");
@@ -1747,6 +1784,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // Strength is enforced inside identityService.setPassword — see changeMyPassword.
         UserAccount user = this.getById(userId).orElseThrow(() -> new BusinessException("User not found."));
         identityService.setPassword(user, newPassword);
+        // Every device of the person, in every company: whoever knew the old password may be signed in.
+        sessionService.revokePerson(user.getProfileId(), null, SessionRevokeReason.PASSWORD_RESET);
 
         log.info("User ID {} password was reset by admin.", userId);
         return true;

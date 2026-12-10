@@ -9,7 +9,7 @@ import io.softa.framework.base.i18n.I18n;
  * its roles leaving nobody either. A submission that reaches the step is refused ({@code 400}) and changes nothing;
  * reached after an approval, the instance fails with it, the approval kept, and its initiator and the tenant's
  * administrators are told. The message says why the step found nobody, when its approver source can
- * tell — the employee has no manager who can approve, nobody who can holds its roles — and who can set one up: whoever
+ * tell — the employee has no manager with an account, nobody holds its roles — and who can set one up: whoever
  * reads it cannot fix it themselves.
  */
 public class FlowNoApproverException extends FlowActionValidationException {

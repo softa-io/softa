@@ -173,8 +173,8 @@ public class BuiltinNodeDescriptorProvider {
         // ── Nobody found ─────────────────────────────────────────────────────
         // These three are read into enums through Jackson, which takes each one's JSON value and nothing else: offer
         // that value, not the constant name (a chosen constant name made the whole config unreadable).
-        // Offered only for a step that finds approvers by rule: one that only names them stops and says why when none
-        // of them can act (ApprovalNodeConfig). What a step that finds nobody does is said for the source it finds
+        // Offered only for a step that finds approvers by rule: one that only names them always has them
+        // (ApprovalNodeConfig). What a step that finds nobody does is said for the source it finds
         // people with (hintBy: the help by the field, by the type of the step's one group; a step of several groups
         // finds nobody only when none of them finds anyone, said by `otherwise`).
         String error = EmptyApproverStrategy.ERROR.getType();
@@ -191,17 +191,17 @@ public class BuiltinNodeDescriptorProvider {
                         toRole, "Anyone holding the roles below decides instead."),
                 "hintBy", ordered("field", "approverSources",
                         "hints", ordered(
-                                "Supervisor", "Applies when the employee has no manager at this level, or none above "
-                                        + "who can approve.",
-                                "DeptLeader", "Applies when the department and those above it have no leader who can "
-                                        + "approve.",
-                                "DeptHrbp", "Applies when the department and those above it have no HR business "
-                                        + "partner who can approve.",
-                                "RecordField", "Applies when the field is empty, or the person in it cannot approve.",
-                                "RoleQuery", "Applies when nobody who can approve holds these roles.",
-                                "Position", "Applies when nobody who can approve holds these positions.",
-                                "Department", "Applies when these departments have nobody who can approve."),
-                        "otherwise", "Applies when the step finds nobody who can approve."),
+                                "Supervisor", "Applies when the employee has no manager at this level, or the manager "
+                                        + "has no account.",
+                                "DeptLeader", "Applies when the department has no leader, or the leader has no "
+                                        + "account.",
+                                "DeptHrbp", "Applies when the department has no HR business partner, or the HR "
+                                        + "business partner has no account.",
+                                "RecordField", "Applies when the field is empty, or the person in it has no account.",
+                                "RoleQuery", "Applies when nobody holds these roles.",
+                                "Position", "Applies when nobody in service holds these positions.",
+                                "Department", "Applies when these departments have nobody in service."),
+                        "otherwise", "Applies when the step finds nobody."),
                 "default", error,
                 "appliesWhen", APPROVERS_FOUND_BY_RULE));
         // Who a step that finds nobody goes to under AssignToRole, as a role query names roles: ids reach the tenant's

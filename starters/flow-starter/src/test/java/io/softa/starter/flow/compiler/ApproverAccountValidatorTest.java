@@ -45,10 +45,10 @@ class ApproverAccountValidatorTest {
 
         assertEquals(List.of(
                 new CompileDiagnostic(Severity.WARNING, null, "manager", "Approval", "config.approverSources.0.userIds",
-                        "UNUSABLE_APPROVER", "Approval node 'Manager approval' names approvers who cannot act now and are "
-                                + "passed over when the step is reached: Bob Wu's account is frozen"),
+                        "UNUSABLE_APPROVER", "Approval node 'Manager approval' names approvers who cannot act now: a task that "
+                                + "reaches them waits until an administrator moves it: Bob Wu's account is frozen"),
                 new CompileDiagnostic(Severity.WARNING, null, null, null, null, "UNUSABLE_CC_RECIPIENT",
-                        "CC rule 1 names recipients who cannot act now and are not CC'd: 3002 has no account")),
+                        "CC rule 1 names recipients who cannot act now, CC'd all the same: 3002 has no account")),
                 diagnostics);
     }
 

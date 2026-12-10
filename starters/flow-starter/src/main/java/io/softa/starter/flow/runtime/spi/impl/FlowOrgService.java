@@ -28,15 +28,15 @@ import io.softa.starter.flow.runtime.spi.OrganizationService;
  * implements {@link OrganizationService} itself. Only the people pickers' model is set per application
  * ({@code softa.flow.org.directory-model}).
  *
- * <p>Approvers are login accounts that sign in. An employee takes part through the account on
- * {@code Employee.userId}; an employee without an account counts as nobody, and so does one whose
- * account does not sign in — not yet invited, invited but not accepted, frozen, or ended because they
- * left ({@link #APPROVER_ACCOUNT_STATUSES}) — so a step resolving only to such employees is empty and
- * follows its empty-approver strategy. A role holder is an account, and approves even without an
- * employee profile, provided it signs in. Supervisors, department leaders and HRBPs are stored as
- * employee ids and translated to their accounts; a department without a leader (or HRBP) who can
- * approve defers to its parent's. Looking users up by id, to name them, takes every account; which of
- * them cannot act — users a flow or an action names directly — {@link #getUnusableAccounts} tells.
+ * <p>Approvers are login accounts, found as the organization names them, whatever their status: an
+ * employee takes part through the account on {@code Employee.userId}, and one without an account is
+ * nobody. A role holder is an account, and approves even without an employee profile. Supervisors,
+ * department leaders and HRBPs are stored as employee ids and translated to their accounts: the
+ * supervisor at the level asked, the department's own leader or HRBP — nobody when that one is not
+ * set or has no account, never someone further up. A department's or a position's people are its
+ * employees in service ({@link #IN_SERVICE}). An approver who cannot sign in keeps the task until an
+ * administrator moves it. Whether an account signs in ({@link #ACTIVE_ACCOUNT_STATUSES}) decides
+ * only whom the pickers offer and whom an action may hand a step to ({@link #getUnusableAccounts}).
  *
  * <p>Every read skips row-scope and field checks, the tenant still applying: who approves a
  * submission must not depend on what the submitter may see. The one exception is the people pickers' search
@@ -59,6 +59,13 @@ public class FlowOrgService implements OrganizationService {
     private static final String POSITION_ID_FIELD = "jobPositionId";
     /** Field on the employee model that holds the direct supervisor's employee id. */
     private static final String SUPERVISOR_ID_FIELD = "piEmployeeId";
+    /** Field on the employee model that holds the employment status. */
+    private static final String EMPLOYMENT_STATUS_FIELD = "status";
+    /**
+     * The employment status of an employee in service: a department's or a position's people are those holding it,
+     * not those who left or have yet to start. Not applied when the employee model has no status field.
+     */
+    private static final String IN_SERVICE = "Active";
 
     /** Department model. */
     public static final String DEPARTMENT_MODEL = "Department";
@@ -93,13 +100,13 @@ public class FlowOrgService implements OrganizationService {
     /** Field on the account model that holds its status. */
     private static final String ACCOUNT_STATUS_FIELD = "status";
     /**
-     * The account statuses that sign in — user-starter's — one of which an approver's account must hold. An account
-     * in any other — not yet invited, invited but not accepted, frozen, its membership ended — counts as nobody, as an
-     * employee without an account does. Not applied when the application has no account model.
+     * The account statuses that sign in — user-starter's: the people the pickers offer, and whom an action may hand a
+     * step to. An account in any other — not yet invited, invited but not accepted, frozen, its membership ended —
+     * is neither. Finding approvers never reads it. Not applied when the application has no account model.
      */
-    private static final List<String> APPROVER_ACCOUNT_STATUSES = List.of("Active");
+    private static final List<String> ACTIVE_ACCOUNT_STATUSES = List.of("Active");
 
-    /** Maximum depth of department traversal, up or down (guards against cycles). */
+    /** Maximum depth of the walk down to sub-departments (guards against cycles). */
     private static final int MAX_DEPT_DEPTH = 10;
 
     private final ModelService<Long> modelService;
@@ -147,13 +154,11 @@ public class FlowOrgService implements OrganizationService {
         }
         FlexQuery query = new FlexQuery(Filters.of(ROLE_ID_FIELD, Operator.IN, inForce));
         query.setFields(List.of(ROLE_USER_ID_FIELD));
-        List<Long> holders = read(() -> modelService.searchList(ROLE_MODEL, query)).stream()
+        List<Long> accountIds = read(() -> modelService.searchList(ROLE_MODEL, query)).stream()
                 .map(row -> toLong(row.get(ROLE_USER_ID_FIELD)))
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
-        Set<Long> signingIn = signingIn(holders);
-        List<Long> accountIds = holders.stream().filter(signingIn::contains).toList();
         Map<Long, ApproverInfo> employees = new HashMap<>();
         getUsersByIds(accountIds).forEach(user -> employees.put(user.getUserId(), user));
         return accountIds.stream()
@@ -195,7 +200,7 @@ public class FlowOrgService implements OrganizationService {
         if (includeSubDepts) {
             deptIds.forEach(deptId -> targets.addAll(getSubDeptIds(deptId)));
         }
-        return toApprovers(employees(Filters.of(DEPT_ID_FIELD, Operator.IN, List.copyOf(targets))));
+        return toUsers(employeesInService(Filters.of(DEPT_ID_FIELD, Operator.IN, List.copyOf(targets))));
     }
 
     @Override
@@ -203,7 +208,7 @@ public class FlowOrgService implements OrganizationService {
         if (positionIds == null || positionIds.isEmpty()) {
             return List.of();
         }
-        return toApprovers(employees(Filters.of(POSITION_ID_FIELD, Operator.IN, positionIds)));
+        return toUsers(employeesInService(Filters.of(POSITION_ID_FIELD, Operator.IN, positionIds)));
     }
 
     @Override
@@ -235,16 +240,7 @@ public class FlowOrgService implements OrganizationService {
         for (int i = 0; i < level && employee != null; i++) {
             employee = supervisorOf(employee, walked);
         }
-        // A supervisor who cannot approve — gone, or without an account that signs in — passes the step on up, as a
-        // department whose leader cannot passes it to the department above.
-        while (employee != null) {
-            ApproverInfo approver = toApprover(employee);
-            if (approver != null) {
-                return approver;
-            }
-            employee = supervisorOf(employee, walked);
-        }
-        return null;
+        return employee == null ? null : toUser(employee);
     }
 
     /** The employee's supervisor, or null at the top of the chain or where it would loop back to one walked. */
@@ -255,12 +251,12 @@ public class FlowOrgService implements OrganizationService {
 
     @Override
     public ApproverInfo getDeptLeader(Long deptId) {
-        return nearestDeptMember(deptId, DEPT_LEADER_ID_FIELD);
+        return deptMember(deptId, DEPT_LEADER_ID_FIELD);
     }
 
     @Override
     public ApproverInfo getDeptHrbp(Long deptId) {
-        return nearestDeptMember(deptId, DEPT_HRBP_ID_FIELD);
+        return deptMember(deptId, DEPT_HRBP_ID_FIELD);
     }
 
     @Override
@@ -274,7 +270,7 @@ public class FlowOrgService implements OrganizationService {
     }
 
     /**
-     * The accounts whose status is not one of {@code approverAccountStatuses}, each with its status — null for an
+     * The accounts whose status is not one of {@link #ACTIVE_ACCOUNT_STATUSES}, each with its status — null for an
      * account the tenant does not have. None when the application has no account model to ask.
      */
     @Override
@@ -360,7 +356,7 @@ public class FlowOrgService implements OrganizationService {
         }
         if (signingIn && ModelManager.existModel(ACCOUNT_MODEL)) {
             filters = Filters.and(filters, Filters.of(ACCOUNT_ID_FIELD + "." + ACCOUNT_STATUS_FIELD,
-                    Operator.IN, APPROVER_ACCOUNT_STATUSES));
+                    Operator.IN, ACTIVE_ACCOUNT_STATUSES));
         }
         // Then by id: two people of one name keep their places when a picker asks again for more.
         FlexQuery query = new FlexQuery(personFields(), filters,
@@ -381,7 +377,7 @@ public class FlowOrgService implements OrganizationService {
             return List.of();
         }
         Filters filters = includeInactive ? new Filters()
-                : Filters.of(ACCOUNT_STATUS_FIELD, Operator.IN, APPROVER_ACCOUNT_STATUSES);
+                : Filters.of(ACCOUNT_STATUS_FIELD, Operator.IN, ACTIVE_ACCOUNT_STATUSES);
         if (StringUtils.hasText(keyword)) {
             filters = Filters.and(filters, Filters.of(ModelConstant.SEARCH_NAME, Operator.CONTAINS, keyword.trim()));
         }
@@ -523,34 +519,32 @@ public class FlowOrgService implements OrganizationService {
     // ── Helpers ────────────────────────────────────────────────────────────
 
     /**
-     * The approver a department names in {@code field} (an employee id), or its nearest ancestor's
-     * when it names none, or only an employee without an account that signs in — one who left, say.
+     * The person a department names in {@code field} (an employee id), by their login account; null when it names
+     * none, or one without an account. Never its parent's.
      */
-    private ApproverInfo nearestDeptMember(Long deptId, String field) {
-        Set<Long> visited = new HashSet<>();
-        Long current = deptId;
-        for (int depth = 0; current != null && depth < MAX_DEPT_DEPTH && visited.add(current); depth++) {
-            Long id = current;
-            Map<String, Object> dept = read(() -> modelService.getById(DEPARTMENT_MODEL, id,
-                    List.of(field, PARENT_DEPT_ID_FIELD))).orElse(null);
-            if (dept == null) {
-                return null;
-            }
-            Long employeeId = toLong(dept.get(field));
-            Map<String, Object> employee = employeeId == null ? null : employeeById(employeeId);
-            ApproverInfo member = employee == null ? null : toApprover(employee);
-            if (member != null) {
-                return member;
-            }
-            current = toLong(dept.get(PARENT_DEPT_ID_FIELD));
+    private ApproverInfo deptMember(Long deptId, String field) {
+        if (deptId == null) {
+            return null;
         }
-        return null;
+        Map<String, Object> dept = read(() -> modelService.getById(DEPARTMENT_MODEL, deptId, List.of(field)))
+                .orElse(null);
+        Long employeeId = dept == null ? null : toLong(dept.get(field));
+        Map<String, Object> employee = employeeId == null ? null : employeeById(employeeId);
+        return employee == null ? null : toUser(employee);
     }
 
     private List<Map<String, Object>> employees(Filters filters) {
         FlexQuery query = new FlexQuery(filters);
         query.setFields(employeeFields());
         return read(() -> modelService.searchList(EMPLOYEE_MODEL, query));
+    }
+
+    /** The employees matching {@code filters} who are in service ({@link #IN_SERVICE}). */
+    private List<Map<String, Object>> employeesInService(Filters filters) {
+        if (ModelManager.existModel(EMPLOYEE_MODEL) && ModelManager.existField(EMPLOYEE_MODEL, EMPLOYMENT_STATUS_FIELD)) {
+            filters = Filters.and(filters, Filters.of(EMPLOYMENT_STATUS_FIELD, Operator.EQUAL, IN_SERVICE));
+        }
+        return employees(filters);
     }
 
     private Map<String, Object> employeeOfAccount(Long accountId) {
@@ -567,21 +561,13 @@ public class FlowOrgService implements OrganizationService {
                 POSITION_ID_FIELD, SUPERVISOR_ID_FIELD);
     }
 
-    /** The employees as approvers: those whose account signs in. */
-    private List<ApproverInfo> toApprovers(List<Map<String, Object>> employees) {
-        List<ApproverInfo> users = employees.stream().map(this::toUser).filter(Objects::nonNull).toList();
-        Set<Long> signingIn = signingIn(users.stream().map(ApproverInfo::getUserId).toList());
-        return users.stream().filter(user -> signingIn.contains(user.getUserId())).toList();
-    }
-
-    /** The employee as an approver; null without a login account that signs in. */
-    private ApproverInfo toApprover(Map<String, Object> employee) {
-        ApproverInfo user = toUser(employee);
-        return user != null && signingIn(List.of(user.getUserId())).contains(user.getUserId()) ? user : null;
+    /** The employees as users, by their login accounts; those without one are left out. */
+    private List<ApproverInfo> toUsers(List<Map<String, Object>> employees) {
+        return employees.stream().map(this::toUser).filter(Objects::nonNull).toList();
     }
 
     /**
-     * Of these accounts, the ones that sign in: their status is one of {@code approverAccountStatuses}. All of them
+     * Of these accounts, the ones that sign in: their status is one of {@link #ACTIVE_ACCOUNT_STATUSES}. All of them
      * when the application has no account model to ask.
      */
     private Set<Long> signingIn(Collection<Long> accountIds) {
@@ -612,9 +598,9 @@ public class FlowOrgService implements OrganizationService {
         return statuses;
     }
 
-    /** Whether an account of this status signs in: it is one of {@code approverAccountStatuses}. */
+    /** Whether an account of this status signs in: it is one of {@link #ACTIVE_ACCOUNT_STATUSES}. */
     private boolean signsIn(String status) {
-        return status != null && APPROVER_ACCOUNT_STATUSES.contains(status);
+        return status != null && ACTIVE_ACCOUNT_STATUSES.contains(status);
     }
 
     /** The employee as a user, by their login account; null without one. */

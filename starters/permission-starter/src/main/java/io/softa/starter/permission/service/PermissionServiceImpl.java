@@ -203,11 +203,15 @@ public class PermissionServiceImpl implements PermissionService {
      * no role grants matches nothing. Rows outside are read as if the value were unknown, so they never
      * match — {@code IS NULL} included, which is the conservative reading of "unknown".
      *
-     * <p>A path through to-one relations into another model's sensitive field — {@code
-     * employeeId.salary} on a leave request — is judged by that model's plan, for the same action: no
-     * granting role there and it matches nothing; granted on some of its rows and it becomes "the
-     * relation points at a row where the condition holds and the caller may see the field", the ids
+     * <p>A path through relations into another model's sensitive field — {@code employeeId.salary} on a
+     * leave request, {@code payItems.amount} on an employee — is judged by that model's plan, for the same
+     * action: no granting role there and it matches nothing; granted on some of its rows and it becomes
+     * "the relation points at a row where the condition holds and the caller may see the field", the ids
      * read up front with the caller's own range switched off (see {@link #guardPathLeaf}).
+     *
+     * <p>A to-many path is rewritten here too, although the query builder reads its far end as a query of
+     * its own, guarded in turn: that inner guard is off when the filters run with permission checks
+     * skipped, which is how an endpoint declaring {@code @RequirePermission(filterParam)} runs them.
      */
     private Filters guardSensitiveConditions(PermissionInfo pi, String model, AccessType access, Filters filters) {
         if (filters == null || Filters.isEmpty(filters) || sfsCache == null) return filters;
@@ -319,6 +323,11 @@ public class PermissionServiceImpl implements PermissionService {
             if (plan.blocked().contains(target.leaf())) return ScopeRuleCompiler.matchNone();
             Filters where = grantingScope(plan, target.model(), target.leaf());
             if (where == null) return node;
+            if (target.toMany() && Operator.TO_MANY_NEGATIVE_OPERATORS.contains(unit.getOperator())) {
+                // Through a to-many relation "not 5000" asks that no related row holds 5000, which the rows
+                // the caller sees the field on cannot answer for the others.
+                return ScopeRuleCompiler.matchNone();
+            }
             return target.relationPath() == null
                     ? Filters.and(node, where)
                     : guardPathLeaf(unit, target, where);
@@ -343,6 +352,9 @@ public class PermissionServiceImpl implements PermissionService {
      * is a filter on the target model, and prefixing every field in it with the path would both add
      * join depth past what the query builder accepts and misread any part of it that is not a plain
      * column of the target. The ids are at most the rows the caller may see the field on.
+     *
+     * <p>Through a to-many relation the meaning holds as well: conditions AND-ed on one such relation are
+     * asked of the same related row, and {@code relation IN ids} is one more of them.
      */
     private Filters guardPathLeaf(FilterUnit unit, PathTarget target, Filters where) {
         Filters onTarget = Filters.and(Filters.of(target.leaf(), unit.getOperator(), unit.getValue()), where);
@@ -362,7 +374,7 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
     /**
-     * Where {@code field} — the model's own, or a path through to-one relations — lands, when what it
+     * Where {@code field} — the model's own, or a path through relations — lands, when what it
      * lands on is a sensitive field the caller cannot see on every row (blocked or per-row for
      * {@code read}); {@code null} for anything else. The plan of the model it lands on is left in
      * {@code plans}.
@@ -380,33 +392,44 @@ public class PermissionServiceImpl implements PermissionService {
 
     /**
      * {@code field} resolved against {@code model}: a plain name is the model's own field; a dotted path
-     * walks many-to-one / one-to-one relations to the model its last segment belongs to. {@code null}
-     * when a segment is not such a relation — a path this guard cannot follow is left as it was.
+     * walks relations, to-one and to-many, to the model its last segment belongs to. {@code null} when a
+     * segment is not a relation — a path this guard cannot follow is left as it was.
+     *
+     * <p>What follows a to-many relation starts a query of its own on the related model, so a cascaded
+     * field standing alone there is read as the path it stands for, as at the start of a condition.
      */
     private static PathTarget resolvePath(String model, String field) {
         if (field == null || model == null) return null;
-        int dot = field.lastIndexOf('.');
-        if (dot < 0) return new PathTarget(model, field, null);
         String current = model;
-        for (String segment : field.substring(0, dot).split("\\.")) {
+        String rest = field;
+        List<String> walked = new ArrayList<>();
+        boolean toMany = false;
+        for (int dot = rest.indexOf('.'); dot >= 0; dot = rest.indexOf('.')) {
+            String segment = rest.substring(0, dot);
             if (!ModelManager.existField(current, segment)) return null;
             MetaField relation = ModelManager.getModelField(current, segment);
             if (relation == null || relation.getRelatedModel() == null
-                    || (relation.getFieldType() != FieldType.MANY_TO_ONE
-                        && relation.getFieldType() != FieldType.ONE_TO_ONE)) {
+                    || !FieldType.RELATED_TYPES.contains(relation.getFieldType())) {
                 return null;
             }
             current = relation.getRelatedModel();
+            rest = rest.substring(dot + 1);
+            walked.add(segment);
+            if (FieldType.TO_MANY_TYPES.contains(relation.getFieldType())) {
+                toMany = true;
+                rest = expandAlias(current, rest);
+            }
         }
-        return new PathTarget(current, field.substring(dot + 1), field.substring(0, dot));
+        return new PathTarget(current, rest, walked.isEmpty() ? null : String.join(".", walked), toMany);
     }
 
     /**
      * @param model        the model the leaf field belongs to
      * @param leaf         the field's own name on that model
-     * @param relationPath the to-one path leading there; {@code null} for the queried model's own field
+     * @param relationPath the relations leading there; {@code null} for the queried model's own field
+     * @param toMany       whether one of those relations is to-many
      */
-    private record PathTarget(String model, String leaf, String relationPath) {}
+    private record PathTarget(String model, String leaf, String relationPath, boolean toMany) {}
 
     // ─────────────────────── conditions through relations ───────────────────────
 
@@ -1428,7 +1451,7 @@ public class PermissionServiceImpl implements PermissionService {
      * {@inheritDoc}
      *
      * <p>"Can't see on every row" is the field plan's blocked plus per-row — for the model's own fields,
-     * and for another model's reached through a to-one path such as {@code employeeId.salary}, by that
+     * and for another model's reached through a path such as {@code employeeId.salary}, by that
      * model's plan. Masked values sorted among visible ones would place each hidden figure between its
      * neighbours. The sort is dropped rather than refused, as a list a user merely clicked a header on
      * should still load; a grouping or aggregate is refused, since dropping it would change what the

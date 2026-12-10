@@ -311,7 +311,7 @@ class UnknownIdentifierIsIndistinguishableTest {
         // down would confirm it is nobody's as surely as "no such account".
         theNthWrongPassword(7, t -> {
             sameAnswer(t[0], t[1]);
-            assertThat(((BusinessException) t[1]).getErrorDetails()).containsEntry("remainingAttempts", 3L);
+            assertThat(((BusinessException) t[1]).getErrorDetails()).containsEntry("remainingAttempts", 3);
         });
     }
 

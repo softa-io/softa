@@ -116,9 +116,20 @@ public final class TestFlowRuntimeFactory {
                 Mockito.mock(ModelService.class), notificationService, null, null);
     }
 
+    /** As {@link #createWithNotifications}, approvers found through {@code organization}. */
+    public static FlowRuntimeFacade createWithNotifications(FlowBundleRegistry bundleRegistry,
+                                                     FlowInstanceStore instanceStore,
+                                                     DefaultNodeHandlerRegistry nodeHandlerRegistry,
+                                                     ApprovalNodeExecutionHandler approvalHandler,
+                                                     ApprovalNotificationService notificationService,
+                                                     OrganizationService organization) {
+        return create(bundleRegistry, instanceStore, nodeHandlerRegistry, approvalHandler, state -> {}, (state, from) -> {},
+                Mockito.mock(ModelService.class), notificationService, null, organization);
+    }
+
     /**
-     * As {@link #createWithNotifications}, with {@code accounts} telling who can act and naming people: the
-     * approvers and CC recipients a flow resolves are checked against it, and so are the people an action names.
+     * As {@link #createWithNotifications}, with {@code accounts} telling who can act and naming people: the people an
+     * action names are checked against it; the approvers and CC recipients a flow resolves are not.
      */
     public static FlowRuntimeFacade createWithAccounts(FlowBundleRegistry bundleRegistry,
                                                 FlowInstanceStore instanceStore,
@@ -168,9 +179,6 @@ public final class TestFlowRuntimeFactory {
         ApprovalAuditReader auditReader = new ApprovalAuditReader(new NoopApprovalActionLedger());
         FlowAuditService auditService = new FlowAuditService(auditReader);
         ApproverResolutionService approverResolutionService = new ApproverResolutionService();
-        if (accounts != null) {
-            ReflectionTestUtils.setField(approverResolutionService, "actorAccounts", accounts);
-        }
         if (organization != null) {
             ReflectionTestUtils.setField(approverResolutionService, "organizationService", organization);
         }

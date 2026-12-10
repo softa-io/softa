@@ -369,7 +369,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     Optional<UserAccount> getMyOwnAccount(Long userId);
 
     /**
-     * Force reset user password (admin operation)
+     * Force reset user password (admin operation). Every session of the person ends, in every company.
      *
      * @param userId User ID
      * @param newPassword New password

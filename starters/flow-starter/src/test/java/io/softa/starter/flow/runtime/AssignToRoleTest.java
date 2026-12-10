@@ -39,7 +39,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * A step that finds nobody, under {@code AssignToRole}, goes to the holders of its roles who can act, and any one of
+ * A step that finds nobody, under {@code AssignToRole}, goes to the holders of its roles, and any one of
  * them decides it, whatever its own modes say. A holder who submitted the request, or whom it is about, is an approver
  * like any other: the flow's {@code selfApproval} decides the submitter's own step, as at every step. With nobody
  * holding the roles it refuses the action that reached it, naming them.
