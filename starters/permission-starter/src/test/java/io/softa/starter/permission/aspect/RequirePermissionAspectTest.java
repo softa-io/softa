@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -16,7 +17,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
@@ -27,6 +32,8 @@ import io.softa.framework.orm.enums.AccessType;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.PermissionService;
 import io.softa.starter.permission.annotation.RequirePermission;
+import io.softa.starter.permission.interceptor.AdmittedRequest;
+import io.softa.starter.permission.interceptor.PermissionInterceptorProperties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -38,6 +45,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -575,5 +583,125 @@ class RequirePermissionAspectTest {
         // and failing the boot on it would be stricter than before for no security gain.
         Method m = method(LeaveRequestController.class, "rawCollectionIds", Collection.class);
         assertThatCode(() -> RequirePermissionAspect.resolve(m)).doesNotThrowAnyException();
+    }
+
+    // ── ⑤ whose rows: the roles holding the admitting permission ────────
+
+    private static final Set<String> CANCEL = Set.of("permission.leave-request.cancel");
+
+    @SuppressWarnings("unchecked")
+    private static RequirePermissionAspect aspectIn(PermissionService permissionService, CustomEndpointScope mode) {
+        PermissionInterceptorProperties properties = new PermissionInterceptorProperties();
+        properties.setCustomEndpointScope(mode);
+        ObjectProvider<PermissionInterceptorProperties> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(properties);
+        return new RequirePermissionAspect(permissionService, provider);
+    }
+
+    /** Runs the aspect inside a request the endpoint gate admitted on {@code permissions}. */
+    private static void admittedOn(Set<String> permissions, RequirePermissionAspect aspect, ProceedingJoinPoint jp)
+            throws Throwable {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/LeaveRequest/approve");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            if (permissions != null) {
+                AdmittedRequest.record(request, "/LeaveRequest/approve", permissions);
+            }
+            ContextHolder.callWith(userContext(), () -> aspect.enforce(jp));
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void enforce_checksIdsAgainstTheHoldersOfTheAdmittingPermission() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        Method m = method(LeaveRequestController.class, "approve", Long.class);
+
+        admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.ENFORCE),
+                joinPoint(m, new Object[]{42L}, args -> null));
+
+        verify(permissionService).checkIdsAccessHeldBy(eq("LeaveRequest"), eq(List.of(42L)), eq(AccessType.READ),
+                eq(CANCEL));
+        verify(permissionService, never()).checkIdsAccess(anyString(), anyCollection(), any());
+    }
+
+    @Test
+    void enforce_refusalFromTheHolders_stopsTheBody() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        doThrow(new PermissionException("outside the holders"))
+                .when(permissionService).checkIdsAccessHeldBy(anyString(), anyCollection(), any(), any());
+        Method m = method(LeaveRequestController.class, "approve", Long.class);
+        AtomicBoolean bodyRan = new AtomicBoolean(false);
+
+        assertThatThrownBy(() -> admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.ENFORCE),
+                joinPoint(m, new Object[]{42L}, args -> {
+                    bodyRan.set(true);
+                    return null;
+                }))).hasMessageContaining("outside the holders");
+        assertThat(bodyRan).isFalse();
+    }
+
+    @Test
+    void enforce_rewritesFiltersWithTheHoldersRows() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        Filters scoped = Filters.of("departmentId", Operator.EQUAL, 10L);
+        when(permissionService.appendScopeAccessFiltersHeldBy(eq("LeaveRequest"), any(), eq(AccessType.READ),
+                eq(CANCEL))).thenReturn(scoped);
+        Method m = method(LeaveRequestController.class, "customList", Filters.class);
+        Object[] seenByBody = new Object[1];
+
+        admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.ENFORCE),
+                joinPoint(m, new Object[]{new Filters()}, args -> {
+                    seenByBody[0] = args[0];
+                    return List.of();
+                }));
+
+        assertThat(seenByBody[0]).isSameAs(scoped);
+        verify(permissionService, never()).appendScopeAccessFilters(anyString(), any());
+    }
+
+    @Test
+    void enforce_withoutAnAdmittingPermission_keepsTheStandardAction() throws Throwable {
+        // An endpoint every signed-in user may call is admitted on no permission: nothing to name the holders.
+        PermissionService permissionService = mock(PermissionService.class);
+        Method m = method(LeaveRequestController.class, "approve", Long.class);
+
+        admittedOn(null, aspectIn(permissionService, CustomEndpointScope.ENFORCE),
+                joinPoint(m, new Object[]{42L}, args -> null));
+
+        verify(permissionService).checkIdsAccess(eq("LeaveRequest"), eq(List.of(42L)), eq(AccessType.READ));
+        verify(permissionService, never()).checkIdsAccessHeldBy(anyString(), anyCollection(), any(), any());
+    }
+
+    @Test
+    void report_keepsTheStandardAction_andAsksTheHoldersOnlyToLog() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        when(permissionService.holdsOn(anyString(), anyCollection(), any())).thenReturn(false);
+        Method m = method(LeaveRequestController.class, "approve", Long.class);
+        AtomicBoolean bodyRan = new AtomicBoolean(false);
+
+        admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.REPORT),
+                joinPoint(m, new Object[]{42L}, args -> {
+                    bodyRan.set(true);
+                    return null;
+                }));
+
+        verify(permissionService).checkIdsAccess(eq("LeaveRequest"), eq(List.of(42L)), eq(AccessType.READ));
+        verify(permissionService, times(1)).holdsOn(eq("LeaveRequest"), eq(List.of(42L)), eq(CANCEL));
+        verify(permissionService, never()).checkIdsAccessHeldBy(anyString(), anyCollection(), any(), any());
+        assertThat(bodyRan).isTrue();
+    }
+
+    @Test
+    void off_neverAsksTheHolders() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        Method m = method(LeaveRequestController.class, "approve", Long.class);
+
+        admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.OFF),
+                joinPoint(m, new Object[]{42L}, args -> null));
+
+        verify(permissionService).checkIdsAccess(eq("LeaveRequest"), eq(List.of(42L)), eq(AccessType.READ));
+        verify(permissionService, never()).holdsOn(anyString(), anyCollection(), any());
     }
 }

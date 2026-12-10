@@ -81,6 +81,57 @@ public interface PermissionService {
     void checkIdsAccess(String model, Collection<? extends Serializable> ids, AccessType accessType);
 
     /**
+     * {@link #checkIdsAccess} judged by the roles holding one of {@code permissionIds}, rather than by the roles
+     * holding the standard {@code accessType}: every id must lie in the rows of a role holding one of them. For a
+     * custom permission — an action no standard endpoint stands for — which would otherwise borrow the rows of every
+     * role that may merely view the model. Refused when none of the caller's roles holds one.
+     *
+     * <p>Default: {@link #checkIdsAccess}, for a service that keeps no per-role grants.
+     *
+     * @param model         model name
+     * @param ids           data ids
+     * @param accessType    the action the call performs on them, for how a role reaches rows of its own
+     * @param permissionIds the permissions whose holders decide
+     */
+    default void checkIdsAccessHeldBy(String model, Collection<? extends Serializable> ids, AccessType accessType,
+                                      Collection<String> permissionIds) {
+        checkIdsAccess(model, ids, accessType);
+    }
+
+    /**
+     * Whether every id lies in the rows of the caller's roles that hold one of {@code permissionIds}: the question
+     * {@link #checkIdsAccessHeldBy} asks, answered instead of thrown. For a permission that guards fields or a step
+     * rather than an endpoint. False when none of the caller's roles holds one.
+     *
+     * <p>Default: true, for a service that keeps no row scope.
+     *
+     * @param model         model name
+     * @param ids           data ids
+     * @param permissionIds the permissions whose holders decide
+     * @return whether a role holding one of them reaches every id
+     */
+    default boolean holdsOn(String model, Collection<? extends Serializable> ids, Collection<String> permissionIds) {
+        return true;
+    }
+
+    /**
+     * {@link #appendScopeAccessFilters} narrowed to the rows of the caller's roles that hold one of
+     * {@code permissionIds}; nothing matches when none of them holds one.
+     *
+     * <p>Default: {@link #appendScopeAccessFilters}.
+     *
+     * @param model           model name
+     * @param originalFilters original filter conditions
+     * @param accessType      the action the call performs on the rows
+     * @param permissionIds   the permissions whose holders decide
+     * @return merged filter conditions
+     */
+    default Filters appendScopeAccessFiltersHeldBy(String model, Filters originalFilters, AccessType accessType,
+                                                   Collection<String> permissionIds) {
+        return appendScopeAccessFilters(model, originalFilters);
+    }
+
+    /**
      * Check the route access permission
      *
      * @param route route
@@ -376,6 +427,24 @@ public interface PermissionService {
             }
         }
         return ids.stream().map(id -> new RecordAccess(id, Set.of(), Set.of(), actions)).toList();
+    }
+
+    /**
+     * {@link #getRecordAccess}, telling also which of {@code permissionIds} the caller may use on each record: a
+     * role holding the permission reaches it — for the buttons of custom actions, which a form reading the user's
+     * merged permissions would offer on records they then fail on.
+     *
+     * <p>Default: every one asked about, on every record.
+     *
+     * @param model         the model
+     * @param ids           the records
+     * @param permissionIds the custom permissions to answer for; none answers as {@link #getRecordAccess}
+     * @return one entry per id, in the order given
+     */
+    default List<RecordAccess> getRecordAccess(String model, Collection<? extends Serializable> ids,
+                                               Collection<String> permissionIds) {
+        Set<String> asked = permissionIds == null ? Set.of() : Set.copyOf(permissionIds);
+        return getRecordAccess(model, ids).stream().map(access -> access.withPermissions(asked)).toList();
     }
 
     /**
