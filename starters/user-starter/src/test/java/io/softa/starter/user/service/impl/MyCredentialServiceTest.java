@@ -43,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -474,7 +475,8 @@ class MyCredentialServiceTest {
 
         signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!"));
 
-        verify(history).record(eq(io.softa.starter.user.enums.LoginEvent.UNLOCKED), eq(ADA), any(), any(),
+        // The person's lock lifted: named without a company, so it is told to every one they work in.
+        verify(history).record(eq(io.softa.starter.user.enums.LoginEvent.UNLOCKED), eq(ADA), isNull(), isNull(),
                 any(), any(), any());
     }
 
