@@ -12,12 +12,13 @@ import io.softa.starter.flow.runtime.spi.OrganizationService;
 import io.softa.starter.flow.service.support.FlowUserNames;
 
 /**
- * Whether users can act in an approval. Only a user whose login account signs in can — not one not yet invited,
- * invited but not accepted, locked, frozen or gone — as {@link OrganizationService#getUnusableAccounts} tells. The
- * approvers and CC recipients a flow resolves are {@linkplain #usable kept only while they can act}, as a supervisor
- * who left already is; a person an action names — whom a task is transferred, delegated or reassigned to, someone
- * CC'd, a delegate — is {@linkplain #requireUsable refused}, naming them and why. An id that is no account id can act, and so can every
- * user when the application has no organization service.
+ * Whether the people someone picks can act in an approval. Only a user whose login account signs in can — not one not
+ * yet invited, invited but not accepted, locked, frozen or gone — as {@link OrganizationService#getUnusableAccounts}
+ * tells. A person an action names — whom a task is transferred or reassigned to, someone CC'd, the delegate of a new
+ * delegation — is {@linkplain #requireUsable refused}, naming them and why, as the pickers offer only those who can;
+ * the designer warns of the ones a flow names. The approvers a step finds, and the delegates its delegations reach, are
+ * not asked: they keep the task whatever their account's status, until an administrator moves it. An id that is no
+ * account id can act, and so can every user when the application has no organization service.
  */
 @Component
 public class ActorAccounts {
@@ -44,12 +45,6 @@ public class ActorAccounts {
                          ObjectProvider<FlowUserNames> userNames) {
         this.organizationService = organizationService;
         this.userNames = userNames;
-    }
-
-    /** {@code userIds} without the users who cannot act, in their order. */
-    public List<String> usable(List<String> userIds) {
-        Map<String, String> unusable = statuses(userIds);
-        return unusable.isEmpty() ? userIds : userIds.stream().filter(id -> !unusable.containsKey(id)).toList();
     }
 
     /**

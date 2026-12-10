@@ -158,10 +158,12 @@ entry that ended it — and announces a move once. The record write-back (`Appro
 **`FlowNodeDescriptorProvider`** (`design`) — contributes palette descriptors; `BuiltinNodeDescriptorProvider` and
 `TaskExecutorDescriptorProvider` are the bundled ones.
 
-**`ActorAccounts`** (`runtime/engine`) — the one place that decides whether accounts can act (`usable`,
-`whyUnusable`, `requireUsable`, over `OrganizationService.getUnusableAccounts`). Whatever names people goes through
-it: approver resolution, auto-delegation, the action targets (`ApprovalActorValidator`), reassignment, delegation
-rules and the designer's warnings (`ApproverAccountValidator`).
+**`ActorAccounts`** (`runtime/engine`) — the one place that decides whether accounts can act (`whyUnusable`,
+`requireUsable`, over `OrganizationService.getUnusableAccounts`), for the people someone picks: the action targets
+(`ApprovalActorValidator`), reassignment, a new delegation rule's delegate, and the designer's warnings
+(`ApproverAccountValidator`). The approvers and CC recipients a step resolves, and the delegates a rule in force
+reaches, are not asked: they take part whatever their account's status, and an administrator moves a task that waits
+on one who cannot sign in.
 
 ## Invariants
 
@@ -244,7 +246,7 @@ The softa-docs pages state each rule; this is where to change it.
 |---|---|
 | Routing: edge order, default edges, the inclusive gateway's paired join | `FlowGatewayRouter`; `BranchRegions.pairOf` and `GatewayValidator` at publish; `FlowExecutionOrchestrator.creditUntakenBranches` at run time |
 | Edge rules: how they are judged and checked | `FilterEvaluator`; `FieldConstraints.checkCondition` at publish |
-| Who approves a step: groups, sources, accounts that can act | `ApproverResolutionService` (`resolvePeople`, also for CC rules), `PendingApprovalFactory`, `FlowOrgService` |
+| Who approves a step: groups and sources, whatever the accounts' status | `ApproverResolutionService` (`resolvePeople`, also for CC rules), `PendingApprovalFactory`, `FlowOrgService` |
 | When the vote threshold and the empty-approver strategy apply | `ApprovalNodeConfig.mayHaveSeveralApprovers` / `findsApproversByRule`, `ApproverSourceType.isFindsOne`, `ApproverResolutionService.resolveVoteThreshold`, `PendingApprovalFactory.resolveEmptyApproverStrategy` |
 | Votes needed, capped by the approvers found | `ApproverResolutionService.capRequiredApprovals` |
 | Why a step found nobody | `ApproverResolutionService.whyNobody` |

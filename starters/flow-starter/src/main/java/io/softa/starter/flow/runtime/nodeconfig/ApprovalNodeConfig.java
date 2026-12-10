@@ -51,8 +51,7 @@ public class ApprovalNodeConfig {
 
     /**
      * Behaviour when the resolved approver list is empty — applied only to a step that finds its approvers by rule
-     * ({@link #findsApproversByRule}): one that only names them stops and says why when none of them can act, whatever
-     * this holds.
+     * ({@link #findsApproversByRule}): one that only names them always has them, whatever their account's status.
      */
     @Builder.Default
     private EmptyApproverStrategy emptyApproverStrategy = EmptyApproverStrategy.ERROR;
@@ -122,8 +121,8 @@ public class ApprovalNodeConfig {
 
     /**
      * Whether a group of the step finds its people when the step is reached, so its empty-approver strategy applies. A
-     * step that only names its people has nobody only when none of them can act any more — its flow needs changing —
-     * and stops and says why; the designer does not offer the strategy then.
+     * step that only names its people always has them, whatever their account's status; the designer does not offer
+     * the strategy then.
      */
     public boolean findsApproversByRule() {
         return groups().stream().map(group -> group.get("type"))

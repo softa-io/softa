@@ -50,14 +50,9 @@ public class ApproverResolutionService {
     @Autowired(required = false)
     private OrganizationService organizationService;
 
-    /** Who can act: approvers and CC recipients whose account cannot are dropped, wherever they were found. */
-    @Autowired(required = false)
-    private ActorAccounts actorAccounts;
-
     /**
      * People named or found the way a group of an approval step's approvers is — a source in the shape of an
-     * {@code approverSources} entry — for a list that is not a step's: a flow's CC rule. Those who cannot act are left
-     * out, as a step's approvers are.
+     * {@code approverSources} entry — for a list that is not a step's: a flow's CC rule.
      */
     public List<String> resolvePeople(Map<String, Object> source, FlowExecutionState state) {
         return resolveApprovers(asStep(source), state.getVariables(), state.getInitiatorId());
@@ -74,18 +69,25 @@ public class ApproverResolutionService {
 
     /**
      * The approvers of a step reached with {@code variables}, submitted by {@code initiatorId}: everyone its groups
-     * name or find, each once — less the users who cannot act ({@link ActorAccounts}), dropped the way the
-     * organization lookups drop a supervisor who left. A step left with nobody follows its empty-approver strategy.
+     * name or find, each once, in the groups' order — whatever their account's status: one who cannot sign in keeps
+     * the task until an administrator moves it. A step that finds nobody follows its empty-approver strategy.
      */
     public List<String> resolveApprovers(CompiledFlowNode node, Map<String, Object> variables, String initiatorId) {
-        List<String> approvers = resolveCandidates(node, new Resolution(variables, initiatorId));
-        return actorAccounts == null || approvers.isEmpty() ? approvers : actorAccounts.usable(approvers);
+        if (!(node.getParsedConfig() instanceof ApprovalNodeConfig cfg)) {
+            return List.of();
+        }
+        Resolution resolution = new Resolution(variables, initiatorId);
+        Set<String> pool = new LinkedHashSet<>();
+        for (Map<String, Object> group : groups(cfg)) {
+            pool.addAll(resolveGroup(group, resolution));
+        }
+        return List.copyOf(pool);
     }
 
     /**
      * Why a step reached with {@code variables} found nobody, as a clause of the refusal its submitter takes to whoever
-     * sets approvers up — the employee has no manager who can approve, nobody who can holds its roles; each of its
-     * groups says why, joined. Null when none can say more than that nobody was found.
+     * sets approvers up — the employee has no manager with an account, nobody holds its roles; each of its groups says
+     * why, joined. Null when none can say more than that nobody was found.
      */
     public String whyNobody(CompiledFlowNode node, Map<String, Object> variables, String initiatorId) {
         if (!(node.getParsedConfig() instanceof ApprovalNodeConfig cfg)) {
@@ -114,22 +116,23 @@ public class ApproverResolutionService {
             return null;
         }
         return switch (type) {
-            case "Users" -> ApproverSourceType.namedUsers(source).isEmpty()
-                    ? I18n.get("it names no approver") : I18n.get("none of its approvers can approve");
+            // The people a group names are its approvers, whatever their account's status: it finds nobody only when
+            // it names nobody.
+            case "Users" -> ApproverSourceType.namedUsers(source).isEmpty() ? I18n.get("it names no approver") : null;
             case "Supervisor" -> organizationService == null ? null : whyNoSupervisor(resolution, source);
             case "DeptLeader" -> organizationService == null ? null : whyNoDeptHead(resolution, source,
-                    "{0} and the departments above it have no leader who can approve");
+                    "{0} has no leader with an account");
             case "DeptHrbp" -> organizationService == null ? null : whyNoDeptHead(resolution, source,
-                    "{0} and the departments above it have no HR business partner who can approve");
+                    "{0} has no HR business partner with an account");
             case "RecordField" -> whyNoRecordPerson(resolution, source);
-            case "RoleQuery" -> I18n.get("nobody who can approve holds its roles");
-            case "Position" -> I18n.get("nobody who can approve holds its positions");
-            case "Department" -> I18n.get("its departments have nobody who can approve");
+            case "RoleQuery" -> I18n.get("nobody holds its roles");
+            case "Position" -> I18n.get("nobody in service holds its positions");
+            case "Department" -> I18n.get("its departments have nobody in service");
             default -> null;
         };
     }
 
-    /** Why the person a field of the record names is nobody: the field is empty, or they cannot approve. */
+    /** Why the person a field of the record names is nobody: the field is empty, or they have no account. */
     private String whyNoRecordPerson(Resolution resolution, Map<String, Object> source) {
         MetaField field = recordField(resolution.modelName(), source.get(ApproverSourceType.FIELD), PERSON_MODELS);
         if (field == null) {
@@ -141,7 +144,7 @@ public class ApproverResolutionService {
             return I18n.get("{0} on the request is empty", field.getLabel());
         }
         String name = organizationService == null ? null : personName(field, id);
-        return I18n.get("{0}, {1} on the request, cannot approve",
+        return I18n.get("{0}, {1} on the request, has no account",
                 StringUtils.hasText(name) ? name : I18n.get("the person"), field.getLabel());
     }
 
@@ -166,8 +169,8 @@ public class ApproverResolutionService {
         String who = StringUtils.hasText(name) ? name : I18n.get("the employee");
         int level = parseIntOrDefault(source.get("level"), 1);
         return level <= 1
-                ? I18n.get("{0} has no manager who can approve", who)
-                : I18n.get("{0} has no manager {1} levels up who can approve", who, level);
+                ? I18n.get("{0} has no manager with an account", who)
+                : I18n.get("{0} has no manager {1} levels up with an account", who, level);
     }
 
     private String whyNoDeptHead(Resolution resolution, Map<String, Object> source, String message) {
@@ -177,18 +180,6 @@ public class ApproverResolutionService {
         }
         Collection<String> names = organizationService.getDeptNames(deptIds).values();
         return I18n.get(message, names.isEmpty() ? I18n.get("the department") : String.join(", ", names));
-    }
-
-    private List<String> resolveCandidates(CompiledFlowNode node, Resolution resolution) {
-        if (!(node.getParsedConfig() instanceof ApprovalNodeConfig cfg)) {
-            return List.of();
-        }
-        // One pool: everyone the groups name or find, each once, in the groups' order.
-        Set<String> pool = new LinkedHashSet<>();
-        for (Map<String, Object> group : groups(cfg)) {
-            pool.addAll(resolveGroup(group, resolution));
-        }
-        return List.copyOf(pool);
     }
 
     /** The users one group names or finds. */
@@ -213,7 +204,7 @@ public class ApproverResolutionService {
 
     /**
      * Who a step that found nobody goes to under {@code AssignToRole}: the holders of its empty-approver roles
-     * ({@code emptyApproverRoleIds}, {@code emptyApproverRoleCodes}) who can act, found as a role query finds them —
+     * ({@code emptyApproverRoleIds}, {@code emptyApproverRoleCodes}), found as a role query finds them —
      * every company's. A holder who submitted the request, or whom it is about, stays among them like any other
      * approver: the flow's {@code selfApproval} decides what their own step does, as at every step. Empty when the
      * node names no role, or nobody holds them.
@@ -281,7 +272,7 @@ public class ApproverResolutionService {
 
     /**
      * The approvals that pass the step: its vote threshold's count over {@code approvers}, never more than there are
-     * approvers — the people who cannot act were already left out, so a "two of them" step left with one asks that one.
+     * approvers, so a "two of them" step that finds one asks that one.
      */
     public int resolveRequiredApprovalCount(CompiledFlowNode node, List<String> approvers) {
         VoteThresholdMode voteThreshold = resolveVoteThreshold(node);
@@ -344,9 +335,8 @@ public class ApproverResolutionService {
 
     /**
      * The person the source's field names, as the record held it at submission — or after an approver's edit: an
-     * employee by their login account, an account as it is. Nobody when the field is empty, or no longer one that
-     * names a person. One who cannot act is left out with the rest ({@link ActorAccounts}); nobody takes it up for
-     * them, as with the people a step names.
+     * employee by their login account, an account as it is. Nobody when the field is empty, no longer one that names
+     * a person, or names an employee without an account: nobody takes it up for them, as with the people a step names.
      */
     private Object resolveRecordField(Resolution resolution, Map<String, Object> source) {
         MetaField field = recordField(resolution.modelName(), source.get(ApproverSourceType.FIELD), PERSON_MODELS);
