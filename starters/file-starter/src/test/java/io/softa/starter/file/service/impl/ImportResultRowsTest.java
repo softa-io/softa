@@ -49,7 +49,7 @@ class ImportResultRowsTest {
         new ImportFailureCollector().collect(dto);
         assertThat(dto.getFailedRows()).hasSize(2);
 
-        List<Map<String, Object>> result = ImportServiceImpl.resultRows(dto, "Success", "Failed");
+        List<Map<String, Object>> result = ImportServiceImpl.resultRows(dto, "Success", "Failed", "Warning");
 
         assertThat(result).extracting(r -> r.get("code")).containsExactly("E1", "E2", "E3", "E4");
         assertThat(result).extracting(r -> r.get("Result"))
@@ -63,7 +63,7 @@ class ImportResultRowsTest {
         ImportDataDTO dto = read("E1", "E2");
         new ImportFailureCollector().collect(dto);
 
-        assertThat(ImportServiceImpl.resultRows(dto, "Success", "Failed"))
+        assertThat(ImportServiceImpl.resultRows(dto, "Success", "Failed", "Warning"))
                 .extracting(r -> r.get("Result")).containsExactly("Success", "Success");
     }
 
@@ -72,8 +72,22 @@ class ImportResultRowsTest {
         ImportDataDTO dto = read("E1");
         new ImportFailureCollector().collect(dto);
 
-        ImportServiceImpl.resultRows(dto, "Success", "Failed");
+        ImportServiceImpl.resultRows(dto, "Success", "Failed", "Warning");
 
         assertThat(dto.getSourceRows().getFirst()).doesNotContainKey("Result");
+    }
+
+    /** A row the after-pass had something to say about is imported, and says it where a failure would. */
+    @Test
+    void aRowImportedWithAWarningShowsItInTheReasonColumn() {
+        ImportDataDTO dto = read("E1", "E2");
+        new ImportFailureCollector().collect(dto);
+        dto.getOriginalRows().get(1).put(FileConstant.IMPORT_WARNING, "Saved, but the login did not follow");
+
+        List<Map<String, Object>> result = ImportServiceImpl.resultRows(dto, "Success", "Failed", "Warning");
+
+        assertThat(result).extracting(r -> r.get("Result")).containsExactly("Success", "Warning");
+        assertThat(result.get(1).get(FileConstant.FAILED_REASON)).isEqualTo("Saved, but the login did not follow");
+        assertThat(result.get(1)).doesNotContainKey(FileConstant.IMPORT_WARNING);
     }
 }

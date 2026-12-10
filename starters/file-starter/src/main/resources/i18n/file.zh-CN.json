@@ -20,6 +20,10 @@
     "translation": "失败"
   },
   {
+    "original": "Imported with warning",
+    "translation": "已导入（有提示）"
+  },
+  {
     "original": "The field `{0}` is required",
     "translation": "字段`{0}`是必填字段"
   },
