@@ -2140,7 +2140,9 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Override
     public boolean holdsOn(String model, Collection<? extends Serializable> ids, Collection<String> permissionIds) {
-        if (shouldBypass()) return true;
+        // Asked of the person, not of the call: work running with permission checks skipped — an approval's
+        // writes, a step done on the caller's behalf — is still theirs. Only a call with nobody behind it passes.
+        if (!ContextHolder.existContext() || ContextHolder.getContext().getUserId() == null) return true;
         PermissionInfo pi = currentPi();
         if (PermissionInfo.hasFullDataAccess(pi)) return true;
         List<Grant> holding = holdersOf(pi, permissionIds);

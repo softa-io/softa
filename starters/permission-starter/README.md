@@ -613,7 +613,9 @@ for, then `enforce`.
 
 A permission that guards fields or a step rather than an endpoint — who may fill in a form's HR section,
 who may reassign a leaver's reports outside an approval — asks the same question in code:
-`PermissionService.holdsOn(model, ids, permissionIds)`. For buttons, `getRecordAccess` takes the custom
+`PermissionService.holdsOn(model, ids, permissionIds)`. It is asked of the person, as the field mask is, so it
+answers the same inside work running with permission checks skipped — an approval's writes, a step taken on the
+caller's behalf — and passes only a call with nobody behind it. For buttons, `getRecordAccess` takes the custom
 permissions to answer for (`{ids, permissions}`) and returns, per record, those the caller may use on it
 (`permissions`) — so a page offers the action only on the records it will work on.
 

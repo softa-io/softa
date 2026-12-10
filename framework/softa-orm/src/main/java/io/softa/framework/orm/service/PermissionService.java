@@ -101,7 +101,8 @@ public interface PermissionService {
     /**
      * Whether every id lies in the rows of the caller's roles that hold one of {@code permissionIds}: the question
      * {@link #checkIdsAccessHeldBy} asks, answered instead of thrown. For a permission that guards fields or a step
-     * rather than an endpoint. False when none of the caller's roles holds one.
+     * rather than an endpoint. False when none of the caller's roles holds one. Asked of the person: it answers the
+     * same with permission checks skipped, and true only when nobody is behind the call.
      *
      * <p>Default: true, for a service that keeps no row scope.
      *

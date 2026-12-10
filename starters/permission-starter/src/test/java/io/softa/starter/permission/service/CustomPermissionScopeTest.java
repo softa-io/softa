@@ -206,6 +206,21 @@ class CustomPermissionScopeTest {
     }
 
     @Test
+    @DisplayName("holdsOn is asked of the person: skipping permission checks does not answer it")
+    void holdsOnIgnoresSkippedChecks() {
+        Context ctx = new Context();
+        ctx.setTenantId(TENANT);
+        ctx.setUserId(USER);
+        ctx.setSkipPermissionCheck(true);
+
+        assertThat(ContextHolder.callWith(ctx, () -> service.holdsOn("Employee", List.of(99L), Set.of(CANCEL))))
+                .isFalse();
+        assertThat(ContextHolder.callWith(new Context(), () -> service.holdsOn("Employee", List.of(99L), Set.of(CANCEL))))
+                .as("nobody behind the call")
+                .isTrue();
+    }
+
+    @Test
     @DisplayName("holdsOn with no ids asks only whether a role holds the permission")
     void holdsOnWithoutIds() {
         assertThat(asUser(() -> service.holdsOn("Employee", List.of(), Set.of(CANCEL)))).isTrue();
