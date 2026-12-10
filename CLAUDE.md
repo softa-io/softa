@@ -548,8 +548,11 @@ the summary says why.
   a password needs a deliberately slow hash.
 - Phone numbers: stored in E.164 (`+6591234567`) and checked, normalized and split through `PhoneUtils`
   (softa-base `utils`) — a phone field declares `pattern = PhoneUtils.E164` and `widgetType = PHONE`; no private
-  libphonenumber or dial-code-prefix helpers. Count the digits for the country (`toE164`), never refuse on assigned
-  ranges: the bundled ranges lag behind what countries open.
+  libphonenumber or dial-code-prefix helpers. The two together mark a field a number is entered into: the write
+  holds a changed number to the digits a mobile or a landline of its country has (`PhoneNumberWriteValidator`). A copy
+  of a number held elsewhere, or a hotline, declares the widget without that pattern and is not held to it. Elsewhere
+  count the digits with `toE164` / `hasDigitsOfItsCountry`, never refuse on assigned ranges: the bundled ranges lag
+  behind what countries open.
 - Enums: add `@JsonValue` for stable serialization.
   - **A stored code is data.** Renaming or removing an enum code that is stored — an OPTION column, or a value
     inside a JSON / DTO column such as `FlowDesign.designJson` or `FlowBundle.designJson` / `compiledJson` — ships
