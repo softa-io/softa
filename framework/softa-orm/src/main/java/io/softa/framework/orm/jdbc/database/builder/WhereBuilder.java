@@ -21,6 +21,7 @@ import io.softa.framework.orm.enums.FilterType;
 import io.softa.framework.orm.jdbc.database.SqlWrapper;
 import io.softa.framework.orm.jdbc.database.parser.FilterUnitParser;
 import io.softa.framework.orm.jdbc.database.parser.FilterXToManyParser;
+import io.softa.framework.orm.meta.CascadeFieldWalker;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 
@@ -264,7 +265,7 @@ public class WhereBuilder extends BaseBuilder implements SqlClauseBuilder {
     }
 
     private ResolvedTupleField resolveTupleCascadeField(String logicField) {
-        List<String> cascadeFields = Arrays.asList(StringUtils.split(logicField, "."));
+        List<String> cascadeFields = CascadeFieldWalker.requireSegments(logicField);
         Assert.isTrue(cascadeFields.size() - 1 <= BaseConstant.CASCADE_LEVEL,
                 "Based on database performance considerations, the cascading query of model {0} cannot exceed the {1} level: {2}!",
                 mainModelName, BaseConstant.CASCADE_LEVEL, logicField);
@@ -305,7 +306,7 @@ public class WhereBuilder extends BaseBuilder implements SqlClauseBuilder {
      * @return SQL condition fragment of cascade field
      */
     private StringBuilder parseCascadeField(FilterUnit filterUnit, FilterXToManyParser xToManyBuilder) {
-        List<String> cascadeFields = Arrays.asList(StringUtils.split(filterUnit.getField(), "."));
+        List<String> cascadeFields = CascadeFieldWalker.requireSegments(filterUnit.getField());
         Assert.notTrue(cascadeFields.contains(ModelConstant.SEARCH_NAME),
                 "The model {0} does not support search with a cascading searchName: {1}", mainModelName, filterUnit.getField());
         int size = cascadeFields.size();

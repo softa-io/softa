@@ -4,6 +4,7 @@ import java.util.List;
 import org.apache.commons.lang3.StringUtils;
 
 import io.softa.framework.base.constant.BaseConstant;
+import io.softa.framework.base.utils.Assert;
 import io.softa.framework.orm.enums.FieldType;
 
 /**
@@ -98,7 +99,7 @@ public final class CascadeFieldWalker {
      */
     public static Result walk(String rootModel, String path, int maxLevels, boolean throughToMany,
                               Visitor visitor) {
-        String[] segments = StringUtils.split(path, ".");
+        String[] segments = StringUtils.splitPreserveAllTokens(path, ".");
         if (segments == null || segments.length == 0) {
             return new Result.Failure(ErrorKind.FIELD_NOT_FOUND, 0, "Path is empty");
         }
@@ -144,13 +145,25 @@ public final class CascadeFieldWalker {
 
     /** Number of segments in a dot-notation path; useful for callers that need it post-walk. */
     public static int segmentCount(String path) {
-        String[] segments = StringUtils.split(path, ".");
+        String[] segments = StringUtils.splitPreserveAllTokens(path, ".");
         return segments == null ? 0 : segments.length;
     }
 
-    /** Split helper exposed for callers that need the raw segments. */
+    /**
+     * The segments of a path a query is about to run, refusing one with an empty segment ({@code name.},
+     * {@code deptId..name}). Skipping it would run the path as another one, while whoever judged it by the
+     * field it names — the permission guard on sensitive fields — did not recognise that field.
+     */
+    public static List<String> requireSegments(String path) {
+        List<String> segments = segments(path);
+        Assert.isTrue(!segments.isEmpty() && segments.stream().noneMatch(StringUtils::isBlank),
+                "The field path {0} has an empty segment!", path);
+        return segments;
+    }
+
+    /** Split helper exposed for callers that need the raw segments, an empty one included. */
     public static List<String> segments(String path) {
-        String[] segments = StringUtils.split(path, ".");
+        String[] segments = StringUtils.splitPreserveAllTokens(path, ".");
         return segments == null ? List.of() : List.of(segments);
     }
 
