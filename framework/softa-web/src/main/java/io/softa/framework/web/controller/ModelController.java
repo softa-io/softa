@@ -351,6 +351,13 @@ public class ModelController<K extends Serializable> {
             requireReadable(modelName, ownerId);
             ownedId = IdUtils.formatId(ownedModel, rowId);
             Filters ownRow = new Filters().eq(ModelConstant.ID, ownedId).eq(relation.getRelatedField(), ownerId);
+            // The owner's one-to-many lists its disabled rows too (OneToManyProcessor reads past active control),
+            // so a disabled row is the owner's as much as an enabled one: asked with the default `active = true`
+            // added, it would be refused as another owner's.
+            if (ModelManager.isActiveControl(ownedModel)) {
+                ownRow = Filters.and(ownRow, Filters.or(new Filters().isSet(ModelConstant.ACTIVE_CONTROL_FIELD),
+                        new Filters().isNotSet(ModelConstant.ACTIVE_CONTROL_FIELD)));
+            }
             Assert.isTrue(modelService.count(ownedModel, ownRow) > 0,
                     "Row {0} of {1} does not belong to model {2} with id {3}.", rowId, field, modelName, ownerId);
         }
