@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -15,6 +16,8 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.stereotype.Component;
@@ -28,7 +31,9 @@ import io.softa.framework.orm.enums.AccessType;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.AccessScope;
 import io.softa.framework.orm.service.PermissionService;
-import lombok.RequiredArgsConstructor;
+import io.softa.starter.permission.interceptor.AdmittedRequest;
+import io.softa.starter.permission.interceptor.PermissionInterceptorProperties;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Enforces {@link io.softa.starter.permission.annotation.RequirePermission}:
@@ -56,16 +61,40 @@ import lombok.RequiredArgsConstructor;
  * With the flag then open, the service's own {@code searchList} won't stack a
  * second scope on top — the entry rewrite is the single application.
  *
+ * <h3>Whose rows</h3>
+ * The ids and filters are judged by the roles holding the permission that admitted the request — the one
+ * the endpoint gate let it in on, kept by {@link AdmittedRequest} — when
+ * {@code permission.custom-endpoint-scope} is {@code enforce}: a custom endpoint stands for an action of its
+ * own, and the roles holding a standard action cannot say who may perform it. Otherwise, and on a request
+ * the gate admitted on no permission (an endpoint every signed-in user may call), by the roles holding
+ * {@code accessType}; under {@code report} a call the admitting roles would refuse is logged. See
+ * {@link CustomEndpointScope}.
+ *
  * <p>Resolution (model inference, parameter lookup) is cached per method and
  * validated at startup by {@link RequirePermissionStartupValidator}; a resolution
  * failure here is therefore a programming error, not a request-time condition.
  */
+@Slf4j
 @Aspect
 @Component
-@RequiredArgsConstructor
 public class RequirePermissionAspect {
 
     private final PermissionService permissionService;
+
+    /** Null where there is no configuration to read: the default, {@link CustomEndpointScope#REPORT}. */
+    private final ObjectProvider<PermissionInterceptorProperties> properties;
+
+    @Autowired
+    public RequirePermissionAspect(PermissionService permissionService,
+                                   ObjectProvider<PermissionInterceptorProperties> properties) {
+        this.permissionService = permissionService;
+        this.properties = properties;
+    }
+
+    /** Without configuration: {@link CustomEndpointScope#REPORT}. */
+    public RequirePermissionAspect(PermissionService permissionService) {
+        this(permissionService, null);
+    }
 
     private final Map<Method, List<ResolvedScope>> cache = new ConcurrentHashMap<>();
 
@@ -82,6 +111,10 @@ public class RequirePermissionAspect {
         Method method = ((MethodSignature) jp.getSignature()).getMethod();
         List<ResolvedScope> scopes = cache.computeIfAbsent(method, RequirePermissionAspect::resolve);
         Object[] args = jp.getArgs();
+        CustomEndpointScope mode = mode();
+        AdmittedRequest admitted = AdmittedRequest.current();
+        Set<String> admitting = admitted == null ? Set.of() : admitted.permissions();
+        boolean byAdmitting = mode == CustomEndpointScope.ENFORCE && !admitting.isEmpty();
 
         // ── ① verify / rewrite — flag still closed, real scope applies
         for (ResolvedScope scope : scopes) {
@@ -106,13 +139,27 @@ public class RequirePermissionAspect {
                             + "' is required: the main-model scope check on "
                             + scope.model() + " has nothing to verify without it.");
                 }
-                permissionService.checkIdsAccess(scope.model(), ids, scope.accessType());
+                if (byAdmitting) {
+                    permissionService.checkIdsAccessHeldBy(scope.model(), ids, scope.accessType(), admitting);
+                } else {
+                    permissionService.checkIdsAccess(scope.model(), ids, scope.accessType());
+                    if (mode == CustomEndpointScope.REPORT && !admitting.isEmpty()
+                            && !permissionService.holdsOn(scope.model(), ids, admitting)) {
+                        log.warn("Custom endpoint scope (report): would refuse {} — model={}, ids={},"
+                                        + " admitted on {}; no role holding one of them reaches every id",
+                                method.getDeclaringClass().getSimpleName() + "." + method.getName(),
+                                scope.model(), ids, admitting);
+                    }
+                }
             }
             if (scope.filterIndex() >= 0) {
                 Filters original = (Filters) args[scope.filterIndex()];
                 Filters base = original == null ? new Filters() : original;
-                args[scope.filterIndex()] = AccessScope.callAs(scope.accessType(),
-                        () -> permissionService.appendScopeAccessFilters(scope.model(), base));
+                args[scope.filterIndex()] = byAdmitting
+                        ? permissionService.appendScopeAccessFiltersHeldBy(scope.model(), base,
+                                scope.accessType(), admitting)
+                        : AccessScope.callAs(scope.accessType(),
+                                () -> permissionService.appendScopeAccessFilters(scope.model(), base));
             }
         }
 
@@ -130,6 +177,12 @@ public class RequirePermissionAspect {
         } finally {
             ctx.setSkipPermissionCheck(previous);
         }
+    }
+
+    private CustomEndpointScope mode() {
+        PermissionInterceptorProperties bound = properties == null ? null : properties.getIfAvailable();
+        return bound == null || bound.getCustomEndpointScope() == null
+                ? CustomEndpointScope.REPORT : bound.getCustomEndpointScope();
     }
 
     // ─────────────────────── resolution ───────────────────────

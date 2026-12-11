@@ -827,6 +827,9 @@ public class PermissionServiceImpl implements PermissionService {
         return or;
     }
 
+    /** How many custom permissions one {@code getRecordAccess} may ask about. */
+    static final int MAX_PERMISSIONS_ASKED = 50;
+
     /**
      * One role's grant, as the data plane reads it — or the snapshot's unions read as one role, for a
      * snapshot that predates per-role grants. A missing permission set, rule map, condition map or
@@ -1517,6 +1520,48 @@ public class PermissionServiceImpl implements PermissionService {
      * it at all and a role holding it reaches the record. One query per role involved, whatever the
      * number of records.
      */
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A permission is available on a record where a role holding it reaches the record — the rows
+     * {@link #holdsOn} answers yes for, judged by the same scope so a page never offers what the check
+     * refuses. Permissions held by the same roles share one query, so asking about several costs no more than
+     * the roles differ.
+     */
+    @Override
+    public List<RecordAccess> getRecordAccess(String model, Collection<? extends Serializable> ids,
+                                              Collection<String> permissionIds) {
+        List<RecordAccess> access = getRecordAccess(model, ids);
+        Set<String> asked = permissionIds == null ? Set.of() : new java.util.TreeSet<>(permissionIds);
+        if (asked.isEmpty() || access.isEmpty()) {
+            return access;
+        }
+        if (shouldBypass() || PermissionInfo.hasFullDataAccess(currentPi())) {
+            return access.stream().map(a -> a.withPermissions(asked)).toList();
+        }
+        PermissionInfo pi = currentPi();
+        List<Serializable> idList = access.stream().map(RecordAccess::id).toList();
+        if (asked.size() > MAX_PERMISSIONS_ASKED) {
+            throw new IllegalArgumentException("At most " + MAX_PERMISSIONS_ASKED
+                    + " permissions can be asked about at once; got " + asked.size() + ".");
+        }
+        Map<String, Set<Object>> reached = new java.util.HashMap<>();
+        Map<List<Grant>, Set<Object>> byHolders = new java.util.HashMap<>();
+        for (String permission : asked) {
+            List<Grant> holding = holdersOf(pi, List.of(permission));
+            reached.put(permission, holding.isEmpty() ? Set.of() : byHolders.computeIfAbsent(holding,
+                    roles -> idsWithin(model, idList, heldScope(roles, model, AccessType.READ))));
+        }
+        return access.stream().map(a -> {
+            Object key = normalizeId(a.id());
+            Set<String> granted = new java.util.TreeSet<>();
+            reached.forEach((permission, rows) -> {
+                if (rows.contains(key)) granted.add(permission);
+            });
+            return a.withPermissions(granted);
+        }).toList();
+    }
+
     @Override
     public List<RecordAccess> getRecordAccess(String model, Collection<? extends Serializable> ids) {
         List<Serializable> idList = ids == null ? List.of() : ids.stream().distinct().collect(Collectors.toList());
@@ -2046,19 +2091,133 @@ public class PermissionServiceImpl implements PermissionService {
 
         // The ids must all lie in the rows the action reaches: the union of what each role holding it
         // can reach, so a role that may only view never lends its rows to an update.
-        Filters scope = anyOf(holders(pi, model, accessType).stream()
-                .map(g -> idCheckScope(g, model, accessType))
-                .toList());
+        if (!reachesAll(model, idList, idScope(holders(pi, model, accessType), model, accessType))) {
+            throw outOfScope(model, accessType);
+        }
+    }
+
+    /** What the grants let {@code accessType} name by id on {@code model}: the union of each one's; null for all. */
+    /** The ids {@link #reachesAll} would answer yes for one by one, in one query where the model allows it. */
+    private Set<Object> idsWithin(String model, List<Serializable> idList, Filters scope) {
         if (scope == null) {
-            return;
+            return idList.stream().map(PermissionServiceImpl::normalizeId).collect(Collectors.toSet());
+        }
+        Set<Object> within = unscoped(() -> modelService.getIds(model, Filters.and(byIds(model, idList), scope)))
+                .stream().map(PermissionServiceImpl::normalizeId).collect(Collectors.toCollection(java.util.HashSet::new));
+        if (within.size() < idList.size() && ModelManager.existModel(model) && ModelManager.isTimelineModel(model)) {
+            // A record with no slice today is reached where any of its slices is, as by id.
+            for (Serializable id : idList) {
+                if (!within.contains(normalizeId(id)) && reachedOnAnySlice(model, List.of(id), scope)) {
+                    within.add(normalizeId(id));
+                }
+            }
+        }
+        return within;
+    }
+
+    private Filters idScope(List<Grant> grants, String model, AccessType accessType) {
+        return anyOf(grants.stream().map(g -> idCheckScope(g, model, accessType)).toList());
+    }
+
+    /**
+     * {@link #idScope} for a custom permission: always within the department grant. An exemption from the
+     * grant lets a role view past it — a directory, a profile page — and a custom permission is never just
+     * viewing: cancelling a termination, reassigning a leaver's reports, filling in a form's HR section. Taking
+     * the scope of viewing lent a role's exemption to every custom permission it holds on the model.
+     */
+    private Filters heldScope(List<Grant> grants, String model, AccessType accessType) {
+        return anyOf(grants.stream().map(g -> idCheckScope(g, model, accessType, true)).toList());
+    }
+
+    /** Whether every id lies in {@code scope}; a null scope reaches all. */
+    private boolean reachesAll(String model, List<Serializable> idList, Filters scope) {
+        if (scope == null) {
+            return true;
         }
         Filters target = Filters.and(byIds(model, idList), scope);
         long visible = unscoped(() -> modelService.count(model, target));
-        if (visible != idList.size()
-                && !(ModelManager.existModel(model) && ModelManager.isTimelineModel(model)
-                        && reachedOnAnySlice(model, idList, scope))) {
+        return visible == idList.size()
+                || ModelManager.existModel(model) && ModelManager.isTimelineModel(model)
+                        && reachedOnAnySlice(model, idList, scope);
+    }
+
+    // ─────────────────────── custom permissions ───────────────────────
+
+    /**
+     * The grants holding one of {@code permissionIds}: the roles that decide a custom permission, as the roles
+     * holding a standard action decide that action. Every grant for a snapshot that predates per-role grants —
+     * one combined role, holding all or nothing. Empty when none of the caller's roles holds one: unlike a
+     * standard action, a custom permission is always registered, and a caller reaching it without holding it
+     * is not to be answered with every role's rows.
+     */
+    List<Grant> holdersOf(PermissionInfo pi, Collection<String> permissionIds) {
+        List<Grant> all = grantsOf(pi);
+        if (pi == null || pi.getRoleGrants() == null) {
+            return all;
+        }
+        return holdingAny(all, permissionIds == null ? Set.of() : Set.copyOf(permissionIds));
+    }
+
+    @Override
+    public void checkIdsAccessHeldBy(String model, Collection<? extends Serializable> ids, AccessType accessType,
+                                     Collection<String> permissionIds) {
+        if (accessType != AccessType.READ) {
+            forgetScopes();
+        }
+        if (ids == null || ids.isEmpty() || shouldBypass()) return;
+        PermissionInfo pi = currentPi();
+        if (PermissionInfo.hasFullDataAccess(pi)) return;
+        List<Grant> holding = holdersOf(pi, permissionIds);
+        if (holding.isEmpty()) {
+            throw notHeld(model);
+        }
+        List<Serializable> idList = ids.stream().distinct().collect(Collectors.toList());
+        if (!reachesAll(model, idList, heldScope(holding, model, accessType))) {
             throw outOfScope(model, accessType);
         }
+    }
+
+    @Override
+    public boolean holdsOn(String model, Collection<? extends Serializable> ids, Collection<String> permissionIds) {
+        // Asked of the person, not of the call: work running with permission checks skipped — an approval's
+        // writes, a step done on the caller's behalf — is still theirs. Only a call with nobody behind it passes.
+        if (!ContextHolder.existContext() || ContextHolder.getContext().getUserId() == null) return true;
+        PermissionInfo pi = currentPi();
+        if (PermissionInfo.hasFullDataAccess(pi)) return true;
+        List<Grant> holding = holdersOf(pi, permissionIds);
+        if (holding.isEmpty()) {
+            return false;
+        }
+        if (ids == null || ids.isEmpty()) {
+            return true;
+        }
+        List<Serializable> idList = ids.stream().distinct().collect(Collectors.toList());
+        return reachesAll(model, idList, heldScope(holding, model, AccessType.READ));
+    }
+
+    @Override
+    public Filters appendScopeAccessFiltersHeldBy(String model, Filters originalFilters, AccessType accessType,
+                                                  Collection<String> permissionIds) {
+        // As appendScopeAccessFilters, the rows coming from the holders of the permissions instead of the
+        // holders of the action, and within the department grant whatever the access (see heldScope).
+        originalFilters = rewriteScopeFilters(model, originalFilters);
+        if (shouldBypass()) return originalFilters;
+        PermissionInfo pi = currentPi();
+        if (PermissionInfo.hasFullDataAccess(pi)) return originalFilters;
+        originalFilters = expandConditionFields(model, originalFilters);
+        originalFilters = guardSensitiveConditions(pi, model, accessType, originalFilters);
+        originalFilters = boundRelatedConditions(pi, model, originalFilters);
+        List<Grant> holding = holdersOf(pi, permissionIds);
+        if (holding.isEmpty()) {
+            return combineAnd(originalFilters, ScopeRuleCompiler.matchNone());
+        }
+        Filters scope = anyOf(holding.stream().map(g -> grantScope(g, model, true)).toList());
+        return scope == null ? originalFilters : combineAnd(originalFilters, scope);
+    }
+
+    /** The refusal for a custom permission none of the caller's roles holds. */
+    private static PermissionException notHeld(String model) {
+        return new PermissionException("None of your roles allowed to do this reaches these " + model + " records");
     }
 
     /**
@@ -2121,7 +2280,11 @@ public class PermissionServiceImpl implements PermissionService {
      * see its javadoc for why the order decides whether one-to-many children work at all.
      */
     private Filters idCheckScope(Grant g, String model, AccessType accessType) {
-        boolean withinGrant = staysWithinGrant(accessType);
+        return idCheckScope(g, model, accessType, staysWithinGrant(accessType));
+    }
+
+    /** {@link #idCheckScope} with whether the department grant's exemption is set aside decided by the caller. */
+    private Filters idCheckScope(Grant g, String model, AccessType accessType, boolean withinGrant) {
         if (hasExplicitRules(g, model)) {
             return grantScope(g, model, withinGrant);
         }
