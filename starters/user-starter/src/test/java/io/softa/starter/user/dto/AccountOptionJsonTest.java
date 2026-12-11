@@ -16,14 +16,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * option reads as unselectable in the browser, and the picker refuses every company it just
  * listed — with no error anywhere, because nothing failed.
  */
-class MembershipOptionJsonTest {
+class AccountOptionJsonTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
     void selectableReachesTheClient() throws Exception {
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, false, false, null, false));
+                new AccountOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, false, false, null, false));
 
         assertThat(json).contains("\"selectable\":true");
     }
@@ -31,7 +31,7 @@ class MembershipOptionJsonTest {
     @Test
     void aNonActiveOptionSaysSoOnTheWire() throws Exception {
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.FROZEN, false, false, null, false));
+                new AccountOption(1L, 2L, "Acme", "ACME", AccountStatus.FROZEN, false, false, null, false));
 
         assertThat(json).contains("\"selectable\":false");
     }
@@ -42,7 +42,7 @@ class MembershipOptionJsonTest {
         // person who just got in with a code (allowed during a lock) must still be able to
         // enter their company.
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, true, false, null, false));
+                new AccountOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, true, false, null, false));
 
         assertThat(json).contains("\"locked\":true").contains("\"selectable\":true");
     }
@@ -50,7 +50,7 @@ class MembershipOptionJsonTest {
     @Test
     void theOtherFieldsAreCarriedToo() throws Exception {
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, false, false, null, false));
+                new AccountOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, false, false, null, false));
 
         assertThat(json).contains("\"accountId\":1")
                 .contains("\"tenantId\":2")

@@ -4,7 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
-/** Request body for {@code POST /login/selectTenant} — the pre-auth token and the chosen membership. */
+/** Request body for {@code POST /login/selectTenant} — the pre-auth token and the chosen account. */
 @Data
 public class SelectTenantDTO {
 

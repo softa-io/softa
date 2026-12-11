@@ -134,7 +134,7 @@ class ResetUserTest {
         verify(devices).unregisterAccount(ACCOUNT);
         verify(messageService).sendSms(any(SendSmsDTO.class));
         verify(messageService).sendMail(any(SendMailDTO.class));
-        verify(securityLog).entry(eq(SecurityAction.RESET_USER), any(), eq(account), any());
+        verify(securityLog).entry(eq(SecurityAction.RESET_USER), any(), eq(account));
     }
 
     @Test

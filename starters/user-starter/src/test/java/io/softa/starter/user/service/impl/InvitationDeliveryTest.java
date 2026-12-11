@@ -19,7 +19,6 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserInvitation;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
 
 import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;

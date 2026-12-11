@@ -590,15 +590,14 @@ The token must look like its platform's: hex, 64 to 200 characters, for `ios`; `
 `android`. A registration belongs to the account and the session it was made under, never to the request: one token
 is one row, moved to whoever registers it next (a token moving to another tenant gets a new row, since a row's tenant
 is fixed once written; the delete and the insert share one transaction). It goes when its session does — signed out,
-revoked (`SessionRevokedEvent`) — and when user-starter's account flows say so: the account frozen or closed
-(`unregisterAccount`), the person reset or their password reset (`unregisterPerson`), a logout naming its token
-(`unregisterDevice`). A session that simply runs out announces nothing, so `lastSeenAt` moves on with each renewal
+revoked (`SessionRevokedEvent`) — and when user-starter's account flows say so: the account frozen, closed,
+reset or handed to somebody else (`unregisterAccount`), a logout naming its token (`unregisterDevice`). A session that simply runs out announces nothing, so `lastSeenAt` moves on with each renewal
 (`SessionRenewedEvent`; only `lastSeenAt`, and only on rows still under that session) and a row not seen for
 `SessionStore.TTL_SECONDS` is dead: `liveDevices` skips it and the `DropStalePushDevices` cron (CrossTenant, nightly,
 `data-system/SysCron.MessageMaintenance.json`, subscription `mq.topics.cron-task.push-device-sub`) removes it.
 
-A registration follows the company the person is signed in to: someone in two companies gets only the current one's
-pushes. When a push service says a token no longer exists, `dropInvalid(token, accountId)` removes the row only while
+A registration follows the account the person is signed in to: someone with accounts in two tenants gets only the
+current one's pushes. When a push service says a token no longer exists, `dropInvalid(token, accountId)` removes the row only while
 it is still that account's — the token may just have moved to whoever signed in on the device.
 
 #### Upgrading

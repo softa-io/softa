@@ -392,8 +392,8 @@ class UserAccountControllerTest {
 
     @Test
     void saveMyAccount_writesOnlyTheNickname() {
-        // Work contacts are the employee record's, and the login contact changes through a verified
-        // flow on UserProfile. A self-service save that copied email/mobile from the body would let
+        // A joined account's mobile and email change through the verified flows under /me. A
+        // self-service save that copied email/mobile from the body would let
         // any signed-in person move where their invitations and notices are delivered, unverified,
         // and straight into uk_user_account_tenant_email.
         UserAccountService accountService = mock(UserAccountService.class);

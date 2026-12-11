@@ -27,7 +27,7 @@ final class AccountServiceTestSupport {
     /** Wires quiet mocks for the side effects; returns the security log for tests that assert on it. */
     static UserSecurityLogService quiet(UserAccountServiceImpl accountService) {
         UserSecurityLogService securityLog = mock(UserSecurityLogService.class);
-        when(securityLog.entry(any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(securityLog.entry(any(), any(), any())).thenAnswer(invocation -> {
             UserSecurityLog row = new UserSecurityLog();
             row.setAction(invocation.getArgument(0));
             return row;

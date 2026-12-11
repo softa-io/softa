@@ -24,12 +24,12 @@ import io.softa.starter.user.enums.UserLayoutDensity;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-// copyable = false: a membership is not a thing to duplicate — (tenantId, profileId) is unique, so a
-// copy could only ever fail at the index — and, more to the point, it closes the four generic copy
-// endpoints without a shadow each. UserAccountController shadows every OTHER generic endpoint so the
-// roster scope applies to by-id reads and writes; copy is the one family the framework refuses on
-// its own once this is false.
-// displayName: the account as pickers and references show it — the person's name (nickname) and the
+// copyable = false: an account is not a thing to duplicate — its user name, email and mobile are each
+// unique within the tenant, so a copy could only ever fail at an index — and, more to the point, it
+// closes the four generic copy endpoints without a shadow each. UserAccountController shadows every
+// OTHER generic endpoint so the roster scope applies to by-id reads and writes; copy is the one
+// family the framework refuses on its own once this is false.
+// displayName: the account as pickers and references show it — the holder's name (nickname) and the
 // login it signs in with, which tells two people of one name apart. Undeclared, it fell back to the
 // id, and every account picker listed bare numbers.
 @Model(
@@ -41,28 +41,19 @@ import io.softa.starter.user.enums.UserLayoutDensity;
         defaultOrder = {"nickname", "username"}
 )
 /**
- * A MEMBERSHIP: one person's employment at one company. The person is {@link UserProfile}.
+ * One tenant's account of somebody: what they sign in to, and everything they are in that tenant.
  *
- * <p>Email stays GLOBALLY unique here, exactly as before. Relaxing it to per-tenant is what
- * enables one person to work for two tenants, and that belongs to the release which adds that
- * ability — not to this one, which only moves where credentials are stored. Login still resolves an
- * account by its email, and a relaxed index would make that resolution ambiguous.
+ * <p>Complete in itself. Its user name, its email and its mobile each name one account of the
+ * tenant; its password is its own ({@link UserCredential}); its sessions, history and security log
+ * are its own. Nothing links it to an account of another tenant — the same email or number there is
+ * another account, which a verification code to that email or number happens to open as well.
  */
-// Unique WITHIN a tenant, not globally. The work email is this company's contact for an
-// employment, and two unrelated customers employing people who happen to share an address is not a
-// conflict — a global index made the second company's hire fail on the first company's data, and
-// told them an account exists elsewhere while doing it.
-//
-// What made the global index load-bearing was login resolving an ACCOUNT by its email. It does not
-// any more: it resolves a PERSON by UserIdentity.loginEmail, which carries its own unique index.
 @Index(indexName = "uk_user_account_tenant_email", fields = {"tenantId", "email"}, unique = true,
         message = "This email is already registered in this company.")
 @Index(indexName = "uk_user_account_tenant_mobile", fields = {"tenantId", "mobile"}, unique = true,
         message = "This mobile number is already registered in this company.")
 @Index(indexName = "uk_user_account_tenant_username", fields = {"tenantId", "username"}, unique = true,
         message = "This user name is already used in this company.")
-@Index(indexName = "uk_user_account_tenant_profile", fields = {"tenantId", "profileId"},
-        unique = true, message = "This person already has an account in this company.")
 public class UserAccount extends AuditableModel {
 
     @Serial
@@ -73,19 +64,6 @@ public class UserAccount extends AuditableModel {
 
     @Field(label = "Tenant ID")
     private Long tenantId;
-
-    @Field(fieldType = FieldType.MANY_TO_ONE, relatedModel = UserProfile.class,
-            description = "The person this membership belongs to. No delete cascade in either "
-                    + "direction: closing one company's account must not remove the person, and "
-                    + "deleting a person is not something a tenant-scoped action may do")
-    private Long profileId;
-
-    @Field(fieldType = FieldType.MANY_TO_ONE, relatedModel = UserProfile.class, copyable = false,
-            description = "The person this membership belonged to before it was closed and reopened "
-                    + "for a re-hire. While the reopened row has no person, /join recognises this one "
-                    + "by their login mobile and binds them back instead of treating the number as "
-                    + "dormant")
-    private Long formerProfileId;
 
     /**
      * Whether this is a consultant's account rather than an employee's.
@@ -128,10 +106,7 @@ public class UserAccount extends AuditableModel {
     @Field(length = 256)
     private String username;
 
-    // password and passwordSalt moved to UserProfile — a credential belongs to the person, not to
-    // one employment. Both columns stay in the database but are no longer declared here: the
-    // scanner never auto-DROPs, so rolling the binary back still finds its credentials. Dropping
-    // them for real is a separate release step (user-02-drop-old-credential-columns.sql).
+    // The password is not here: it is this account's, on UserCredential.
 
     /**
      * The email a code is sent to, unique in the tenant; an HR application keeps it in step with the

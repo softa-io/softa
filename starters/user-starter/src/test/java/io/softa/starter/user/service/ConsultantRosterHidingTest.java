@@ -7,12 +7,12 @@ import io.softa.framework.orm.domain.Filters;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Consultant memberships never appear in a tenant's roster.
+ * Consultant accounts never appear in a tenant's roster.
  *
  * <p>The rule lives in {@code scopeByTenant}, the one place every roster read passes through, so a
  * query written later is covered without its author knowing consultants exist. What is pinned here
  * is the shape of the predicate, because the mistake it guards against is silent in both directions:
- * a bare {@code eq(false)} would hide every membership created before consultants existed (their
+ * a bare {@code eq(false)} would hide every account created before consultants existed (their
  * flag is null), and omitting it altogether would expose the platform's own staff to the tenant.
  */
 class ConsultantRosterHidingTest {

@@ -153,10 +153,10 @@ public class ContextBuilder implements SmartInitializingSingleton {
         UserInfo userInfo = this.getUserInfo(session.accountId());
         // Account lifecycle gate: a session outlives credential entry, so re-check that
         // the account is still active on every request (symmetric to the tenant gate in
-        // setMultiTenancyEnv). A Frozen / Deactivated account loses THIS session only — the
-        // person's sessions in other tenants are untouched — and the client is told the
-        // organisation is unavailable rather than that it must log in again, so it can offer
-        // the person's other companies. A password lock is not inactivity: the session stays.
+        // setMultiTenancyEnv). A Frozen / Deactivated account loses its own sessions only — another
+        // tenant's account is another account — and the client is told the organisation is
+        // unavailable rather than that it must log in again, so it can offer the other accounts the
+        // same mobile or email opens. A password lock is not inactivity: the session stays.
         // active == null is a legacy entry cached before this field existed — left alone.
         if (Boolean.FALSE.equals(userInfo.getActive())) {
             throw this.orgUnavailable(request, sessionId, session, "Account is not active; session terminated.");

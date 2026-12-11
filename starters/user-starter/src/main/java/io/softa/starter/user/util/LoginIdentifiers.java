@@ -10,27 +10,23 @@ import org.apache.commons.lang3.StringUtils;
 import io.softa.framework.base.utils.PhoneUtils;
 
 /**
- * The one spelling a login identifier has: trimmed, lowercased, and for a mobile number stripped of
- * the separators people type into it.
+ * The one spelling a mobile or an email has where an account is found by it: trimmed, an email
+ * lowercased, a mobile in its canonical E.164 form without the separators people type into it.
  *
- * <p>Applied wherever an identifier is STORED, LOOKED UP or HASHED, so that the three can never
- * disagree about which string names a person. They did disagree: the unknown-identifier counter
- * hashed the trimmed, lowercased form while the identity lookup queried the raw one, so an
- * identifier typed with a leading space always resolved to nobody. Seven guesses at {@code " x"}
- * then one at {@code "x"}: an unknown {@code x} counted to eight and showed the countdown, a known
- * one landed on its own fresh counter and did not — an existence oracle that no collation setting
- * could close, because the space never reached the database.
+ * <p>Applied wherever one is typed at sign-in, LOOKED UP or HASHED for an attempt counter, so that
+ * the three can never disagree about which string was meant. They did disagree: the
+ * unknown-identifier counter hashed the trimmed, lowercased form while the lookup queried the raw
+ * one, so an identifier typed with a leading space always resolved to nobody. Seven guesses at
+ * {@code " x"} then one at {@code "x"}: an unknown {@code x} counted to eight and showed the
+ * countdown, a known one landed on its own fresh counter and did not — an existence oracle that no
+ * collation setting could close, because the space never reached the database.
  *
- * <p>Lowercasing is what makes two spellings of one mailbox one identifier. For a mobile the
+ * <p>Lowercasing is what makes two spellings of one mailbox one address; for a mobile the
  * equivalent is {@link #collapseMobile}: {@code +65 9123-4567} and {@code +6591234567} are one
- * number, and a code sent to one had to resolve the identity stored under the other — a person
- * whose identifier HR seeded with the spaces the form allowed could otherwise never sign in by
- * mobile, and two rows holding one number in two spellings read as unshared to the shared-contact
- * guard, which exists precisely to catch a number held twice. Work contacts ({@code UserAccount.email}
- * / {@code mobile}) keep HR's case and are NOT lowercased here — but they do go through
- * {@code collapseMobile}, so the equality queries on those columns find one number however it was
- * typed. This lives in {@code util} because the invitation's {@code JoinContacts} in {@code dto}
- * compares against a stored identifier and must apply the identical rule, not a copy.
+ * number. {@code UserAccount.email} keeps the case it was typed in and is compared case aside;
+ * {@code UserAccount.mobile} is stored collapsed, so the equality queries on that column find one
+ * number however it was typed. This lives in {@code util} because the invitation's
+ * {@code JoinContacts} in {@code dto} must apply the identical rule, not a copy.
  */
 public final class LoginIdentifiers {
 

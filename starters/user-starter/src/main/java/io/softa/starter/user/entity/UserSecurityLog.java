@@ -13,11 +13,10 @@ import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.enums.SecurityLogSource;
 
 /**
- * Security log: changes to who an account belongs to, how its person signs in, and its status.
+ * Security log: changes to who an account belongs to, how its holder signs in, and its status.
  *
- * <p>Append-only evidence. Numbers are stored masked; status changes store status names. A change
- * that touches the person rather than one company (a dormant number released, a password reset)
- * carries no tenant.
+ * <p>Append-only evidence, each row about one account and filed under that account's tenant.
+ * Numbers and addresses are stored masked; status changes store status names.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -26,7 +25,6 @@ import io.softa.starter.user.enums.SecurityLogSource;
         copyable = false,
         multiTenant = true
 )
-@Index(fields = {"profileId", "createdTime"})
 @Index(fields = {"accountId", "createdTime"})
 public class UserSecurityLog extends AuditableModel {
 
@@ -41,9 +39,6 @@ public class UserSecurityLog extends AuditableModel {
 
     @Field(label = "Account ID")
     private Long accountId;
-
-    @Field(label = "Profile ID")
-    private Long profileId;
 
     @Field(required = true)
     private SecurityAction action;

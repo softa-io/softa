@@ -101,7 +101,7 @@ final class LoginServiceHarness {
         when(tenants.isTenantProvisioned(any())).thenReturn(true);
         when(credentialService.findByAccount(any())).thenReturn(Optional.empty());
         when(credentialService.findPasswordLockedAccounts(any())).thenReturn(Set.of());
-        when(securityLog.entry(any(), any(), any(), any())).thenAnswer(inv -> {
+        when(securityLog.entry(any(), any(), any())).thenAnswer(inv -> {
             UserSecurityLog row = new UserSecurityLog();
             row.setAction(inv.getArgument(0));
             return row;

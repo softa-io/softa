@@ -145,7 +145,7 @@ class JoinAndResetLoginTest {
         verify(world.sessionService).revokeAccount(100L, null, SessionRevokeReason.PASSWORD_RESET);
         verify(world.sessionService, never()).revokeAccount(eq(200L), any(), any());
         verify(world.history).record(LoginEvent.UNLOCKED, 100L, ACME, LoginChannel.MOBILE, null, null);
-        verify(world.securityLog).entry(eq(SecurityAction.PASSWORD_RESET), any(), eq(atAcme), any());
+        verify(world.securityLog).entry(eq(SecurityAction.PASSWORD_RESET), any(), eq(atAcme));
     }
 
     @Test

@@ -15,7 +15,7 @@ package io.softa.starter.user.dto;
  *                     mis-addressed invitation before accepting it
  * @param maskedEmail  masked work email, or null when the invitation had none
  * @param maskedMobile masked work mobile, or null when the invitation had none
- * @param rebind       whether this is an Unbind &amp; Re-invite link: the membership already exists, so
+ * @param rebind       whether this is an Unbind &amp; Re-invite link: the account already exists, so
  *                     the flow is verify → set the login password → done, with no confirm-join step
  * @param mobileReachable whether a code can be texted to the invitation's mobile now: false when it
  *                     has none, or its country has no SMS route — the page then offers no "text me a
@@ -34,7 +34,7 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
         LINK_EXPIRED,
         /** Already completed — the person joined, possibly on another device. */
         ALREADY_JOINED,
-        /** The membership was closed or frozen while the invitation was outstanding. */
+        /** The account was closed or frozen while the invitation was outstanding. */
         MEMBERSHIP_CLOSED,
         /** Usable. */
         NONE

@@ -13,7 +13,7 @@ import lombok.Data;
  * notification to the old address needs.
  */
 @Data
-@Schema(description = "Reset a membership's work contacts, keeping the person")
+@Schema(description = "Reset an account's work contacts, keeping the person")
 public class ResetWorkContactsDTO {
 
     @Schema(description = "Reason, recorded for auditing")

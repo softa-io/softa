@@ -677,7 +677,7 @@ class PermissionInterceptorTest {
     @Test
     void consultant_whoseAuthorizationEnded_isRefusedWithItsOwnCode() {
         // Its own response code, not a plain 403: the client's correct reaction is to leave THIS
-        // tenant for the picker, where the person's other memberships may still be waiting. Read as
+        // tenant for the picker, where the person's other accounts may still be waiting. Read as
         // "you lack a permission here" it would send them to a tenant admin who cannot grant it.
         consultantAccessIs(false);
         when(snapshotProvider.get(anyLong(), anyLong())).thenReturn(consultantOnFreePlan());
@@ -711,7 +711,7 @@ class PermissionInterceptorTest {
     void lapsedConsultant_canStillReachTheSelfServiceEndpointsThatLetThemRecover() {
         // The check sits after the authenticated-bypass patterns on purpose. A client that has just
         // been told its authorization ended still needs /me and the tenant list to render that state
-        // and offer the person's other companies; refusing everything strands them on a blank screen
+        // and offer the other tenants to go to; refusing everything strands them on a blank screen
         // instead of the picker the error is telling them to go back to.
         props.setAuthenticatedBypassPatterns(List.of("/me/**"));
         consultantAccessIs(false);
@@ -723,7 +723,7 @@ class PermissionInterceptorTest {
         assertThat(allowed).isTrue();
     }
 
-    /** A consultant membership that has ALSO picked up the tenant-admin code — through a role write
+    /** A consultant account that has ALSO picked up the tenant-admin code — through a role write
      *  the tenant should never have been able to make against a hidden row, but the gate cannot know
      *  how it happened and must not care. */
     private static PermissionInfo consultantWearingTenantAdmin() {
@@ -736,10 +736,10 @@ class PermissionInterceptorTest {
     @Test
     void consultantWhoAlsoHoldsTenantAdmin_isStillRefusedOnceAuthorizationEnds() {
         // The check sat inside the consultant branch, which is reached only when the caller holds
-        // neither admin code. Give a consultant membership TENANT_ADMIN and it took the admin branch
+        // neither admin code. Give a consultant account TENANT_ADMIN and it took the admin branch
         // first, and the authorization was never checked: disable, revoke and expiry stopped applying to exactly the
         // consultant with the most reach, for as long as the snapshot stayed cached. The question is
-        // about the membership, not the bypass earned afterwards, so it is asked before all of them.
+        // about the account, not the bypass earned afterwards, so it is asked before all of them.
         consultantAccessIs(false);
         when(snapshotProvider.get(anyLong(), anyLong())).thenReturn(consultantWearingTenantAdmin());
         when(endpointIndex.lookup(eq("/Employee/searchList"), eq("POST")))

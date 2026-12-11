@@ -12,7 +12,7 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
-import io.softa.starter.user.dto.MembershipOption;
+import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginChannel;
@@ -80,8 +80,8 @@ class CodeLoginTest {
         AuthenticationResult result = world.service.authenticateByCode("+65 9123 4567", "123456");
 
         assertThat(result.isResolved()).isFalse();
-        assertThat(result.tenants()).extracting(MembershipOption::accountId).containsExactlyInAnyOrder(100L, 200L);
-        assertThat(result.tenants()).extracting(MembershipOption::tenantCode).containsExactlyInAnyOrder("ACME", "GLOBEX");
+        assertThat(result.tenants()).extracting(AccountOption::accountId).containsExactlyInAnyOrder(100L, 200L);
+        assertThat(result.tenants()).extracting(AccountOption::tenantCode).containsExactlyInAnyOrder("ACME", "GLOBEX");
         // Before a tenant is chosen there is no account to file the sign-in under.
         verify(world.history).record(LoginEvent.LOGIN_SUCCESS, null, null, LoginChannel.MOBILE,
                 LoginMethod.SMS_CODE, null);
@@ -113,8 +113,8 @@ class CodeLoginTest {
 
         // Two listed, one of them greyed out: the person is shown why rather than dropped into the other.
         assertThat(result.isResolved()).isFalse();
-        assertThat(result.tenants()).filteredOn(MembershipOption::selectable)
-                .extracting(MembershipOption::accountId).containsExactly(100L);
+        assertThat(result.tenants()).filteredOn(AccountOption::selectable)
+                .extracting(AccountOption::accountId).containsExactly(100L);
     }
 
     @Test
@@ -129,7 +129,7 @@ class CodeLoginTest {
         // The refusal did not cost the token, and a mobile changed meanwhile drops out by itself.
         atGlobex.setMobile("+6587654321");
         assertThat(world.service.listTenants(result.authToken()))
-                .extracting(MembershipOption::accountId).containsExactly(100L);
+                .extracting(AccountOption::accountId).containsExactly(100L);
     }
 
     @Test
@@ -182,7 +182,7 @@ class CodeLoginTest {
         ClientRequests.fromApp();
 
         assertThat(world.service.authenticateByCode(MOBILE, "123456").tenants())
-                .extracting(MembershipOption::accountId).containsExactlyInAnyOrder(100L, 200L);
+                .extracting(AccountOption::accountId).containsExactlyInAnyOrder(100L, 200L);
 
         world.account(2L, BaseConstant.PLATFORM_TENANT_ID, null, "+6588880000", null);
         assertThat(refused("+6588880000").getErrorCode()).isEqualTo(AccountErrorCodes.PLATFORM_APP_UNSUPPORTED);

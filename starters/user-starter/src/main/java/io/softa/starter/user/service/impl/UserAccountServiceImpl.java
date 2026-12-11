@@ -118,7 +118,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @Lazy
     private UserInvitationService invitationService;
 
-    /** Role grants are cleared on off-boarding and on reviving a membership. */
+    /** Role grants are cleared on off-boarding and on reviving an account. */
     @Autowired
     private UserRoleRelService roleRelService;
 
@@ -159,11 +159,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     }
 
     /**
-     * The null-preserving twin — used where a write must clear a column (off-board releasing a
-     * login identifier, unbind detaching a person, revive resetting activation). It has to evict
-     * the cached UserInfo for the SAME reason the single-arg override does: unbind flips an account
-     * to INVITED and detaches its person, but a stale cache would keep the mis-bound session alive
-     * and active for the cache's month-long TTL — defeating the whole point of unbinding.
+     * The null-preserving twin — used where a write must clear a column (off-board moving the
+     * mobile and email aside, unbind and revive resetting activation). It has to evict the cached
+     * UserInfo for the SAME reason the single-arg override does: unbind flips an account to
+     * INVITED, but a stale cache would keep the wrong person's session alive and active for the
+     * cache's month-long TTL — defeating the whole point of unbinding.
      */
     @Override
     public boolean updateOne(UserAccount entity, boolean ignoreNull) {
@@ -178,7 +178,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * Run a query across every tenant, whoever calls it.
      *
      * <p>{@code @CrossTenant} is an aspect, so it only applies when the call comes through the Spring
-     * proxy. This class calls its own membership lookups too — a create deciding whether a number is
+     * proxy. This class calls its own account lookups too — a create deciding whether a number is
      * dormant, a release checking the holder — and through {@code this} the annotation is silently
      * skipped: the query is filtered by the caller's tenant, and a person who is still employed in
      * another company reads as having left everywhere. The lookups that must span tenants therefore
@@ -191,68 +191,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         return ContextHolder.callWith(context, query::get);
     }
 
-    // Across tenants: the company step runs BEFORE a tenant context exists — the whole point is to
-    // list memberships ACROSS tenants so the person can pick one.
-    @Override
-    @CrossTenant
-    public List<UserAccount> listMembershipsOf(Long profileId) {
-        if (profileId == null) {
-            return List.of();
-        }
-        return acrossTenants(() -> this.searchList(new Filters().eq(UserAccount::getProfileId, profileId))).stream()
-                .filter(account -> account.getStatus() != AccountStatus.DEACTIVATED)
-                .toList();
-    }
-
-    @Override
-    @CrossTenant
-    @SkipPermissionCheck
-    public List<Long> listAccountIdsOf(Long profileId) {
-        if (profileId == null) {
-            return List.of();
-        }
-        return acrossTenants(() -> this.searchList(new Filters().eq(UserAccount::getProfileId, profileId))).stream()
-                .map(UserAccount::getId)
-                .toList();
-    }
-
     /** The statuses of an account its person has joined — the ones whose email signs them in. */
     static final Set<AccountStatus> JOINED_STATUSES =
             EnumSet.of(AccountStatus.ACTIVE, AccountStatus.FROZEN, AccountStatus.LOCKED);
-
-    @Override
-    @CrossTenant
-    @SkipPermissionCheck
-    public Optional<Long> soleJoinedTenantOf(Long profileId) {
-        List<Long> tenants = this.listMembershipsOf(profileId).stream()
-                .filter(account -> JOINED_STATUSES.contains(account.getStatus()))
-                .map(UserAccount::getTenantId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-        return tenants.size() == 1 ? Optional.of(tenants.getFirst()) : Optional.empty();
-    }
-
-    /** One address: something before and after a single {@code @}, a dot in the domain, no spaces. */
-    private static final java.util.regex.Pattern EMAIL_SHAPE =
-            java.util.regex.Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
-
-    @Override
-    @CrossTenant
-    @SkipPermissionCheck
-    public Set<Long> findJoinedProfilesByEmail(String email) {
-        String wanted = StringUtils.trimToNull(email);
-        // Reached from anonymous login screens: anything that is not one address is answered with
-        // nobody rather than turned into a query.
-        if (wanted == null || !EMAIL_SHAPE.matcher(wanted).matches()) {
-            return Set.of();
-        }
-        return acrossTenants(() -> this.accountsWithEmail(new Filters()
-                        .in(UserAccount::getStatus, List.copyOf(JOINED_STATUSES)), wanted)).stream()
-                .filter(account -> account.getProfileId() != null)
-                .map(UserAccount::getProfileId)
-                .collect(java.util.stream.Collectors.toSet());
-    }
 
     /**
      * The accounts among {@code base} whose email is {@code email}, case aside.
@@ -272,23 +213,6 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     /** A value matched literally inside a LIKE pattern: its wildcards and the escape character escaped. */
     static String likeLiteral(String value) {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-    }
-
-    // @CrossTenant: login / forgot-password resolve an account by credential BEFORE a tenant
-    // context exists (UserAccount is multiTenant); without it the ORM would filter by the absent
-    // tenant and never find the account. Called only by other beans → the AOP proxy applies (no self).
-    @Override
-    @CrossTenant
-    public Optional<UserAccount> getUserByEmail(String email) {
-        Filters filters = new Filters().eq(UserAccount::getEmail, email);
-        return this.searchOne(filters);
-    }
-
-    @Override
-    @CrossTenant
-    public Optional<UserAccount> getUserByMobile(String mobile) {
-        Filters filters = new Filters().eq(UserAccount::getMobile, mobile);
-        return this.searchOne(filters);
     }
 
     /**
@@ -581,7 +505,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // what the account list shows for a closed account, and what a re-hire falls back on.
         if (StringUtils.isNotBlank(account.getEmail())) {
             UserSecurityLog cleared = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
-                    SecurityLogSource.SYSTEM, account, null);
+                    SecurityLogSource.SYSTEM, account);
             cleared.setOldValue(ContactMasking.email(account.getEmail()));
             cleared.setReason("Deactivated");
             securityLog.record(cleared);
@@ -721,7 +645,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             results.add("email:" + this.remind(tenantId, () -> messageService.sendMail(SendMailDTO.ofTemplate(
                     List.of(account.getEmail()), TEMPLATE_RESET_USER, vars, MessageScope.PLATFORM))));
         }
-        UserSecurityLog row = securityLog.entry(SecurityAction.RESET_USER, SecurityLogSource.USER_ACCOUNTS, account, null);
+        UserSecurityLog row = securityLog.entry(SecurityAction.RESET_USER, SecurityLogSource.USER_ACCOUNTS, account);
         row.setReason(reason.trim());
         row.setOldValue(mobileFormat.mask(oldMobile));
         row.setNewValue(mobileFormat.mask(newMobile));
@@ -792,7 +716,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                     loginMobile, TEMPLATE_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
         }
         UserSecurityLog row = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
-                SecurityLogSource.EMPLOYEE_PROFILE, account, null);
+                SecurityLogSource.EMPLOYEE_PROFILE, account);
         row.setOldValue(ContactMasking.email(previous));
         row.setNewValue(ContactMasking.email(wanted));
         row.setReminderChannels(String.join(",", channels));
@@ -834,7 +758,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         SecurityAction action = to == AccountStatus.FROZEN ? SecurityAction.FROZEN
                 : from == AccountStatus.FROZEN && to == AccountStatus.ACTIVE ? SecurityAction.UNFROZEN
                 : SecurityAction.STATUS_CHANGED;
-        UserSecurityLog row = securityLog.entry(action, source, account, null);
+        UserSecurityLog row = securityLog.entry(action, source, account);
         row.setOldValue(from == null ? null : from.name());
         row.setNewValue(to.name());
         row.setReason(reason);
@@ -895,19 +819,6 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             log.error("Reminder could not be sent: {}", e.getMessage());
             return "failed";
         }
-    }
-
-    @SkipPermissionCheck
-    @CrossTenant
-    @Override
-    public Optional<UserAccount> findMembershipInTenant(Long tenantId, Long profileId) {
-        if (tenantId == null || profileId == null) {
-            return Optional.empty();
-        }
-        return this.searchList(new Filters()
-                        .eq(UserAccount::getTenantId, tenantId)
-                        .eq(UserAccount::getProfileId, profileId)).stream()
-                .findFirst();
     }
 
     /**
@@ -1134,19 +1045,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 : new Filters().in(field, spellings);
     }
 
-    /**
-     * Whether a work contact and a login identifier name the same address.
-     *
-     * <p>Compared in LoginIdentifiers' canonical form on BOTH sides: the contact is stored as HR
-     * typed it, the identifier as the seeding wrote it, and a comparison that trusted either
-     * spelling would leave an identifier this company issued in place when the contact moves or the
-     * membership closes — a live login route into an address about to be handed to someone else.
-     */
-    /** The account fields that are also login identifiers when they are the company's to issue. */
+    /** The two account fields a verification code is sent to. */
     private static final String EMAIL_FIELD = "email";
     private static final String MOBILE_FIELD = "mobile";
 
-    /** Contacts an account form may still edit: nobody has accepted the membership yet. */
+    /** Contacts an account form may still edit: nobody has accepted the account yet. */
     private static final Set<AccountStatus> CONTACTS_EDITABLE = EnumSet.of(AccountStatus.PENDING, AccountStatus.INVITED);
 
     static final String RESET_INSTEAD = "This account is already in use. Its email follows the employee "
@@ -1284,7 +1187,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         sessionService.revokeAccount(userId, sessionService.currentSessionId(),
                 SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
         securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED,
-                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, user, null));
+                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, user));
         log.info("User ID {} changed their password successfully.", userId);
     }
 
@@ -1431,7 +1334,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                     List.of(account.getEmail()), TEMPLATE_INITIAL_PASSWORD, vars, MessageScope.PLATFORM))));
         }
         UserSecurityLog row = securityLog.entry(SecurityAction.INITIAL_PASSWORD_SET,
-                SecurityLogSource.USER_ACCOUNTS, account, null);
+                SecurityLogSource.USER_ACCOUNTS, account);
         row.setReminderChannels(String.join(",", channels));
         row.setReminderResult(String.join(",", results));
         securityLog.record(row);

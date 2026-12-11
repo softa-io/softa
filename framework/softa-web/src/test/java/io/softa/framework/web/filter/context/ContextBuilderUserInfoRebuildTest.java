@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>This gate is the one place that decided otherwise. Reading the entry and answering a miss with
  * "user not found" turned all of those refreshes into a forced logout of the very user being
- * updated — and an unrecoverable one, because {@code /UserProfile/getMyUserInfo}, the endpoint that
+ * updated — and an unrecoverable one, because {@code /me/userInfo}, the endpoint that
  * would rebuild the entry, sits behind this same gate. Only a fresh login could restore it.
  */
 class ContextBuilderUserInfoRebuildTest {

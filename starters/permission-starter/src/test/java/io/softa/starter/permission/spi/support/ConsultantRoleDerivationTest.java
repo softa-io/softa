@@ -16,7 +16,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * The consultant principal is derived from the membership, not from a stored role row.
+ * The consultant principal is derived from the account, not from a stored role row.
  *
  * <p>Worth its own class because of how the missing half failed. Everything downstream of the role
  * code was written first — seven data-plane call sites moved onto {@code hasFullDataAccess}, the menu
@@ -45,7 +45,7 @@ class ConsultantRoleDerivationTest {
         // No stored roles for this account.
         when(modelService.searchList(eq("UserRoleRel"), any(FlexQuery.class), any(Class.class)))
                 .thenReturn(List.of());
-        // The membership itself — the only place the consultant fact lives.
+        // The account itself — the only place the consultant fact lives.
         when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class)))
                 .thenReturn(consultantFlag == null
                         ? List.of()
@@ -72,7 +72,7 @@ class ConsultantRoleDerivationTest {
     }
 
     @Test
-    void consultantMembershipIsTheThirdPrincipal() {
+    void consultantAccountIsTheThirdPrincipal() {
         PermissionInfo info = providerFor(Boolean.TRUE).doLoadFromDb(TENANT, ACCOUNT);
 
         // The code the whole feature hangs off, derived with no role row behind it.
@@ -86,7 +86,7 @@ class ConsultantRoleDerivationTest {
     }
 
     @Test
-    void aRolelessOrdinaryMembershipStaysEmpty() {
+    void aRolelessOrdinaryAccountStaysEmpty() {
         PermissionInfo info = providerFor(Boolean.FALSE).doLoadFromDb(TENANT, ACCOUNT);
 
         assertThat(info.getRoleCodes()).doesNotContain("CONSULTANT");
@@ -98,9 +98,9 @@ class ConsultantRoleDerivationTest {
     }
 
     @Test
-    void aMissingMembershipRowIsNotAConsultant() {
+    void aMissingAccountRowIsNotAConsultant() {
         // The account read comes back empty when the id names no row — a stale session, a deleted
-        // membership. Fail closed rather than treating "unknown" as "consultant".
+        // account. Fail closed rather than treating "unknown" as "consultant".
         PermissionInfo info = providerFor(null).doLoadFromDb(TENANT, ACCOUNT);
 
         assertThat(info.isConsultant()).isFalse();

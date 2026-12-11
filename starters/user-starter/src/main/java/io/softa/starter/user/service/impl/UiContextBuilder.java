@@ -129,7 +129,7 @@ public class UiContextBuilder {
 
         // Derived, never stored — see BuiltinRole.CONSULTANT. Added before the branches below so
         // it reaches the FE in roleCodes as well as steering this build.
-        if (isConsultantMembership(userId)) {
+        if (isConsultantAccount(userId)) {
             roleCodes.add(BuiltinRole.CONSULTANT.getCode());
         }
 
@@ -390,7 +390,7 @@ public class UiContextBuilder {
     }
 
     /**
-     * True when this membership was minted for a consultant.
+     * True when this account was minted for a consultant.
      *
      * <p>The same question {@code DefaultPermissionSnapshotProvider} asks of the same column, and
      * deliberately not shared with it: the two starters are independent, so sharing would mean a type
@@ -398,7 +398,7 @@ public class UiContextBuilder {
      * duplicated rule is "this column is true" — rename the column and both sides stop compiling.
      * What actually went wrong once was this build not asking at all, which no shared helper fixes.
      */
-    private boolean isConsultantMembership(Long userId) {
+    private boolean isConsultantAccount(Long userId) {
         if (userId == null) {
             return false;
         }

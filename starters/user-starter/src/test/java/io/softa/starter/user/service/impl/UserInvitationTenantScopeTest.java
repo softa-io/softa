@@ -7,11 +7,9 @@ import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserInvitation;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -98,7 +96,6 @@ class UserInvitationTenantScopeTest {
         UserAccount account = new UserAccount();
         account.setId(USER_ID);
         account.setEmail("invitee@example.test");
-        account.setProfileId(7L);
         account.setTenantId(ACCOUNT_TENANT);
         return account;
     }

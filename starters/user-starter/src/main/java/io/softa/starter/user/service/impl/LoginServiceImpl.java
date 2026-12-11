@@ -43,7 +43,7 @@ import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.AuthenticationResult.Proof;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinVerification;
-import io.softa.starter.user.dto.MembershipOption;
+import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.dto.ResetCodeCheck;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserCredential;
@@ -197,7 +197,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return e;
     }
 
-    private static String deniedMessage(MembershipOption chosen) {
+    private static String deniedMessage(AccountOption chosen) {
         return chosen.unavailableReason() != null ? "Login denied: tenant is not active."
                 : accountDeniedMessage(chosen.status());
     }
@@ -395,7 +395,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * from with the token the choice is made with.
      */
     private AuthenticationResult afterProof(Proof proof, List<UserAccount> registered) {
-        List<MembershipOption> options = this.optionsOf(registered);
+        List<AccountOption> options = this.optionsOf(registered);
         if (options.isEmpty() && ClientInfo.current().isApp()) {
             if (registered.stream().anyMatch(AdministratorAccounts::isPlatform)) {
                 throw platformOnApp();
@@ -529,7 +529,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (webOnly != null) {
             throw webOnly;
         }
-        MembershipOption option = this.optionOf(account, false, false);
+        AccountOption option = this.optionOf(account, false, false);
         if (!option.selectable()) {
             throw orgUnavailable(deniedMessage(option));
         }
@@ -557,7 +557,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             }
             credentialService.setPassword(account, newPassword);
             history.record(LoginEvent.PASSWORD_SET, account.getId(), account.getTenantId(), null, null, null);
-            MembershipOption option = this.optionOf(account, false, false);
+            AccountOption option = this.optionOf(account, false, false);
             if (!option.selectable()) {
                 throw orgUnavailable(deniedMessage(option));
             }
@@ -615,7 +615,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             AfterCommit.run("unregister push devices", () -> pushDeviceService.unregisterAccount(accountId));
         }
         securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET,
-                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, account, null));
+                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, account));
     }
 
     @Override
@@ -833,7 +833,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * consultant's account is offered while its authorization stands. The APP is offered neither
      * platform nor consultant accounts.
      */
-    private List<MembershipOption> optionsOf(List<UserAccount> registered) {
+    private List<AccountOption> optionsOf(List<UserAccount> registered) {
         boolean app = ClientInfo.current().isApp();
         List<UserAccount> listed = registered.stream()
                 .filter(account -> !app || webOnlyRefusal(account) == null)
@@ -852,30 +852,30 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 enteredAt.put(account.getId(), account.getLastEnteredTime());
             }
         });
-        List<MembershipOption> options = listed.stream()
+        List<AccountOption> options = listed.stream()
                 .map(account -> this.optionOf(account, locked.contains(account.getId()), false))
                 .toList();
         // Of the ones that can be entered now, the one entered most recently.
-        Long lastUsed = options.stream().filter(MembershipOption::selectable)
-                .map(MembershipOption::accountId).filter(enteredAt::containsKey)
+        Long lastUsed = options.stream().filter(AccountOption::selectable)
+                .map(AccountOption::accountId).filter(enteredAt::containsKey)
                 .max(Comparator.comparing(enteredAt::get)).orElse(null);
         return options.stream()
                 .map(option -> Objects.equals(option.accountId(), lastUsed) ? asLastUsed(option) : option)
-                .sorted(Comparator.comparing(MembershipOption::selectable).reversed())
+                .sorted(Comparator.comparing(AccountOption::selectable).reversed())
                 .toList();
     }
 
-    private MembershipOption optionOf(UserAccount account, boolean locked, boolean lastUsed) {
+    private AccountOption optionOf(UserAccount account, boolean locked, boolean lastUsed) {
         Long tenantId = account.getTenantId();
-        return new MembershipOption(account.getId(), tenantId,
+        return new AccountOption(account.getId(), tenantId,
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(tenantId),
                 tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
                 displayStatus(account.getStatus(), locked), locked,
                 Boolean.TRUE.equals(account.getConsultant()), this.unavailableReason(tenantId), lastUsed);
     }
 
-    private static MembershipOption asLastUsed(MembershipOption option) {
-        return new MembershipOption(option.accountId(), option.tenantId(), option.tenantName(), option.tenantCode(),
+    private static AccountOption asLastUsed(AccountOption option) {
+        return new AccountOption(option.accountId(), option.tenantId(), option.tenantName(), option.tenantCode(),
                 option.status(), option.locked(), option.consultant(), option.unavailableReason(), true);
     }
 
@@ -899,17 +899,17 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * The account to enter without asking: the only one there is, or — among several — the one
      * entered most recently.
      */
-    static Long autoEnterAccount(List<MembershipOption> options) {
-        List<MembershipOption> enterable = options.stream().filter(MembershipOption::selectable).toList();
+    static Long autoEnterAccount(List<AccountOption> options) {
+        List<AccountOption> enterable = options.stream().filter(AccountOption::selectable).toList();
         if (options.size() == 1 && enterable.size() == 1) {
             return enterable.getFirst().accountId();
         }
-        return enterable.stream().filter(MembershipOption::lastUsed)
-                .map(MembershipOption::accountId).findFirst().orElse(null);
+        return enterable.stream().filter(AccountOption::lastUsed)
+                .map(AccountOption::accountId).findFirst().orElse(null);
     }
 
     private static AuthenticationResult.NoEnterableReason noEnterableReason(List<UserAccount> registered,
-                                                                            List<MembershipOption> options) {
+                                                                            List<AccountOption> options) {
         if (!options.isEmpty()) {
             return null;
         }
@@ -933,7 +933,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     @Override
-    public List<MembershipOption> listTenants(String authToken) {
+    public List<AccountOption> listTenants(String authToken) {
         PreAuth held = this.resolvePreAuthToken(authToken);
         if (held.accountId() != null) {
             return accountService.getById(held.accountId())
@@ -964,7 +964,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 throw webOnly;
             }
         }
-        MembershipOption chosen = this.optionsOf(registered).stream()
+        AccountOption chosen = this.optionsOf(registered).stream()
                 .filter(option -> option.accountId().equals(accountId))
                 .findFirst()
                 .orElseThrow(() -> new BusinessException("That company is not available for your account."));
@@ -1037,7 +1037,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     @Override
-    public List<MembershipOption> myTenants(SessionRecord session) {
+    public List<AccountOption> myTenants(SessionRecord session) {
         return this.optionsOf(accountService.listRegisteredWith(this.provenBy(session)));
     }
 
@@ -1102,7 +1102,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     @Override
-    public List<MembershipOption> verifySwitchCode(String sessionId, SessionRecord session, String channel,
+    public List<AccountOption> verifySwitchCode(String sessionId, SessionRecord session, String channel,
                                                    String code) {
         String address = this.ownContact(this.accountOf(session), channel);
         this.verifyCode(address, code);
@@ -1124,7 +1124,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         }
         Proof proof = new Proof(methodOf(session), session.provenIdentifier());
         List<UserAccount> registered = accountService.listRegisteredWith(proof.identifier());
-        List<MembershipOption> options = this.optionsOf(registered);
+        List<AccountOption> options = this.optionsOf(registered);
         if (options.isEmpty()) {
             throw noCompanyRefusal(registered);
         }

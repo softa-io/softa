@@ -113,7 +113,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     }
 
     /**
-     * Statuses of a membership the person has accepted: joining is what moves an account onto one
+     * Statuses of an account the person has accepted: joining is what moves an account onto one
      * of them, and nothing moves it back onto the invitation axis.
      */
     static final Set<AccountStatus> JOINED = Set.of(AccountStatus.ACTIVE, AccountStatus.LOCKED, AccountStatus.FROZEN);
@@ -131,9 +131,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * one the person has joined ({@code ACTIVE} / {@code LOCKED} / {@code FROZEN}) is left
      * untouched — re-inviting must never demote a working account.
      *
-     * <p>Read off the account, never off the person behind it. The person's password says whether
-     * they have joined SOME company; a person who works elsewhere already has one, and judging by it
-     * left this company's invitation on PENDING — "not contacted" in the list after it went out.
+     * <p>Read off the account's own status: what its holder did in another tenant's account says
+     * nothing about this one.
      */
     static boolean applyInviteTransition(UserAccount account) {
         if (account.getStatus() != AccountStatus.PENDING) {
@@ -192,10 +191,10 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         Assert.isTrue(reason.trim().length() <= MAX_REASON_LENGTH,
                 "The reason cannot exceed " + MAX_REASON_LENGTH + " characters.");
         // From the employee record, not the caller: the corrected contact is HR's edit
-        // to the record, and this operation carries it onto the membership. A typo is fixed where
+        // to the record, and this operation carries it onto the account. A typo is fixed where
         // it lives rather than retyped here, so the two cannot end up disagreeing.
         // The enterprise email is the record's Work Email; the invitation goes to the record's
-        // personal mobile, which becomes the login mobile of whoever joins.
+        // personal mobile, which is the account's mobile from then on.
         String email = StringUtils.trimToNull(accountService.archiveWorkContacts(userId).email());
         String mobile = LoginIdentifiers.collapseMobile(StringUtils.trimToNull(
                 accountService.archivePersonalMobile(userId)));
@@ -208,7 +207,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                 .orElseThrow(() -> new BusinessException("User not found."));
         administrators.requireAdministratorFor(account, "unbind and re-invite");
         // PENDING is excluded on purpose: nobody has accepted, so there is nothing to unbind —
-        // correct the contact and Send. DEACTIVATED is excluded because the membership is closed;
+        // correct the contact and Send. DEACTIVATED is excluded because the account is closed;
         // bringing it back is a re-hire, not a re-invitation.
         if (!UNBINDABLE.contains(account.getStatus())) {
             throw new BusinessException("This account cannot be unbound in its current state.");
@@ -223,10 +222,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                     throw new BusinessException(UserAccountServiceImpl.EMAIL_USED);
                 });
 
-        // ① The wrong person is signed out of this company on every device, FIRST: a failure after
-        // this point leaves a detached membership, which is recoverable. Their login mobile is
-        // their own and stays — it signs them into their other companies — and the enterprise
-        // email stops signing them in here as soon as the account is no longer joined.
+        // ① The wrong person is signed out of this account on every device, FIRST: a failure after
+        // this point leaves an account nobody is in, which is recoverable. Their accounts in other
+        // tenants are other accounts and are not touched.
         sessionService.revokeAccount(userId, SessionRevokeReason.UNBOUND);
 
         // ② Detach, ③ record the corrected contacts, and reset to "not contacted yet".
@@ -240,14 +238,14 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         account.setEmail(email);
         account.setMobile(mobile);
         account.setStatus(AccountStatus.INVITED);
-        // updateOne(entity, false): detaching means WRITING nulls, which the default overload
-        // drops — it would leave the membership attached to the wrong person and report success.
+        // updateOne(entity, false): going back to "not joined" means WRITING nulls (activationTime,
+        // an email the record no longer has), which the default overload drops.
         accountService.updateOne(account, false);
 
         // ④ Fresh token, every outstanding one revoked inside issue().
         issue(account, InvitationPurpose.REINVITE, operatedBy, reason.trim());
         UserSecurityLog row = securityLog.entry(SecurityAction.UNBIND_AND_REINVITE,
-                SecurityLogSource.USER_ACCOUNTS, account, null);
+                SecurityLogSource.USER_ACCOUNTS, account);
         row.setReason(reason.trim());
         securityLog.record(row);
         log.warn("Account {} handed back and re-invited by {}. Reason: {}", userId, operatedBy, reason.trim());
@@ -348,7 +346,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *
      * <p>Refuses outright once the person has joined this company: "revoking" them would strand a
      * working account in a pre-activation state nothing can move forward. Ending an existing
-     * membership is off-boarding — a different action with different obligations (release the
+     * account is off-boarding — a different action with different obligations (release the
      * work-email binding). Judged by the account, as {@link #applyInviteTransition} is: a person who
      * joined another company has not joined this one.
      *
@@ -394,9 +392,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     /**
      * @param deliverTo when non-null, the ONE address the link is sent to and recorded under, in
      *                  place of the account's work email / mobile fan-out. A self-service reset
-     *                  passes the login identifier that resolved the person: the address is what
-     *                  proves who redeems the link, and the account's work contacts prove the
-     *                  company, not the person.
+     *                  passes the address that was typed and found the account, so the link goes
+     *                  there alone.
      * @param requireDelivery refuse the whole invitation — rolling back the token and the status
      *                  change with it — when no channel could take the message
      */
@@ -456,7 +453,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // action — set a credential — while an invitation has to check the link, verify identity,
         // set a password if the person is new, and then confirm joining, because that confirmation
         // is what binds them to the company. Sending an invitation to /set-password (as this did)
-        // sets a password and leaves the membership INVITED forever: the person appears to have
+        // sets a password and leaves the account INVITED forever: the person appears to have
         // completed the flow and still cannot get in.
         String page = purpose == InvitationPurpose.PASSWORD_RESET ? "/set-password" : "/join";
         String link = systemConfig.resolveSiteUrl() + page + "?token=" + rawToken;
@@ -626,7 +623,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
             Long accountId = account.getId();
             AfterCommit.run("unregister push devices", () -> pushDeviceService.unregisterAccount(accountId));
         }
-        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET, SecurityLogSource.WEB, account, null));
+        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET, SecurityLogSource.WEB, account));
         log.info("Account {} set its password with a reset link (invitation {}).",
                 invitation.getUserId(), invitation.getId());
     }
@@ -740,25 +737,25 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (account.isEmpty()) {
             return JoinEntry.rejected(JoinEntry.Reason.LINK_INVALID);
         }
-        UserAccount membership = account.get();
+        UserAccount invited = account.get();
         // ③ already completed — they joined, possibly on another device
-        if (membership.getActivationTime() != null) {
+        if (invited.getActivationTime() != null) {
             return JoinEntry.rejected(JoinEntry.Reason.ALREADY_JOINED);
         }
         // ④ closed or frozen while the invitation was outstanding
-        if (membership.getStatus() == AccountStatus.DEACTIVATED
-                || membership.getStatus() == AccountStatus.FROZEN) {
+        if (invited.getStatus() == AccountStatus.DEACTIVATED
+                || invited.getStatus() == AccountStatus.FROZEN) {
             return JoinEntry.rejected(JoinEntry.Reason.MEMBERSHIP_CLOSED);
         }
         // ⑤ usable — showing the account's CURRENT contacts (see resolveJoinContacts)
-        JoinMobileFormat.Formatted mobile = mobileFormat.format(membership.getMobile());
+        JoinMobileFormat.Formatted mobile = mobileFormat.format(invited.getMobile());
         return JoinEntry.usable(
-                tenantInfoService == null ? null : tenantInfoService.getTenantName(membership.getTenantId()),
-                membership.getNickname(),
-                ContactMasking.email(membership.getEmail()),
+                tenantInfoService == null ? null : tenantInfoService.getTenantName(invited.getTenantId()),
+                invited.getNickname(),
+                ContactMasking.email(invited.getEmail()),
                 mobile.masked(), mobile.dialCode(), mobile.countryName(),
                 invitation.getPurpose() == InvitationPurpose.REINVITE,
-                SmsCodeRoute.reaches(messageService, membership.getMobile()));
+                SmsCodeRoute.reaches(messageService, invited.getMobile()));
     }
 
     /** Whether this join link was accepted — the answer for a confirm repeated after it succeeded. */

@@ -287,7 +287,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             if (wasLocked) {
                 history.record(LoginEvent.UNLOCKED, account.getId(), account.getTenantId(), null, null, null);
             }
-            securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account, null));
+            securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account));
             this.signOutOtherDevices(account);
             return null;
         });
@@ -446,7 +446,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             throw taken(contact);
         }
         UserSecurityLog row = securityLog.entry(contact == Contact.MOBILE ? SecurityAction.LOGIN_MOBILE_CHANGED
-                : SecurityAction.LOGIN_EMAIL_CHANGED, source(), account, null);
+                : SecurityAction.LOGIN_EMAIL_CHANGED, source(), account);
         row.setOldValue(this.masked(contact, previous));
         row.setNewValue(this.masked(contact, value));
         // What to send and to whom is settled now; it goes out only once the change has committed,

@@ -27,7 +27,7 @@ import io.softa.starter.user.entity.UserCredential;
  *
  * <p>A manual lock and the automatic password lockout were two mechanisms for two different
  * things wearing one name: the lockout reacts to guessing, lives on the credential and expires by
- * itself, while freezing is an administrator's decision about a membership that only an
+ * itself, while freezing is an administrator's decision about an account that only an
  * administrator lifts. The cell that matters most is Freeze-on-Locked: it clears the password lock
  * on the way through, or lifting the freeze hands back an account the lockout still refuses and the
  * administrator who lifted it cannot see why.
@@ -35,7 +35,6 @@ import io.softa.starter.user.entity.UserCredential;
 class FreezeAccountTest {
 
     private static final Long ACCOUNT = 100L;
-    private static final Long PROFILE = 7L;
 
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
     private final io.softa.starter.user.service.UserSecurityLogService securityLog =
@@ -47,7 +46,6 @@ class FreezeAccountTest {
     private UserAccount given(AccountStatus status) {
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
-        account.setProfileId(PROFILE);
         account.setStatus(status);
         doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
         doReturn(true).when(accountService).updateOne(any(UserAccount.class));
@@ -55,7 +53,7 @@ class FreezeAccountTest {
     }
 
     @Test
-    void anActiveMembershipCanBeFrozen() {
+    void anActiveAccountCanBeFrozen() {
         UserAccount account = given(AccountStatus.ACTIVE);
 
         accountService.freezeAccount(ACCOUNT, "Under investigation");
@@ -126,7 +124,7 @@ class FreezeAccountTest {
     }
 
     @Test
-    void anInvitedOrOffBoardedMembershipCannotBeFrozen() {
+    void anInvitedOrOffBoardedAccountCannotBeFrozen() {
         for (AccountStatus status : new AccountStatus[] {
                 AccountStatus.PENDING, AccountStatus.INVITED, AccountStatus.DEACTIVATED }) {
             given(status);

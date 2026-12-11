@@ -80,7 +80,7 @@ public class ConsultantAuthorization extends AuditableModel {
     private Long accountId;
 
     /**
-     * That membership's status, joined at query time rather than stored.
+     * That account's status, joined at query time rather than stored.
      *
      * <p>Entry needs the platform's grant AND the customer's own account to agree, and only the first
      * is editable from the platform's screen. {@code dynamic} so it takes no column: a copy would be
@@ -88,7 +88,7 @@ public class ConsultantAuthorization extends AuditableModel {
      * time a tenant suspended somebody.
      */
     @Field(cascadedField = "accountId.status", dynamic = true,
-            description = "The minted membership's status — the customer's half of whether this "
+            description = "The minted account's status — the customer's half of whether this "
                     + "grant admits today")
     private AccountStatus accountStatus;
 

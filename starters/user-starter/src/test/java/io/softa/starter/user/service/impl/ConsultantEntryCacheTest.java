@@ -73,7 +73,7 @@ class ConsultantEntryCacheTest {
     }
 
     @Test
-    void aSuspendedMembershipIsRefusedWithoutAskingTheGrant() {
+    void aSuspendedAccountIsRefusedWithoutAskingTheGrant() {
         // The customer's veto. Asked before the platform's grant and on its own — a tenant
         // administrator who suspends a consultant must not have to wait for the next login, and the
         // platform cannot un-suspend from its own console by extending the grant.

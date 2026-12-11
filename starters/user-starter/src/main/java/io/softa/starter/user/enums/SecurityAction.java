@@ -27,10 +27,11 @@ public enum SecurityAction {
     PASSWORD_RESET("PasswordReset"),
     /** An administrator set an initial password for the account. */
     INITIAL_PASSWORD_SET("InitialPasswordSet"),
+    /** No longer written (4.0.0); kept so rows that hold it still read. */
     JOIN_BLOCKED("JoinBlocked"),
-    /** A dormant person's login mobile was taken back so someone else could use the number. */
+    /** No longer written (4.0.0); kept so rows that hold it still read. */
     DORMANT_MOBILE_RELEASED("DormantMobileReleased"),
-    /** A company-issued work mobile was taken off the person's login when the account closed. */
+    /** No longer written (4.0.0); kept so rows that hold it still read. */
     WORK_MOBILE_RELEASED("WorkMobileReleased"),
     ;
 

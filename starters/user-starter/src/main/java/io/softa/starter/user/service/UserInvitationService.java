@@ -43,7 +43,7 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     JoinEntry inspectJoinToken(String rawToken);
 
     /**
-     * Whether this token is an Unbind &amp; Re-invite link. The membership exists already, so the
+     * Whether this token is an Unbind &amp; Re-invite link. The account exists already, so the
      * flow ends when the password is set: no confirm-join step.
      */
     boolean isRebindLink(String rawToken);
@@ -73,14 +73,7 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     JoinContacts resolveJoinContacts(String rawToken);
 
     /**
-     * The membership a usable invitation is for — so /join can see whether the account already
-     * belongs to a person before it goes looking for one by address.
-     *
-     * <p>Exists for the re-hired leaver: their revived row still carries their profileId, while
-     * the address on the invitation resolves to nobody (off-boarding released it from their
-     * identity). Find-or-create by address would then mint a second person and confirmJoin would
-     * hand the row to it, orphaning the real one — password, other-company memberships and all.
-     * The row already knows who it is for; this is how the flow asks it.
+     * The account a usable invitation is for.
      *
      * <p>Server-internal, same reasoning as {@link #resolveJoinChannel}. Empty when the token is
      * not usable — callers that already passed the gate treat that as a race, not as "unbound".
@@ -124,23 +117,22 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void inviteWithoutDeliveryCheck(Long userId, Long invitedBy);
 
     /**
-     * Unbind a membership from the person it was wrongly bound to, and re-invite it.
+     * Take an account back from the wrong person who joined it, and re-invite it.
      *
-     * <p>The remedy for a mis-binding: an invitation went to the wrong address, someone else
-     * accepted it, and the membership now belongs to a person who should never have had it.
-     * Editing the work contact does not undo that — the person is already attached, and their
-     * login identifiers may still carry an address this company issued.
+     * <p>The remedy for an account the wrong person joined: an invitation went to the wrong mobile,
+     * somebody else accepted it, and they are now signed in as this employee. Editing the contact
+     * does not undo that.
      *
      * <p>Four things happen together, and leaving any one out is a defect:
      *
      * <ol>
-     *   <li><b>the work contacts are released from the OLD person's login identifiers</b> — the
-     *       security half: otherwise the wrong person keeps a working login route into this
-     *       company's address, and a verification code to it still reaches them;</li>
-     *   <li><b>the membership is detached</b> ({@code profileId} and {@code activationTime}
-     *       cleared) — it is nobody's until the right person accepts;</li>
-     *   <li><b>the new work contacts are recorded</b>, refusing an address another account already
-     *       holds rather than surfacing a constraint violation;</li>
+     *   <li><b>the wrong person is signed out</b> on every device, and what was theirs on the
+     *       account goes with them — its password, its push devices;</li>
+     *   <li><b>the account goes back to Invited</b> ({@code activationTime} cleared) — nobody is in
+     *       it until the right person accepts;</li>
+     *   <li><b>the corrected mobile and email are written</b>, read from the employee record,
+     *       refusing an address another account of the tenant already holds rather than surfacing
+     *       a constraint violation;</li>
      *   <li><b>a fresh REINVITE token is issued</b> and every outstanding one revoked, so the link
      *       the wrong person may still be holding stops working.</li>
      * </ol>
@@ -149,8 +141,11 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
      * what this row represents. Off-boarding clears them because the position itself is closing;
      * unbinding is the opposite — the position stands and only its holder was wrong.
      *
+     * <p>On a tenant administrator's account this is an administrator's to do
+     * ({@code AdministratorAccounts.requireAdministratorFor}).
+     *
      * @param reason required, at most 500 characters. Mandatory because this is the one operation
-     *               that detaches a person from a membership that keeps its authority, and
+     *               that takes an account from its holder while the account keeps its authority, and
      *               "who did this and why" is the only thing a later review has to go on
      */
     void unbindAndReinvite(Long userId, String reason, Long operatedBy);

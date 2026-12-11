@@ -27,7 +27,7 @@ public enum ResponseCode {
     /**
      * A consultant's authorization for the tenant they are inside has ended — disabled, revoked, or
      * simply past its end date. Its own code because the client's response is specific: leave THIS
-     * tenant and go back to the picker, where the person's other memberships may still be waiting.
+     * tenant and go back to the list of accounts, where their accounts in other tenants may still be waiting.
      * Reported as a plain permission denial it would read as "you lack a permission here", which
      * sends them to a tenant administrator who cannot grant it.
      */

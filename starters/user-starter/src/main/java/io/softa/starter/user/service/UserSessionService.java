@@ -39,14 +39,6 @@ public interface UserSessionService {
      */
     int revokeAccount(Long accountId, String keepSessionId, SessionRevokeReason reason);
 
-    /**
-     * End the sessions of every account of a person.
-     *
-     * @deprecated accounts are no longer linked into a person; goes with its last callers.
-     */
-    @Deprecated
-    int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason);
-
     /** Whether the account's password or sign-in contact changed at or after the given moment. */
     boolean credentialsChangedSince(Long accountId, long issuedAtMillis);
 }

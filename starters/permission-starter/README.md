@@ -83,7 +83,7 @@ in to work on — but the MENUS they get are whatever the tenant bought, no more
 Merging the two predicates would silently sell a tenant's entire menu to whoever
 authorized a consultant into it.
 
-`CONSULTANT` is **derived from the acting membership, never stored as a `Role`
+`CONSULTANT` is **derived from the acting account, never stored as a `Role`
 row**. A stored role would appear in the tenant's own role management, which this
 one is explicitly not supposed to be visible in; and the entitlement cleanup
 hard-deletes role grants on a plan downgrade without restoring them, so one
@@ -108,7 +108,7 @@ calls it directly); the rest live in `io.softa.starter.permission.spi`.
 | `PermissionEndpointSource` | `permission-starter.spi` | endpoint → permission rows | `DbPermissionEndpointSource` |
 | `SensitiveFieldSetSource` | `permission-starter.spi` | sensitive-field-set defs | `DbSensitiveFieldSetSource` |
 | `EntitlementService` | `softa-orm` | tenantId → the modules its plan entitles | tenant-starter; **optional** — absent = everything entitled |
-| `ConsultantAccessChecker` | `softa-orm` | accountId → may this membership still act, right now | user-starter; **optional** — absent = the question is never asked |
+| `ConsultantAccessChecker` | `softa-orm` | accountId → may this account still act, right now | user-starter; **optional** — absent = the question is never asked |
 
 Every SPI ships a **`@ConditionalOnMissingBean` default in this module**, so
 permission-starter is self-sufficient: `DefaultPermissionSnapshotProvider` builds

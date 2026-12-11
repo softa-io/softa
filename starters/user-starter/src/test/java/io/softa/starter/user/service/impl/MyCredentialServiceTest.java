@@ -149,7 +149,7 @@ class MyCredentialServiceTest {
         when(tenants.getTenantName(GLOBEX)).thenReturn("Globex");
         when(tenants.getTenantName(INITECH)).thenReturn("Initech");
         when(tenants.getTenantCode(ACME)).thenReturn("ACME");
-        when(securityLog.entry(any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(securityLog.entry(any(), any(), any())).thenAnswer(invocation -> {
             UserSecurityLog row = new UserSecurityLog();
             row.setAction(invocation.getArgument(0));
             row.setAccountId(invocation.<UserAccount>getArgument(2).getId());

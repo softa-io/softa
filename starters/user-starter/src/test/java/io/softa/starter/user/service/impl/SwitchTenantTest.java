@@ -12,7 +12,7 @@ import io.softa.framework.web.session.SessionRecord;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
-import io.softa.starter.user.dto.MembershipOption;
+import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.LoginMethod;
 
@@ -61,7 +61,7 @@ class SwitchTenantTest {
     @Test
     void aSessionThatProvedItsMobile_seesAndEntersTheOtherTenant() {
         assertThat(world.service.myTenants(BY_CODE))
-                .extracting(MembershipOption::accountId).containsExactlyInAnyOrder(100L, 200L);
+                .extracting(AccountOption::accountId).containsExactlyInAnyOrder(100L, 200L);
 
         AuthenticationResult moved = world.service.switchTenant(BY_CODE, 200L);
 
@@ -101,12 +101,12 @@ class SwitchTenantTest {
         verify(world.codeGuard).store(org.mockito.ArgumentMatchers.eq("ada@acme.com"), any());
         verify(world.messageService).sendMail(any(SendMailDTO.class));
 
-        List<MembershipOption> options = world.service.verifySwitchCode("sid", BY_PASSWORD, "email", "123456");
+        List<AccountOption> options = world.service.verifySwitchCode("sid", BY_PASSWORD, "email", "123456");
 
         verify(world.codeGuard).verify("ada@acme.com", "123456");
         verify(world.sessionStore).prove("sid", "ada@acme.com");
         // The email opens the accounts registered with THAT email — here, only this one.
-        assertThat(options).extracting(MembershipOption::accountId).containsExactly(100L);
+        assertThat(options).extracting(AccountOption::accountId).containsExactly(100L);
     }
 
     @Test

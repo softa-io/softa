@@ -133,8 +133,8 @@ class ArchiveWorkContactsTest {
 
     // ─────────────────────── the name a notice greets the person by ───────────────────────
 
-    private UserAccount reopenedMembership() {
-        // A membership reopened for a re-hire loses its nickname, and joining again gives none back.
+    private UserAccount reopenedAccount() {
+        // An account reopened for a re-hire loses its nickname, and joining again gives none back.
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
         return account;
@@ -143,7 +143,7 @@ class ArchiveWorkContactsTest {
     @Test
     void aNoticeGreetsThePersonByTheNameOnTheRecord() {
         archiveRow(Map.of("fullName", " Ada Lovelace "));
-        UserAccount account = reopenedMembership();
+        UserAccount account = reopenedAccount();
         account.setNickname("ada");
 
         assertThat(accountService.noticeNameOf(account)).isEqualTo("Ada Lovelace");
@@ -152,7 +152,7 @@ class ArchiveWorkContactsTest {
     @Test
     void withNoRecord_theNicknameStandsIn_andWithNeitherTheNoticeNamesNobody() {
         archiveRow(null);
-        UserAccount account = reopenedMembership();
+        UserAccount account = reopenedAccount();
 
         assertThat(accountService.noticeNameOf(account)).isEmpty();
         account.setNickname("ada");
@@ -163,7 +163,7 @@ class ArchiveWorkContactsTest {
     void anUnreadableRecord_stillGivesAName_neverNull() {
         when(modelService.searchOne(anyString(), any(FlexQuery.class))).thenThrow(new IllegalStateException("boom"));
 
-        assertThat(accountService.noticeNameOf(reopenedMembership())).isEmpty();
+        assertThat(accountService.noticeNameOf(reopenedAccount())).isEmpty();
         assertThat(accountService.noticeNameOf(null)).isEmpty();
     }
 
@@ -185,7 +185,7 @@ class ArchiveWorkContactsTest {
         CompanyClock clock = mock(CompanyClock.class);
         when(clock.zoneOf(42L)).thenReturn(kiritimati);
         ReflectionTestUtils.setField(accountService, "companyClock", clock);
-        UserAccount account = reopenedMembership();
+        UserAccount account = reopenedAccount();
         String[] printed = new String[1];
 
         List<String> expected = nowIn(kiritimati, () -> printed[0] = accountService.noticeTimeOf(account));
@@ -197,7 +197,7 @@ class ArchiveWorkContactsTest {
     void withNoLegalEntity_aNoticePrintsTheServersTime() {
         archiveRow(null);
         ReflectionTestUtils.setField(accountService, "companyClock", mock(CompanyClock.class));
-        UserAccount account = reopenedMembership();
+        UserAccount account = reopenedAccount();
         String[] printed = new String[1];
 
         List<String> expected = nowIn(ZoneId.systemDefault(), () -> printed[0] = accountService.noticeTimeOf(account));

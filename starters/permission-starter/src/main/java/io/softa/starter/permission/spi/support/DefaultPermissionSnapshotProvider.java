@@ -421,7 +421,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
                 .map(RoleView::getCode)
                 .filter(c -> c != null && !c.isEmpty())
                 .collect(Collectors.toCollection(HashSet::new));
-        if (isConsultantMembership(userId)) {
+        if (isConsultantAccount(userId)) {
             roleCodes.add(BuiltinRole.CONSULTANT.getCode());
         }
 
@@ -675,7 +675,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
     }
 
     /**
-     * True when the acting membership was minted for a consultant.
+     * True when the acting account was minted for a consultant.
      *
      * <p>The consultant role code is <b>derived from the account, never stored as a role row</b>, for
      * the same two reasons the consultant's menus are derived. A real {@code Role} would show up in
@@ -694,7 +694,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
      * not drift: rename the column and both sides stop compiling. What went wrong once was the
      * ui-context build not asking at all, and nothing shared prevents forgetting to call something.
      */
-    private boolean isConsultantMembership(Long userId) {
+    private boolean isConsultantAccount(Long userId) {
         if (userId == null) {
             return false;
         }

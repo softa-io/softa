@@ -121,6 +121,37 @@ class UserCredentialServiceTest {
         assertThat(credential.getPasswordSalt()).isNull();
     }
 
+    @Test
+    void aWrongPassword_neverMatches_andNeverWrites_inEitherScheme() {
+        assertThat(service.matchesPassword(stored(LEGACY_HASH, LEGACY_SALT), "Str0ngPasS")).isFalse();
+        assertThat(service.matchesPassword(stored(PasswordUtils.hash(PASSWORD), null), "Str0ngPasS")).isFalse();
+
+        verifyNoInteractions(modelService);
+    }
+
+    @Test
+    void anEmptyPassword_neverMatches_andNeverWrites() {
+        UserCredential credential = stored(LEGACY_HASH, LEGACY_SALT);
+
+        assertThat(service.matchesPassword(credential, "")).isFalse();
+        assertThat(service.matchesPassword(credential, "   ")).isFalse();
+        assertThat(service.matchesPassword(credential, null)).isFalse();
+
+        verifyNoInteractions(modelService);
+    }
+
+    @Test
+    void theStoredHashFitsInItsColumn() throws Exception {
+        // The type default for a String field is 64 characters. The hash is longer (87 today, 128 for
+        // a row still in the old SHA-512 scheme), so a column declared without a length would
+        // truncate every password on write.
+        int declared = UserCredential.class.getDeclaredField("password")
+                .getAnnotation(io.softa.framework.orm.annotation.Field.class).length();
+
+        assertThat(PasswordUtils.hash(PASSWORD).length()).isGreaterThan(64).isLessThanOrEqualTo(declared);
+        assertThat(LEGACY_HASH.length()).isLessThanOrEqualTo(declared);
+    }
+
     // ── storing ──────────────────────────────────────────────────────
 
     @Test

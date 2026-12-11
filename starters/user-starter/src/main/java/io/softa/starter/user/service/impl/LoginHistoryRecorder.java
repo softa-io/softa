@@ -59,17 +59,6 @@ public class LoginHistoryRecorder {
         this.write(row);
     }
 
-    /**
-     * The person-keyed form.
-     *
-     * @deprecated the person is no longer recorded; goes with its last callers.
-     */
-    @Deprecated
-    public void record(LoginEvent event, Long profileId, Long accountId, Long tenantId,
-                       LoginChannel channel, LoginMethod method, String failureReason) {
-        this.record(event, accountId, tenantId, channel, method, failureReason);
-    }
-
     /** A session moved from one account to another of the accounts its proven identifier opens. */
     public void recordSwitch(Long fromAccountId, Long toAccountId, Long toTenantId) {
         ClientInfo client = ClientInfo.current();

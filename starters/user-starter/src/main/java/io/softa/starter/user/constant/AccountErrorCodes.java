@@ -43,15 +43,8 @@ public final class AccountErrorCodes {
      * verified with a code in this change: verify it, or confirm without the other tenants.
      */
     public static final String SYNC_NEEDS_VERIFICATION = "SYNC_NEEDS_VERIFICATION";
-    /** The person already holds a live account in this company. */
+    /** The invitation's account has been joined already. */
     public static final String ALREADY_JOINED = "ALREADY_JOINED";
-    /**
-     * The invitation names a real person and carries no mobile, so the email alone cannot prove the
-     * one joining is them: HR adds the personal mobile and sends the invitation again.
-     */
-    public static final String JOIN_NEEDS_MOBILE = "JOIN_NEEDS_MOBILE";
-    /** The contact identifies more than one person, so nobody can be signed in by it. */
-    public static final String CONTACT_SHARED = "CONTACT_SHARED";
     /** A password is already set, so the first-password step does not apply. */
     public static final String PASSWORD_ALREADY_SET = "PASSWORD_ALREADY_SET";
     /** The APP asked to enter a company before setting the first password it owes. */

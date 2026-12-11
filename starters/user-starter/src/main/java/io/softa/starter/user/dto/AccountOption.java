@@ -17,7 +17,7 @@ import io.softa.starter.user.enums.AccountStatus;
  * @param unavailableReason why the tenant cannot be entered; null when it can
  * @param lastUsed          of the accounts listed, the one entered most recently
  */
-public record MembershipOption(Long accountId, Long tenantId, String tenantName, String tenantCode,
+public record AccountOption(Long accountId, Long tenantId, String tenantName, String tenantCode,
                                AccountStatus status, boolean locked, boolean consultant,
                                String unavailableReason, boolean lastUsed) {
 

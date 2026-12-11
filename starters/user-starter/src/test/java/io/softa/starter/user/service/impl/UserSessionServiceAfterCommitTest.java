@@ -1,6 +1,5 @@
 package io.softa.starter.user.service.impl;
 
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -10,7 +9,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
-import io.softa.starter.user.service.UserAccountService;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,14 +31,11 @@ class UserSessionServiceAfterCommitTest {
 
     private final SessionStore store = mock(SessionStore.class);
     private final CacheService cache = mock(CacheService.class);
-    private final UserAccountService accounts = mock(UserAccountService.class);
     private final UserSessionServiceImpl service = new UserSessionServiceImpl();
 
     UserSessionServiceAfterCommitTest() {
         ReflectionTestUtils.setField(service, "sessionStore", store);
         ReflectionTestUtils.setField(service, "cacheService", cache);
-        ReflectionTestUtils.setField(service, "accountService", accounts);
-        when(accounts.listAccountIdsOf(7L)).thenReturn(List.of(100L));
     }
 
     @AfterEach

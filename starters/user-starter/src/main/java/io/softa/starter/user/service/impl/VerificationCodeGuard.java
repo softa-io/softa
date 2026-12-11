@@ -188,7 +188,7 @@ public class VerificationCodeGuard {
     /**
      * Whether a refusal came before any code was compared: no code sent, no code there to match, or verification
      * banned. Such a refusal changes nothing and anyone who knows the identifier can repeat it without end, so its
-     * history is kept once rather than written to every company of the person. The client sees the same error code
+     * history is kept once, for the platform, rather than under every account the identifier opens. The client sees the same error code
      * either way: a refusal during a ban and the one that brought it on are both CODE_BLOCKED.
      */
     public static boolean refusedUntried(RuntimeException e) {

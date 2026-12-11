@@ -23,7 +23,7 @@ import io.softa.starter.user.enums.LoginMethod;
  * @param prefill           what the login page should have filled in after a join
  * @param proof             how this sign-in was proven; kept on the session it opens, never sent
  */
-public record AuthenticationResult(UserInfo userInfo, List<MembershipOption> tenants,
+public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenants,
                                    boolean mustSetPassword, String authToken, boolean signInRequired,
                                    String sessionToken, Long autoEnterAccountId,
                                    NoEnterableReason noEnterableReason, JoinPrefill prefill,
@@ -64,14 +64,14 @@ public record AuthenticationResult(UserInfo userInfo, List<MembershipOption> ten
                 null, userInfo == null ? null : userInfo.getUserId(), null, null, proof);
     }
 
-    public static AuthenticationResult choicePending(List<MembershipOption> tenants, String authToken,
+    public static AuthenticationResult choicePending(List<AccountOption> tenants, String authToken,
                                                      NoEnterableReason noEnterableReason, Proof proof) {
         return new AuthenticationResult(null, List.copyOf(tenants), false, authToken, false,
                 null, null, noEnterableReason, null, proof);
     }
 
     /** The password was right but is an administrator's: it is replaced before the account is entered. */
-    public static AuthenticationResult passwordChangePending(MembershipOption account, String authToken,
+    public static AuthenticationResult passwordChangePending(AccountOption account, String authToken,
                                                              Proof proof) {
         return new AuthenticationResult(null, List.of(account), true, authToken, false,
                 null, account.accountId(), null, null, proof);

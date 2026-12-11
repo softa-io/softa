@@ -6,7 +6,7 @@ import io.softa.framework.web.session.SessionRecord;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinVerification;
-import io.softa.starter.user.dto.MembershipOption;
+import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.dto.ResetCodeCheck;
 import io.softa.starter.user.enums.LoginMethod;
 
@@ -100,7 +100,7 @@ public interface LoginService {
     // ── choosing and entering ────────────────────────────────────────
 
     /** The accounts the sign-in token's identifier opens. */
-    List<MembershipOption> listTenants(String authToken);
+    List<AccountOption> listTenants(String authToken);
 
     /** Enter one of them; spends the token. */
     AuthenticationResult selectTenant(String authToken, Long accountId);
@@ -139,7 +139,7 @@ public interface LoginService {
      *         when the session has proven no identifier; {@code SWITCH_UNAVAILABLE} when its account
      *         has none to prove
      */
-    List<MembershipOption> myTenants(SessionRecord session);
+    List<AccountOption> myTenants(SessionRecord session);
 
     /** Send a code to the session account's own mobile or email, to prove it before switching. */
     void sendSwitchCode(SessionRecord session, String channel);
@@ -149,7 +149,7 @@ public interface LoginService {
      *
      * @return the accounts it opens
      */
-    List<MembershipOption> verifySwitchCode(String sessionId, SessionRecord session, String channel, String code);
+    List<AccountOption> verifySwitchCode(String sessionId, SessionRecord session, String channel, String code);
 
     /** Move to another account the session's proven identifier opens. */
     AuthenticationResult switchTenant(SessionRecord session, Long accountId);

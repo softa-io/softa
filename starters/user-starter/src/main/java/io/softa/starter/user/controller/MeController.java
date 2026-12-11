@@ -210,7 +210,7 @@ public class MeController {
     }
 
     @PostMapping("/{contact}/checkNew")
-    @Operation(summary = "Name the new value; a code is sent to it. Says whether other companies can follow")
+    @Operation(summary = "Name the new value; a code is sent to it. Says whether other tenants can follow")
     public ApiResponse<NewValueCheck> checkNew(@PathVariable String contact, @RequestBody CheckNewBody body) {
         return ApiResponse.success(credentialService.checkNew(Contact.of(contact), body.ticket(), body.newValue()));
     }
@@ -223,14 +223,14 @@ public class MeController {
     }
 
     @PostMapping("/{contact}/sendOldCode")
-    @Operation(summary = "Send a code to the current value, to prove it before the other companies follow")
+    @Operation(summary = "Send a code to the current value, to prove it before the other tenants follow")
     public ApiResponse<Void> sendOldCode(@PathVariable String contact, @RequestBody TicketBody body) {
         credentialService.sendOldCode(Contact.of(contact), body.ticket());
         return ApiResponse.success();
     }
 
     @PostMapping("/{contact}/verifyOld")
-    @Operation(summary = "Check the code sent to the current value; answers with the other companies that can follow")
+    @Operation(summary = "Check the code sent to the current value; answers with the other tenants that can follow")
     public ApiResponse<OtherTenants> verifyOld(@PathVariable String contact, @RequestBody TicketCodeBody body) {
         return ApiResponse.success(credentialService.verifyOld(
                 Contact.of(contact), body.ticket(), body.verificationCode()));

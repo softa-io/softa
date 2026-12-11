@@ -7,7 +7,7 @@ import io.softa.starter.user.dto.JoinContacts;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The membership test behind {@code setJoinPassword}'s first authorization check.
+ * The account test behind {@code setJoinPassword}'s first authorization check.
  *
  * <p>Worth its own test because that check is the only thing standing between "holds an invitation
  * link" and "can set a password on an arbitrary profileId". If {@code includes} ever answered true

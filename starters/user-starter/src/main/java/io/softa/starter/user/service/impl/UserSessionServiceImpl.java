@@ -2,7 +2,6 @@ package io.softa.starter.user.service.impl;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -14,7 +13,6 @@ import org.apache.commons.lang3.math.NumberUtils;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
-import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserSessionService;
 import java.util.Optional;
 import io.softa.framework.web.session.SessionRecord;
@@ -39,11 +37,6 @@ public class UserSessionServiceImpl implements UserSessionService {
 
     @Autowired
     private CacheService cacheService;
-
-    /** @Lazy: the account service ends sessions through this one (Reset User, unbind). */
-    @Autowired
-    @Lazy
-    private UserAccountService accountService;
 
     @Override
     public String currentSessionId() {
@@ -83,20 +76,6 @@ public class UserSessionServiceImpl implements UserSessionService {
         return afterCommit(() -> {
             this.markCredentialsChanged(accountId);
             return sessionStore.revokeAccount(accountId, keepSessionId, reason);
-        });
-    }
-
-    @Override
-    @Deprecated
-    public int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason) {
-        if (profileId == null) {
-            return 0;
-        }
-        java.util.List<Long> accountIds = accountService.listAccountIdsOf(profileId);
-        accountIds.forEach(this::markCredentialsChanged);
-        return afterCommit(() -> {
-            accountIds.forEach(this::markCredentialsChanged);
-            return sessionStore.revokeAccounts(accountIds, keepSessionId, reason);
         });
     }
 

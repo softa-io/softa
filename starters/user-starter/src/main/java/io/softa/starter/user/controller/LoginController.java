@@ -58,7 +58,7 @@ public class LoginController {
     @Autowired
     private UserInvitationService invitationService;
 
-    /** Builds the session payload once a membership is chosen. */
+    /** Builds the session payload once an account is chosen. */
     @Autowired
     private AccountInfoService accountInfoService;
 
@@ -143,8 +143,8 @@ public class LoginController {
 
 
     /**
-     * Login by identifier (login email or login mobile) and password
-     * Set cookie with session id
+     * Sign in to one tenant's account with its user name and password. The tenant code says whose
+     * user name it is.
      */
     @PostMapping("/loginByPassword")
     @SwitchUser(SystemUser.REGISTERED_USER)
@@ -236,14 +236,14 @@ public class LoginController {
     @Operation(summary = "List the accounts the sign-in token's mobile or email opens")
     @PostMapping("/listTenants")
     @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<List<MembershipOption>> listTenants(@RequestBody @Valid AuthTokenDTO dto) {
+    public ApiResponse<List<AccountOption>> listTenants(@RequestBody @Valid AuthTokenDTO dto) {
         return ApiResponse.success(loginService.listTenants(dto.getAuthToken()));
     }
 
     /**
      * Enter one company, issuing the session.
      *
-     * <p>The service verifies the membership really belongs to this person before returning its
+     * <p>The service verifies the account really belongs to this person before returning its
      * account id — naming someone else's would otherwise mint a session in a company the caller
      * is not a member of.
      */
@@ -266,7 +266,7 @@ public class LoginController {
     @Operation(summary = "List the tenants the signed-in session can switch to")
     @GetMapping("/myTenants")
     @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<List<MembershipOption>> myTenants(HttpServletRequest request) {
+    public ApiResponse<List<AccountOption>> myTenants(HttpServletRequest request) {
         return ApiResponse.success(loginService.myTenants(this.sessionOf(request, this.sessionIdOf(request))));
     }
 
@@ -281,7 +281,7 @@ public class LoginController {
     @Operation(summary = "Verify that code; the session may then switch for as long as the sign-in lasts")
     @PostMapping("/verifySwitchCode")
     @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<List<MembershipOption>> verifySwitchCode(@RequestBody @Valid SwitchCodeDTO dto,
+    public ApiResponse<List<AccountOption>> verifySwitchCode(@RequestBody @Valid SwitchCodeDTO dto,
             HttpServletRequest request) {
         String sessionId = this.sessionIdOf(request);
         return ApiResponse.success(loginService.verifySwitchCode(sessionId, this.sessionOf(request, sessionId),

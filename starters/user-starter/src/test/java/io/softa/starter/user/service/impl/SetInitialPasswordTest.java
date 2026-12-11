@@ -161,7 +161,7 @@ class SetInitialPasswordTest {
         assertThat(sms.getValue().getTemplateVariables().toString()).doesNotContain(result.initialPassword());
 
         ArgumentCaptor<UserSecurityLog> row = ArgumentCaptor.forClass(UserSecurityLog.class);
-        verify(securityLog).entry(eq(SecurityAction.INITIAL_PASSWORD_SET), any(), eq(account), any());
+        verify(securityLog).entry(eq(SecurityAction.INITIAL_PASSWORD_SET), any(), eq(account));
         verify(securityLog).record(row.capture());
         assertThat(row.getValue().getReminderChannels()).isEqualTo("sms,email");
         assertThat(row.getValue().getReminderResult()).isEqualTo("sms:sent,email:sent");

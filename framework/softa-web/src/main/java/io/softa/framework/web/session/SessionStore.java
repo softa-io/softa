@@ -1,7 +1,6 @@
 package io.softa.framework.web.session;
 
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -258,20 +257,5 @@ public class SessionStore {
             }
         }
         return revoked;
-    }
-
-    /**
-     * Remove every session of several accounts — typically all accounts of one person — except
-     * {@code keepSessionId} when given.
-     *
-     * @return how many live sessions were removed
-     */
-    public int revokeAccounts(Collection<Long> accountIds, String keepSessionId, SessionRevokeReason reason) {
-        if (accountIds == null) {
-            return 0;
-        }
-        return accountIds.stream().filter(Objects::nonNull).distinct()
-                .mapToInt(accountId -> this.revokeAccount(accountId, keepSessionId, reason))
-                .sum();
     }
 }

@@ -68,15 +68,15 @@ public class UserInvitation extends AuditableModel {
     private String mobile;
 
     @Field(description = "Why the token was issued: INVITE (onboarding) / PASSWORD_RESET "
-            + "(self-service) / REINVITE (the membership was bound to the wrong person)")
+            + "(self-service) / REINVITE (the account was bound to the wrong person)")
     private InvitationPurpose purpose;
 
     @Field(length = 500,
-            description = "Why the membership was unbound, required for REINVITE and null "
+            description = "Why the account was unbound, required for REINVITE and null "
                     + "otherwise. Kept on the invitation rather than only in the audit log because "
-                    + "unbinding detaches a person from a membership that keeps its roles: the row "
+                    + "unbinding detaches a person from an account that keeps its roles: the row "
                     + "that caused it has to carry the account of why, where anyone reviewing the "
-                    + "membership will actually see it")
+                    + "account will actually see it")
     private String reason;
 
     @Field(length = 64, copyable = false,

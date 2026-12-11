@@ -62,7 +62,7 @@ class ContactSyncTest {
 
         assertThat(account.getEmail()).isEqualTo("new@acme.com");
         verify(messageService).sendMail(any(SendMailDTO.class));
-        verify(securityLog).entry(eq(SecurityAction.ENTERPRISE_EMAIL_CHANGED), any(), eq(account), any());
+        verify(securityLog).entry(eq(SecurityAction.ENTERPRISE_EMAIL_CHANGED), any(), eq(account));
     }
 
     @Test

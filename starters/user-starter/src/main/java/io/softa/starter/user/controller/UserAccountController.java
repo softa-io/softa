@@ -69,7 +69,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
     private static final String INITIAL_PASSWORD_FIELD = "initialPassword";
-    /** {@link UserAccount#getConsultant()} — set when the platform mints the membership, never by a
+    /** {@link UserAccount#getConsultant()} — set when the platform mints the account, never by a
      *  write that arrives here. See {@link #dropConsultantFlag}. */
     private static final String CONSULTANT_FIELD = "consultant";
     /** {@link UserAccount#getConsultantId()} — the platform's, like the flag. */
@@ -101,11 +101,11 @@ public class UserAccountController extends EntityController<UserAccountService, 
 
     /**
      * Create a UserAccount from the standard create form. Routes through
-     * {@link #inviteFromRow} so the account is provisioned as INVITED and paired with a UserProfile
-     * (a bare generic create would leave it profile-less → login fails). Spring routes here over the
-     * templated {@code /{modelName}/createOne} (literal path is more specific).
+     * {@link #inviteFromRow}, so the account is made the way every account is — its names checked
+     * against the tenant's, a leaver's closed account reopened rather than doubled. Spring routes
+     * here over the templated {@code /{modelName}/createOne} (literal path is more specific).
      */
-    @Operation(summary = "Create a UserAccount — provisions an INVITED account paired with a UserProfile")
+    @Operation(summary = "Create a UserAccount through account provisioning")
     @PostMapping("/createOne")
     @DataMask
     @Transactional
@@ -113,7 +113,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success(inviteFromRow(row));
     }
 
-    @Operation(summary = "Create a UserAccount and fetch — provisions an INVITED account paired with a UserProfile")
+    @Operation(summary = "Create a UserAccount through account provisioning, and fetch it")
     @PostMapping("/createOneAndFetch")
     @DataMask
     @Transactional
@@ -121,7 +121,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success(fetchRef(inviteFromRow(row)));
     }
 
-    @Operation(summary = "Create UserAccounts — each provisioned as an INVITED account paired with a UserProfile")
+    @Operation(summary = "Create UserAccounts, each through account provisioning")
     @PostMapping("/createList")
     @Transactional
     public ApiResponse<List<Long>> createList(@RequestBody List<Map<String, Object>> rows) {
@@ -129,7 +129,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success(rows.stream().map(this::inviteFromRow).toList());
     }
 
-    @Operation(summary = "Create UserAccounts and fetch — each provisioned as an INVITED account paired with a UserProfile")
+    @Operation(summary = "Create UserAccounts, each through account provisioning, and fetch them")
     @PostMapping("/createListAndFetch")
     @DataMask
     @Transactional
@@ -294,9 +294,9 @@ public class UserAccountController extends EntityController<UserAccountService, 
         List<String> fields = getByIdParams.getFields();
         return ApiResponse.success(rosterScope.call(() -> {
             // Roster membership first, for EVERYONE — the same bounds the list reads apply, consultant
-            // memberships excluded. This used to ask only for the super-admin; an ordinary tenant admin
+            // accounts excluded. This used to ask only for the super-admin; an ordinary tenant admin
             // skipped it and read the row straight through the ORM's tenant filter, which a consultant's
-            // membership in that tenant passes. So the User Accounts page said the row did not exist
+            // account in that tenant passes. So the User Accounts page said the row did not exist
             // while getById handed over its name and contacts to anyone holding the id — and the audit
             // panel prints that id beside every change the consultant makes. Same answer as a
             // nonexistent record, so the check confirms nothing about ids it hides.
@@ -327,7 +327,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     // Shadowed here one by one, and pinned by UserAccountShadowsGenericEndpointsTest so a generic
     // endpoint added to ModelController later fails a test instead of quietly reopening the gap.
     // The four copy endpoints are not shadowed: UserAccount is copyable = false, so the framework
-    // refuses them before any row is read — a membership is not a thing to duplicate.
+    // refuses them before any row is read — an account is not a thing to duplicate.
 
     @Operation(summary = "Get UserAccounts by IDs — roster-scoped; ids outside the roster are dropped, not refused")
     @PostMapping("/getByIds")
@@ -425,8 +425,9 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notNull(values, "The updated data cannot be empty!");
         Assert.notTrue(values.containsKey(ROLES_FIELD),
                 "Roles are assigned per account, not by filter.");
-        // Contacts are login identifiers, each moved with its own account's person (see
-        // updateKeepingJoinedContacts) — and one value written to many rows could only collide.
+        // An email and a mobile each name one account of the tenant, and a joined account's are
+        // changed through its own flows (see updateKeepingJoinedContacts) — one value written to
+        // many rows could only collide.
         Assert.notTrue(values.containsKey("email") || values.containsKey("mobile"),
                 "Work email and mobile are changed per account, not by filter.");
         refuseStatus(values);
@@ -682,10 +683,10 @@ public class UserAccountController extends EntityController<UserAccountService, 
     /**
      * Strip the consultant flag from an inbound write.
      *
-     * <p>The flag is set exactly once, when the platform mints a consultant's membership, and every
+     * <p>The flag is set exactly once, when the platform mints a consultant's account, and every
      * roster read hides rows that carry it. Accepting it from a tenant-side write would let one call
      * turn an employee into a hidden row nobody in the tenant can find again, or — on a row the caller
-     * should not have reached — turn a consultant's membership into a visible employment they can
+     * should not have reached — turn a consultant's account into a visible employment they can
      * then freeze and re-role. Silently dropped rather than refused, like the derived lock: a form
      * that round-trips the row as it read it must not fail for carrying a field it never edited.
      */
@@ -800,7 +801,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     // Lock / Unlock are gone. A manual lock and the automatic password lockout were two
     // mechanisms for two different things wearing one name: the lockout reacts to guessing, lives
     // on the credential and expires by itself, while freezing is an administrator's decision about
-    // a membership that only an administrator lifts.
+    // an account that only an administrator lifts.
     @Operation(summary = "Freeze a user account — suspends access until an administrator lifts it")
     @PostMapping("/freezeAccount")
     public ApiResponse<Void> freezeAccount(@RequestParam @NotNull Long id,
@@ -850,7 +851,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     @Operation(summary = "The work contacts this account's employee record holds — what Reset User "
-            + "and Unbind & Re-invite will carry onto the membership")
+            + "and Unbind & Re-invite will carry onto the account")
     @GetMapping("/archiveWorkContacts")
     public ApiResponse<WorkContacts> archiveWorkContacts(@RequestParam @NotNull Long id) {
         // Read under the same admission as the operations that consume it: a caller who may reset
@@ -861,8 +862,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 () -> service.archiveContactsForAccount(id)));
     }
 
-    @Operation(summary = "Reset a membership's work contacts — keeps the person, their password "
-            + "and their roles; moves the login identifier with the contact and notifies the old address")
+    @Operation(summary = "Reset User: a joined account's mobile becomes the personal mobile on its "
+            + "employee record — signs out its devices and notifies the old number")
     @PostMapping("/resetWorkContacts")
     public ApiResponse<Void> resetWorkContacts(@RequestParam @NotNull Long id,
             @RequestBody @Valid ResetWorkContactsDTO dto) {
@@ -870,14 +871,14 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "Unbind a membership from the wrong person, correct the work contacts "
-            + "and re-invite it — invalidates any link the wrong person still holds")
+    @Operation(summary = "An account the wrong person joined: sign them out, take the mobile and "
+            + "email from the employee record and invite again — invalidates any link still out")
     @PostMapping("/unbindAndReinvite")
     public ApiResponse<Void> unbindAndReinvite(@RequestParam @NotNull Long id,
             @RequestBody @Valid UnbindAndReinviteDTO dto) {
-        // Not validateNotSelf-guarded like Freeze / Unfreeze: unbinding your OWN membership detaches
-        // you from it, which is a foot-gun rather than a privilege escalation — and an admin who
-        // was themselves bound to the wrong membership is exactly who needs this.
+        // Not validateNotSelf-guarded like Freeze / Unfreeze: unbinding your OWN account signs you
+        // out of it, which is a foot-gun rather than a privilege escalation — and an admin who
+        // themselves joined the wrong account is exactly who needs this.
         Long currentUserId = ContextHolder.getContext() == null ? null
                 : ContextHolder.getContext().getUserId();
         onOwnRosterAccount(id, () -> invitationService.unbindAndReinvite(
@@ -974,13 +975,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * A tenant may suspend a consultant's membership. It may not otherwise administer it.
+     * A tenant may suspend a consultant's account. It may not otherwise administer it.
      *
      * <p>Consultants are on the roster so the customer can say no to one without calling the
      * platform — that is a veto, not ownership. Everything else this controller offers would be the
      * tenant editing a row the platform minted, dated and will revoke: re-roling it decides nothing
-     * (a consultant's reach comes from the subscription), re-addressing it changes a PLATFORM login
-     * identifier, and deleting it destroys the actor the tenant's own audit log points at.
+     * (a consultant's reach comes from the subscription), re-addressing it changes the mobile and email the
+     * platform keeps on the consultant's profile, and deleting it destroys the actor the tenant's own audit log points at.
      *
      * <p>Refused rather than silently ignored, unlike the consultant FLAG on an inbound payload: a
      * form that round-trips a row it read must not fail for carrying a field it never edited, but an
@@ -992,7 +993,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private void refuseTenantSideConsultantWrite(List<Map<String, Object>> rows) {
         // No platform exemption, because there is nothing here for one to exempt. A consultant's
-        // membership holds no role rows and lives in the customer's tenant, so it is outside the
+        // account holds no role rows and lives in the customer's tenant, so it is outside the
         // super-admin's roster (UserRosterScope#scopeToAdminAccounts) and onRosterAccounts has
         // already refused it with "User not found." above. An exemption written here read as a
         // supported platform path and was never reachable; a future screen that needs one has to
@@ -1015,7 +1016,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * <p>The annotation is there so the platform super-admin can act on a roster row that sits in
      * another company, but it waives the ORM's tenant filter for EVERY caller: the service loads
      * the row by id with no tenant clause, so a tenant HR holding the grant could post another
-     * tenant's account id and reopen, re-address or unbind that membership. {@link
+     * tenant's account id and reopen, re-address or unbind that account. {@link
      * #onRosterAccounts} bounds only the super-admin (to the roster); this bounds everyone else to
      * their own tenant, by loading the row first and comparing its tenant to the caller's. The
      * refusal is the same "User not found." a nonexistent id gets, so the check does not confirm
@@ -1116,12 +1117,11 @@ public class UserAccountController extends EntityController<UserAccountService, 
                     .orElseThrow(() -> new BusinessException(ResponseCode.USER_NOT_FOUND,
                             "Current user account not found for update."));
 
-            // Only the display name is the person's to edit here. The work email and mobile are
-            // owned by the employee record and read-only on the account; a change to the login
-            // contact goes through the verified flow on UserProfile. Copying them from the request
+            // Only the display name is the holder's to edit here. The mobile and the email change
+            // through the verified flows (/me/mobile/…, /me/email/…). Copying them from the request
             // would let any signed-in person, with no verification code and no per-tenant
-            // uniqueness check, redirect where this membership's invitations and notices are
-            // delivered — and collide with uk_user_account_tenant_email on the way.
+            // uniqueness check, redirect where this account's codes and notices are delivered —
+            // and collide with uk_user_account_tenant_email on the way.
             existingAccount.setNickname(myAccountDTO.getNickname());
 
             boolean success = this.onMyOwnAccount(() -> service.updateOne(existingAccount));

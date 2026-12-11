@@ -13,7 +13,7 @@ public class LambdaUtils {
 
     /**
      * Get the attribute name corresponding to the lambda expression,
-     * such as extracting the string 'name' from UserProfile::getName().
+     * such as extracting the string 'nickname' from UserAccount::getNickname().
      *
      * @param lambdaMethod lambda expression
      * @return attribute name string

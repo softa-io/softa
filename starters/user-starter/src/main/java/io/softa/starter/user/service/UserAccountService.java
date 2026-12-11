@@ -19,46 +19,6 @@ import io.softa.starter.user.dto.InitialPasswordResult;
 public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
-     * Every membership belonging to one person, across all tenants.
-     *
-     * <p>{@code @CrossTenant} by nature: it is asked after authenticating but before a company is
-     * chosen, so there is no tenant context to scope it to — that is the whole point of the call.
-     *
-     * <p>Off-boarded memberships are excluded: a former employee must not see their previous
-     * company in the picker.
-     */
-    List<UserAccount> listMembershipsOf(Long profileId);
-
-    /**
-     * The one company this person has joined (Active / Frozen / Locked), or empty when they have
-     * joined several or none. Names whom a platform message about the person — a sign-in code, a
-     * password reset — is filed under and counted against: with two companies it is neither one's.
-     */
-    Optional<Long> soleJoinedTenantOf(Long profileId);
-
-    /**
-     * Get user by email
-     *
-     * @param email email
-     * @return UserAccount
-     */
-    Optional<UserAccount> getUserByEmail(String email);
-
-    /**
-     * Every account of this person, in every tenant and every status — Deactivated included. For
-     * reaching everything that hangs off the person's accounts (sessions, push devices), not for
-     * deciding where they may go.
-     */
-    List<Long> listAccountIdsOf(Long profileId);
-
-    /**
-     * The people whose JOINED accounts (Active / Frozen; Locked is derived and stored as Active) carry
-     * this enterprise email, in any tenant. Email login identifies the person this way: an email on a
-     * Pending, Invited or Deactivated account signs nobody in. Compared case-insensitively.
-     */
-    java.util.Set<Long> findJoinedProfilesByEmail(String email);
-
-    /**
      * Put a new mobile on one account and tell its tenant's records
      * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}). For a joined account whose
      * holder changed the number, or whose number HR reset — an account nobody has joined yet takes
@@ -84,14 +44,6 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * consultant accounts are left out: those are one identity and change together without asking.
      */
     List<UserAccount> listJoinedElsewhere(UserAccount account, String identifier);
-
-    /**
-     * Get user by mobile
-     *
-     * @param mobile mobile
-     * @return UserAccount
-     */
-    Optional<UserAccount> getUserByMobile(String mobile);
 
     /**
      * Make an account for somebody who registers themselves — today, a first sign-in through a
@@ -167,27 +119,12 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     
     /**
-     * This person's membership of one company, WHATEVER its status — deactivated included.
-     *
-     * <p>Distinct from {@link #listMembershipsOf}, which hides deactivated rows: those rows still
-     * occupy the {@code (tenantId, profileId)} unique slot, so a caller about to bind a person to a
-     * company has to see a closed prior membership that {@code listMembershipsOf} would not report.
-     * At most one row exists, since the slot is unique.
-     */
-    Optional<UserAccount> findMembershipInTenant(Long tenantId, Long profileId);
-
-    /**
      * Another account in the CURRENT company holding this work contact, if any.
      *
-     * <p>Scoped to one tenant because that is the scope of the rule: work contacts are unique per
-     * company ({@code uk_user_account_tenant_email}), not globally. One person working at two
-     * tenants legitimately carries the same work email in both, and the global form of this check
-     * is what used to make that impossible — refusing the second company's account, and then
-     * refusing to let HR edit or re-hire it.
-     *
-     * <p>What IS globally unique is the LOGIN identifier on {@code UserIdentity}, guarded separately
-     * (see {@code isIdentifierClaimable} and {@code assertContactNotShared}): a shared work contact
-     * simply never becomes a login route, rather than being banned.
+     * <p>Scoped to one tenant because that is the scope of the rule: an email and a mobile each
+     * name one account within a tenant ({@code uk_user_account_tenant_email} / {@code _mobile}), and
+     * nothing wider. The same email or number on an account of another tenant is another account —
+     * the same person's second tenant, or somebody else.
      *
      * @param contact work email or work mobile; null/blank finds nothing
      * @param exceptAccountId the account being written, excluded from the search; may be null
@@ -198,7 +135,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     Optional<UserAccount> findContactHolderInTenant(Long tenantId, String contact, Long exceptAccountId);
 
     /**
-     * The work contacts this membership's EMPLOYEE RECORD currently holds.
+     * The work contacts this account's EMPLOYEE RECORD currently holds.
      *
      * <p>The record is the single source of contact details, so the two operations that move them —
      * Reset User and Unbind &amp; Re-invite — read them from here rather than from their caller, and
@@ -219,24 +156,23 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     WorkContacts archiveWorkContacts(Long userId);
 
     /**
-     * {@link #archiveWorkContacts} with the personal mobile on the record and the current login
-     * mobile of the account's person: what the Reset User and Unbind &amp; Re-invite dialogs show.
+     * {@link #archiveWorkContacts} with the personal mobile on the record and the account's
+     * current mobile: what the Reset User and Unbind &amp; Re-invite dialogs show.
      */
     WorkContacts archiveContactsForAccount(Long userId);
 
     /**
      * The personal mobile on the employee record behind this account — what the invitation is sent
-     * to and what Reset User makes the person's login mobile. Null when there is no record or none.
+     * to and what Reset User makes the account's mobile. Null when there is no record or none.
      */
     String archivePersonalMobile(Long userId);
 
     /**
-     * The name a notice about this account greets its person by: the full name on the employee record
-     * behind the account, else the account's nickname, else the person's own full name. Empty when none
-     * is known, never null.
+     * The name a notice about this account greets its holder by: the full name on the employee record
+     * behind the account, else the account's nickname. Empty when neither is known, never null.
      *
      * <p>The record comes first because it is the name the company keeps current, and the nickname is
-     * not: a membership reopened for a re-hire or an unbind loses its nickname, and joining again does
+     * not: an account reopened for a re-hire or an unbind loses its nickname, and joining again does
      * not give it one back.
      */
     String noticeNameOf(UserAccount account);
@@ -347,24 +283,24 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     InitialPasswordResult setInitialPassword(Long accountId);
 
     /**
-     * Suspend a membership: the person keeps their credentials, this company keeps their record,
-     * and they cannot get in until it is lifted.
+     * Suspend an account: it keeps its password, its roles and its record, and nobody gets in
+     * until the suspension is lifted.
      *
      * <p>Replaces Lock: a MANUAL lock and the automatic password lockout were two mechanisms
      * for two different things wearing one name. The lockout is a reaction to guessing, lives on
      * the credential, and expires by itself; freezing is an administrator's decision about this
-     * membership, and only an administrator lifts it.
+     * account, and only an administrator lifts it.
      *
      * <p>Freezing a LOCKED account clears the password lock on the way through. Otherwise lifting
      * the freeze would hand back an account the lockout still refuses, and the administrator who
      * lifted it has no way to see why.
      *
-     * <p>Idempotent: freezing an already-frozen membership changes nothing.
+     * <p>Idempotent: freezing an already-frozen account changes nothing.
      */
     void freezeAccount(Long userId, String reason);
 
     /**
-     * Lift a suspension, returning the membership to ACTIVE.
+     * Lift a suspension, returning the account to ACTIVE.
      *
      * <p>Only from FROZEN. Refusing on anything else is deliberate: silently "unfreezing" an
      * INVITED or DEACTIVATED account would drag it into a state its own flow never reaches.

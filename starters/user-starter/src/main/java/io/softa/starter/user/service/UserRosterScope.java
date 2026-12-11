@@ -93,7 +93,7 @@ public class UserRosterScope {
     }
 
     /**
-     * Exclude consultant memberships from a read.
+     * Exclude consultant accounts from a read.
      *
      * <p><b>Consultants are visible on the account roster</b>, and deliberately so: the customer may
      * suspend one without going through the platform, which they cannot do to a row they cannot see.
@@ -105,7 +105,7 @@ public class UserRosterScope {
      * an administrator to configure something that decides nothing. The screens that pick PEOPLE TO
      * CONFIGURE apply this; the screens that LIST THE ROSTER do not.
      *
-     * <p>Matches rows where the flag is false OR unset: every membership that existed before
+     * <p>Matches rows where the flag is false OR unset: every account that existed before
      * consultants did carries null there, and a bare {@code eq(false)} would hide the entire
      * existing roster.
      */

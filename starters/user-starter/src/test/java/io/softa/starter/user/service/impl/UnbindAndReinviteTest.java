@@ -22,7 +22,6 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.service.UserSessionService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
 
 import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,15 +40,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Unbind & Re-invite — the remedy when a membership was bound to the WRONG person.
+ * Unbind & Re-invite — the remedy when the WRONG person joined an account.
  *
  * <p>Three of these are security properties rather than behaviour:
  *
  * <ul>
- *   <li>the OLD person's login identifiers are released, or the wrong person keeps a working route
- *       into an address this company is about to hand to someone else;</li>
+ *   <li>the account's password and sessions go, and its mobile and email become the record's, or
+ *       the wrong person keeps a working route into the account;</li>
  *   <li>the detach is written with the overload that KEEPS nulls — the default one drops them, so
- *       the membership would stay attached and the call would report success;</li>
+ *       the account would stay attached and the call would report success;</li>
  *   <li>outstanding tokens are revoked, so the link the wrong person holds stops working.</li>
  * </ul>
  *
@@ -176,7 +175,7 @@ class UnbindAndReinviteTest {
         verify(sessions).revokeAccount(ACCOUNT, SessionRevokeReason.UNBOUND);
         // The password was the previous holder's: whoever joins next starts without it.
         verify(credentials()).clearPassword(ACCOUNT);
-        verify(invitationSecurityLog).entry(eq(SecurityAction.UNBIND_AND_REINVITE), any(), any(), any());
+        verify(invitationSecurityLog).entry(eq(SecurityAction.UNBIND_AND_REINVITE), any(), any());
     }
 
     @Test
@@ -226,7 +225,7 @@ class UnbindAndReinviteTest {
 
         assertThat(outstanding.getStatus()).isEqualTo(InvitationStatus.REVOKED);
         assertThat(issued[0].getPurpose()).isEqualTo(InvitationPurpose.REINVITE);
-        // The reason rides on the invitation, where a later review of the membership will see it.
+        // The reason rides on the invitation, where a later review of the account will see it.
         assertThat(issued[0].getReason()).isEqualTo("Wrong hire");
         assertThat(issued[0].getEmail()).isEqualTo("right@acme.com");
     }
@@ -250,7 +249,7 @@ class UnbindAndReinviteTest {
     @Test
     void pendingAndDeactivated_areOutOfScope_perTheStatusMatrix() {
         // Pending: nobody accepted, so there is nothing to unbind — fix the contact and Send.
-        // Deactivated: the membership is closed; bringing it back is a re-hire.
+        // Deactivated: the account is closed; bringing it back is a re-hire.
         for (AccountStatus status : List.of(AccountStatus.PENDING, AccountStatus.DEACTIVATED)) {
             given(status);
             assertThatThrownBy(() -> invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR))
@@ -265,7 +264,7 @@ class UnbindAndReinviteTest {
         UserAccount other = new UserAccount();
         other.setId(999L);
         // Scoped to THIS company — see ResetWorkContactsTest for why the global form had to go.
-        // The record now names the address, and another membership here already holds it.
+        // The record now names the address, and another account here already holds it.
         when(accountService.archiveWorkContacts(ACCOUNT))
                 .thenReturn(new WorkContacts("taken@acme.com", null));
         when(accountService.findContactHolderInTenant("taken@acme.com", ACCOUNT))
@@ -275,7 +274,7 @@ class UnbindAndReinviteTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("This work email is already used by another user.");
 
-        // Refused BEFORE the unbind: otherwise the membership is detached and the call still fails.
+        // Refused BEFORE the unbind: otherwise the account is detached and the call still fails.
     }
 
     @Test

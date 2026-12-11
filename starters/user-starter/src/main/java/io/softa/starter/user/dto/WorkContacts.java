@@ -11,10 +11,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *
  * @param email          the record's work email, or null when it has none
  * @param mobile         the record's work mobile, or null when it has none
- * @param personalMobile the record's personal mobile — what Reset User makes the login mobile and
+ * @param personalMobile the record's personal mobile — what Reset User makes the account's mobile and
  *                       Unbind &amp; Re-invite invites on; null when not asked for or none
- * @param loginMobile    the login mobile of the person the account belongs to now; null when not
- *                       asked for, or nobody is bound yet
+ * @param loginMobile    the mobile the account is signed in to with now; null when not asked
+ *                       for, or the account has none
  */
 @Schema(description = "The work contacts held by an account's employee record")
 public record WorkContacts(String email, String mobile, String personalMobile, String loginMobile) {
@@ -29,7 +29,7 @@ public record WorkContacts(String email, String mobile, String personalMobile, S
         return new WorkContacts(null, null);
     }
 
-    /** The same work contacts, with the personal and login mobile alongside. */
+    /** The same work contacts, with the record's personal mobile and the account's own alongside. */
     public WorkContacts withMobiles(String personalMobile, String loginMobile) {
         return new WorkContacts(email, mobile, personalMobile, loginMobile);
     }
