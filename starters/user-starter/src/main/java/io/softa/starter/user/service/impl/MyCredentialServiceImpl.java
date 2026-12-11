@@ -205,7 +205,11 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     }
 
     private void sendCurrentMobileCodeAsSelf() {
-        this.sendCode(this.loginMobileOf(this.currentIdentity()));
+        String mobile = this.loginMobileOf(this.currentIdentity());
+        // Said instead of sending into a country nothing routes to: the screen then offers the
+        // password, or tells the person this cannot be done with a code.
+        SmsCodeRoute.require(messageService, mobile);
+        this.sendCode(mobile);
     }
 
     private String verifyCodeForPasswordAsSelf(String code) {
@@ -260,10 +264,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             // Said before the code is sent, and before the number counts toward the day's probes: a
             // number this platform cannot text would leave the person waiting for a code that never
             // comes. Nothing about any account is in the answer — only the routing.
-            if (!messageService.canSendSms(mobile)) {
-                throw new BusinessException("Verification codes cannot be texted to +{0} numbers yet.",
-                        PhoneUtils.split(mobile).map(PhoneUtils.Parts::countryCode).orElse(""));
-            }
+            SmsCodeRoute.require(messageService, mobile);
             this.countNewMobile(account.getProfileId(), mobile);
             this.refuseUnusable(this.identityOf(account), mobile);
             this.sendCode(mobile);

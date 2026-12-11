@@ -932,7 +932,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                 membership.getNickname(),
                 ContactMasking.email(membership.getEmail()),
                 mobile.masked(), mobile.dialCode(), mobile.countryName(),
-                invitation.getPurpose() == InvitationPurpose.REINVITE);
+                invitation.getPurpose() == InvitationPurpose.REINVITE,
+                SmsCodeRoute.reaches(messageService, membership.getMobile()));
     }
 
     /** Whether this join link was accepted, and by this very person: their own second tap. */

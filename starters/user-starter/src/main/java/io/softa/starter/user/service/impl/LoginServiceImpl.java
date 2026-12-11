@@ -310,6 +310,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     @Override
     public void sendMobileCode(String mobile) {
         String number = LoginIdentifiers.normalize(mobile);
+        // The country only, before the send is counted and before anyone is looked up — so it is
+        // the same answer for anybody's number and nobody's.
+        SmsCodeRoute.require(messageService, number);
         String code = this.issueCode(number);
         withoutSayingWhy(() -> this.findLinked(mobile).ifPresent(identity ->
                 this.textCode(number, code, this.companyOf(identity))));
@@ -807,6 +810,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         // deliver*, not send*: the invitee has no identity yet — that is what joining is — so the
         // linked check the public entry points carry would silently skip every first-time joiner.
         if ("mobile".equalsIgnoreCase(channel)) {
+            // The landing check already withheld this channel (JoinEntry.mobileReachable); this is
+            // for a request sent anyway.
+            SmsCodeRoute.require(messageService, address);
             this.deliverMobileCode(address, tenantId);
         } else {
             this.deliverEmailCode(address, tenantId, invited.map(accountService::noticeNameOf).orElse(""));

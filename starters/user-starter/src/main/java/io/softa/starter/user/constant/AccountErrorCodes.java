@@ -68,6 +68,11 @@ public final class AccountErrorCodes {
     public static final String INVITATION_PENDING = "INVITATION_PENDING";
     /** A consultant whose authorizations have all ended: the platform, not a company, can extend them. */
     public static final String CONSULTANT_NO_ACCESS = "CONSULTANT_NO_ACCESS";
+    /**
+     * No SMS route serves the number's country, so a verification code cannot be texted to it;
+     * {@code dialCode} comes with it. Decided from the country alone, before anyone is looked up.
+     */
+    public static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
     /** The single-use sign-in token expired or was already used. */
     public static final String AUTH_TOKEN_EXPIRED = "AUTH_TOKEN_EXPIRED";
 

@@ -74,6 +74,8 @@ class UnknownIdentifierIsIndistinguishableTest {
         ReflectionTestUtils.setField(loginService, "sessionService", mock(UserSessionService.class));
         ReflectionTestUtils.setField(loginService, "profileService", profileService);
         when(accountService.listAccountIdsOf(PROFILE)).thenReturn(List.of(100L));
+        // Every country is routed unless a case says otherwise.
+        when(messageService.canSendSms(anyString())).thenReturn(true);
     }
 
     @AfterEach
@@ -220,6 +222,32 @@ class UnknownIdentifierIsIndistinguishableTest {
         assertThat(real).isNull();
         assertThat(madeUp).isNull();
         verify(messageService).sendSms(any(SendSmsDTO.class));
+    }
+
+    @Test
+    void aCountryWithNoSmsRoute_isRefusedTheSameForAnybodysNumberAndNobodys() {
+        // Said, because it is about the country and nothing else: asked before the send is counted
+        // and before anyone is looked up, so a real number and a made-up one cannot be told apart.
+        when(messageService.canSendSms(anyString())).thenReturn(false);
+
+        somebodyHolds("+60123456789");
+        Throwable real = catchThrowable(() -> loginService.sendMobileCode("+60123456789"));
+        Throwable madeUp = catchThrowable(() -> loginService.sendMobileCode("+60123450000"));
+
+        sameAnswer(real, madeUp);
+        assertThat(((BusinessException) real).getErrorCode()).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE);
+        assertThat(((BusinessException) real).getErrorDetails()).containsEntry("dialCode", "60");
+        verifyNoInteractions(codeGuard, identityService);
+        verify(messageService, never()).sendSms(any(SendSmsDTO.class));
+    }
+
+    @Test
+    void aValueThatIsNotANumber_isLeftToTheStepItself() {
+        // Not this check's to refuse: nothing is asked about a route for it.
+        nobodyHolds();
+
+        assertThatCode(() -> loginService.sendMobileCode("12345")).doesNotThrowAnyException();
+        verify(messageService, never()).canSendSms(anyString());
     }
 
     @Test

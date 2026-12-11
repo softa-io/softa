@@ -221,6 +221,8 @@ then choose which membership to enter.
 
 A code send answers the same whether or not the identifier is anybody's. The send limits (one per minute, ten a day per identifier) are the exception that is said — "Too many requests. Try again later." — because they are spent before the lookup, for every identifier alike.
 
+A code is not texted into a country no SMS route serves: `sendMobileCode`, the mobile channel of `sendJoinCode`, `/me/password/sendCode` and `/me/mobile/checkNew` refuse with `errorCode = SMS_UNAVAILABLE` and `dialCode` in the error details, so the screen can offer another way (the email code, the password) instead of leaving the person waiting. It is decided from the number's country alone, before the send is counted and before anyone is looked up, so it is the same answer for anybody's number and nobody's. `joinEntry` carries `mobileReachable` for the same reason: the join page only sees the mobile masked, so it withholds "text me a code" up front. Screens can mark the countries ahead of time from `GET /SmsProviderRegion/listSupportedRegions` (message-starter).
+
 `UserAccountController` (`/UserAccount/*`) — the generic CRUD endpoints are all
 **shadowed** here so the roster scope applies to by-id reads and writes as well as
 to lists, plus:

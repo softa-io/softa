@@ -17,10 +17,14 @@ package io.softa.starter.user.dto;
  * @param maskedMobile masked work mobile, or null when the invitation had none
  * @param rebind       whether this is an Unbind &amp; Re-invite link: the membership already exists, so
  *                     the flow is verify → set the login password → done, with no confirm-join step
+ * @param mobileReachable whether a code can be texted to the invitation's mobile now: false when it
+ *                     has none, or its country has no SMS route — the page then offers no "text me a
+ *                     code", since the number is masked there and the person could not tell why
+ *                     nothing arrives
  */
 public record JoinEntry(boolean usable, Reason reason, String companyName, String employeeName,
                         String maskedEmail, String maskedMobile, String dialCode, String countryName,
-                        boolean rebind) {
+                        boolean rebind, boolean mobileReachable) {
 
     /** Why a link cannot be used. The first four all render as "this link has expired". */
     public enum Reason {
@@ -37,12 +41,7 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
     }
 
     public static JoinEntry rejected(Reason reason) {
-        return new JoinEntry(false, reason, null, null, null, null, null, null, false);
-    }
-
-    public static JoinEntry usable(String companyName, String employeeName,
-            String maskedEmail, String maskedMobile) {
-        return usable(companyName, employeeName, maskedEmail, maskedMobile, null, null, false);
+        return new JoinEntry(false, reason, null, null, null, null, null, null, false, false);
     }
 
     /**
@@ -50,10 +49,12 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
      * @param dialCode     the mobile's country dial code, "+65"
      * @param countryName  that country's name, for the page to show beside it
      * @param rebind       an Unbind &amp; Re-invite link
+     * @param mobileReachable whether a code can be texted to that mobile now
      */
     public static JoinEntry usable(String companyName, String employeeName,
-            String maskedEmail, String maskedMobile, String dialCode, String countryName, boolean rebind) {
+            String maskedEmail, String maskedMobile, String dialCode, String countryName, boolean rebind,
+            boolean mobileReachable) {
         return new JoinEntry(true, Reason.NONE, companyName, employeeName, maskedEmail, maskedMobile,
-                dialCode, countryName, rebind);
+                dialCode, countryName, rebind, mobileReachable);
     }
 }

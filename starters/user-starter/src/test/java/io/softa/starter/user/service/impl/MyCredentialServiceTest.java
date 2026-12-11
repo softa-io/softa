@@ -167,6 +167,16 @@ class MyCredentialServiceTest {
     // ── password ────────────────────────────────────────────────────
 
     @Test
+    void aLoginMobileOfACountryNoSmsRouteServes_isToldSo_insteadOfWaitingForACode() {
+        when(messages.canSendSms(MOBILE)).thenReturn(false);
+
+        assertThatThrownBy(() -> signedIn(service::sendCurrentMobileCode))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
+        verify(codeGuard, never()).beforeSend(anyString());
+        verify(messages, never()).sendSms(any(SendSmsDTO.class));
+    }
+
+    @Test
     void theCodeGoesToTheLoginMobile_underTheSharedLimits() {
         signedIn(service::sendCurrentMobileCode);
 
@@ -340,7 +350,8 @@ class MyCredentialServiceTest {
         String ticket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
 
         assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, "+60 12-345 6789")))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("+60");
+                .isInstanceOf(BusinessException.class).hasMessageContaining("+60")
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
         verify(codeGuard, never()).beforeSend(anyString());
         assertThat(signedIn(() -> service.checkNewMobile(ticket, "+65 9876-5432"))).isNotBlank();
     }

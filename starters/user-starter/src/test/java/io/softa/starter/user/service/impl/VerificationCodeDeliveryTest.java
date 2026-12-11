@@ -46,6 +46,7 @@ class VerificationCodeDeliveryTest {
 
     VerificationCodeDeliveryTest() {
         ReflectionTestUtils.setField(loginService, "messageService", messageService);
+        when(messageService.canSendSms(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
         ReflectionTestUtils.setField(loginService, "consultantService",
                 mock(ConsultantService.class));
         ReflectionTestUtils.setField(loginService, "codeGuard", codeGuard);
