@@ -232,7 +232,7 @@ class UnbindAndReinviteTest {
     @Test
     void pendingAndDeactivated_areOutOfScope_perTheStatusMatrix() {
         // Pending: nobody accepted, so there is nothing to unbind — fix the contact and Send.
-        // Deactivated: the membership is closed; bringing it back is reviveMembership.
+        // Deactivated: the membership is closed; bringing it back is a re-hire.
         for (AccountStatus status : List.of(AccountStatus.PENDING, AccountStatus.DEACTIVATED)) {
             given(status);
             assertThatThrownBy(() -> invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR))

@@ -20,8 +20,6 @@ import io.softa.framework.orm.service.CompanyClock;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserProfile;
-import io.softa.starter.user.service.UserProfileService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -139,7 +137,6 @@ class ArchiveWorkContactsTest {
         // A membership reopened for a re-hire loses its nickname, and joining again gives none back.
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
-        account.setProfileId(7L);
         return account;
     }
 
@@ -153,16 +150,11 @@ class ArchiveWorkContactsTest {
     }
 
     @Test
-    void withNoRecord_theNicknameAndThenThePersonsNameStandIn() {
+    void withNoRecord_theNicknameStandsIn_andWithNeitherTheNoticeNamesNobody() {
         archiveRow(null);
         UserAccount account = reopenedMembership();
-        UserProfile profile = new UserProfile();
-        profile.setFullName("Ada L.");
-        UserProfileService profiles = mock(UserProfileService.class);
-        when(profiles.getById(7L)).thenReturn(Optional.of(profile));
-        ReflectionTestUtils.setField(accountService, "profileService", profiles);
 
-        assertThat(accountService.noticeNameOf(account)).isEqualTo("Ada L.");
+        assertThat(accountService.noticeNameOf(account)).isEmpty();
         account.setNickname("ada");
         assertThat(accountService.noticeNameOf(account)).isEqualTo("ada");
     }

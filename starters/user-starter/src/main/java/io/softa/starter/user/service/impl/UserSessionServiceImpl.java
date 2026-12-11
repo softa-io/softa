@@ -16,6 +16,8 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserSessionService;
+import java.util.Optional;
+import io.softa.framework.web.session.SessionRecord;
 
 /**
  * Ends sessions for the account flows. Inside a transaction the sessions are ended once it commits:
@@ -49,6 +51,20 @@ public class UserSessionServiceImpl implements UserSessionService {
             return null;
         }
         return SessionStore.sessionIdOf(attributes.getRequest());
+    }
+
+    @Override
+    public Optional<SessionRecord> currentSession() {
+        String sessionId = this.currentSessionId();
+        return sessionId == null ? Optional.empty() : sessionStore.peek(sessionId);
+    }
+
+    @Override
+    public void proveCurrent(String identifier) {
+        String sessionId = this.currentSessionId();
+        if (sessionId != null && identifier != null) {
+            sessionStore.prove(sessionId, identifier);
+        }
     }
 
     @Override

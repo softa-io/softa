@@ -48,17 +48,34 @@ class UserAccountClosedEmailTest {
         Map<String, Object> open = row("1", "bob@acme.com");
         Map<String, Object> deactivated = row("2", null);
 
-        ReflectionTestUtils.invokeMethod(controller, "showClosedEmail", new ArrayList<>(List.of(open, deactivated)));
+        ReflectionTestUtils.invokeMethod(controller, "showClosedContacts", new ArrayList<>(List.of(open, deactivated)));
 
         assertThat(deactivated.get("email")).isEqualTo("ada@acme.com");
         assertThat(open.get("email")).isEqualTo("bob@acme.com");
     }
 
     @Test
-    void aReadThatDidNotAskForTheEmail_isNotWidened() {
+    void aClosedRow_showsTheMobileItClosedWith_too() {
+        UserAccount closed = new UserAccount();
+        closed.setId(2L);
+        closed.setClosedMobile("+6591234567");
+        when(service.searchList(any(Filters.class))).thenReturn(List.of(closed));
+        Map<String, Object> deactivated = new HashMap<>();
+        deactivated.put("id", 2L);
+        deactivated.put("mobile", null);
+
+        ReflectionTestUtils.invokeMethod(controller, "showClosedContacts", new ArrayList<>(List.of(deactivated)));
+
+        assertThat(deactivated.get("mobile")).isEqualTo("+6591234567");
+        // Only what the read asked for: the email column was not in it.
+        assertThat(deactivated).doesNotContainKey("email");
+    }
+
+    @Test
+    void aReadThatAskedForNeither_isNotWidened() {
         Map<String, Object> noEmail = new HashMap<>(Map.of("id", 2L));
 
-        ReflectionTestUtils.invokeMethod(controller, "showClosedEmail", new ArrayList<>(List.of(noEmail)));
+        ReflectionTestUtils.invokeMethod(controller, "showClosedContacts", new ArrayList<>(List.of(noEmail)));
 
         assertThat(noEmail).doesNotContainKey("email");
         verify(service, never()).searchList(any(Filters.class));

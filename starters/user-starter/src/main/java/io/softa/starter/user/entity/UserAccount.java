@@ -57,6 +57,10 @@ import io.softa.starter.user.enums.UserLayoutDensity;
 // any more: it resolves a PERSON by UserIdentity.loginEmail, which carries its own unique index.
 @Index(indexName = "uk_user_account_tenant_email", fields = {"tenantId", "email"}, unique = true,
         message = "This email is already registered in this company.")
+@Index(indexName = "uk_user_account_tenant_mobile", fields = {"tenantId", "mobile"}, unique = true,
+        message = "This mobile number is already registered in this company.")
+@Index(indexName = "uk_user_account_tenant_username", fields = {"tenantId", "username"}, unique = true,
+        message = "This user name is already used in this company.")
 @Index(indexName = "uk_user_account_tenant_profile", fields = {"tenantId", "profileId"},
         unique = true, message = "This person already has an account in this company.")
 public class UserAccount extends AuditableModel {
@@ -107,8 +111,9 @@ public class UserAccount extends AuditableModel {
     private String nickname;
 
     /**
-     * The login identifier: the work email when there is one, else the mobile. An email is given the
-     * room the work email it comes from has (256), so a long address does not fail the account.
+     * The user name password sign-in takes, unique in the tenant; null for an account that signs in
+     * with verification codes only. What it means is the application's to say — an HR application
+     * writes the employee code. Kept when the account closes: it is still that record's.
      */
     @Field(length = 256)
     private String username;
@@ -118,14 +123,17 @@ public class UserAccount extends AuditableModel {
     // scanner never auto-DROPs, so rolling the binary back still finds its credentials. Dropping
     // them for real is a separate release step (user-02-drop-old-credential-columns.sql).
 
-    /** This company's enterprise email: the employee record's Work Email. Cleared when the account closes. */
+    /**
+     * The email a code is sent to, unique in the tenant; an HR application keeps it in step with the
+     * employee record's Work Email. Moved to {@code closedEmail} when the account closes.
+     */
     @Field(length = 256)
     private String email;
 
     /**
-     * The mobile the account list shows and searches: the invitation mobile until the person joins,
-     * their login mobile after (kept in step when it changes), and on a closed account the number it
-     * had when it closed.
+     * The mobile a code is sent to, unique in the tenant: where the invitation goes until the
+     * account is joined, its holder's to change after. Moved to {@code closedMobile} when the
+     * account closes.
      */
     @Field(widgetType = WidgetType.PHONE, pattern = PhoneUtils.E164, constraintMessage = PhoneUtils.E164_MESSAGE)
     private String mobile;

@@ -137,30 +137,25 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Provision a UserAccount create payload as an INVITED account paired with a UserProfile, rather
-     * than a bare row insert. A generic {@code createOne(UserAccount)} builds only the account and
-     * leaves it with no UserProfile — login's {@code getUserInfo} then throws "User profile not
-     * found" and the account can never sign in. Routing every HTTP create through
-     * {@link UserAccountService#registerInvitedUser} makes "create a user" mean "create an invited
-     * user (+ profile)"; an admin then sends the set-password mail via the Invite action
-     * (create/invite split, mirroring {@code AdminProvisioningService}).
+     * Create an account from a UserAccount create payload through
+     * {@link UserAccountService#registerInvitedUser}, rather than as a bare row insert: that is
+     * where a new account's rules live — Pending, no password, names unique in the tenant, a
+     * leaver's closed account reopened. An admin then sends the invitation with the Invite action,
+     * or sets an initial password.
      *
-     * <p>{@code email} / {@code mobile} / {@code nickname} are read from the row; username defaults
-     * to email‖mobile and status to INVITED (in {@code registerInvitedUser}). tenant_id is
-     * auto-stamped by that insert — for every caller, super-admin included — so a {@code tenantId} in
-     * the row is ignored: this endpoint creates a user in the caller's own tenant. Provisioning
-     * another tenant's first admin is a different operation with its own tenant argument
-     * ({@code AdminProvisioningService}). Only {@code policyId} is patched back, because
+     * <p>{@code username} / {@code email} / {@code mobile} / {@code nickname} are read from the row.
+     * tenant_id is auto-stamped by that insert — for every caller, super-admin included — so a
+     * {@code tenantId} in the row is ignored: this endpoint creates a user in the caller's own
+     * tenant. Provisioning another tenant's first admin is a different operation with its own tenant
+     * argument ({@code AdminProvisioningService}). Only {@code policyId} is patched back, because
      * {@code registerInvitedUser} does not take it.
      */
     private Long inviteFromRow(Map<String, Object> row) {
+        String username = StringUtils.trimToNull(Objects.toString(row.get("username"), null));
         String email = StringUtils.trimToNull(Objects.toString(row.get("email"), null));
         String mobile = StringUtils.trimToNull(Objects.toString(row.get("mobile"), null));
         String fullName = StringUtils.trimToNull(Objects.toString(row.get("nickname"), null));
-        Assert.isTrue(email != null || mobile != null,
-                "An email or mobile is required to create a user.");
-        UserInfo user = service.registerInvitedUser(email, mobile, fullName);
-        Long userId = user.getUserId();
+        Long userId = service.registerInvitedUser(username, email, mobile, fullName).getId();
 
         // Post-insert patch: preserve an explicitly chosen security policy, which
         // registerInvitedUser has no parameter for.
@@ -201,7 +196,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         dropDerivedLock(row);
         dropConsultantFlag(row);
         refuseStatus(row);
-        boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateCarryingLoginIdentifiers(
+        boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateKeepingJoinedContacts(
                 List.of(row), () -> modelService.updateOne(MODEL, row)));
         evictIfRolesTouched(row);
         return ApiResponse.success(ok);
@@ -218,7 +213,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         dropConsultantFlag(row);
         refuseStatus(row);
         Map<String, Object> result = onRosterAccounts(List.of(idOf(row)),
-                () -> service.updateCarryingLoginIdentifiers(List.of(row),
+                () -> service.updateKeepingJoinedContacts(List.of(row),
                         () -> modelService.updateOneAndFetch(MODEL, row, ConvertType.REFERENCE)));
         evictIfRolesTouched(row);
         return ApiResponse.success(result);
@@ -389,7 +384,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
-        boolean ok = onRosterAccounts(ids, () -> service.updateCarryingLoginIdentifiers(
+        boolean ok = onRosterAccounts(ids, () -> service.updateKeepingJoinedContacts(
                 rows, () -> modelService.updateList(MODEL, rows)));
         rows.forEach(this::evictIfRolesTouched);
         return ApiResponse.success(ok);
@@ -409,7 +404,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
         List<Map<String, Object>> result = onRosterAccounts(ids,
-                () -> service.updateCarryingLoginIdentifiers(rows,
+                () -> service.updateKeepingJoinedContacts(rows,
                         () -> modelService.updateListAndFetch(MODEL, rows, ConvertType.REFERENCE)));
         rows.forEach(this::evictIfRolesTouched);
         return ApiResponse.success(result);
@@ -429,7 +424,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notTrue(values.containsKey(ROLES_FIELD),
                 "Roles are assigned per account, not by filter.");
         // Contacts are login identifiers, each moved with its own account's person (see
-        // updateCarryingLoginIdentifiers) — and one value written to many rows could only collide.
+        // updateKeepingJoinedContacts) — and one value written to many rows could only collide.
         Assert.notTrue(values.containsKey("email") || values.containsKey("mobile"),
                 "Work email and mobile are changed per account, not by filter.");
         refuseStatus(values);
@@ -554,7 +549,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         if (rows == null || rows.isEmpty()) {
             return rows;
         }
-        showClosedEmail(rows);
+        showClosedContacts(rows);
         stampEmployee(rows);
         Set<Long> accountIds = rows.stream().map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
@@ -570,11 +565,12 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * A closed account's email column shows the address it had when it closed. Closing clears the
-     * enterprise email itself — the mailbox goes to the next hire — and keeps a copy for this list.
-     * Only rows whose read asked for the email are touched.
+     * A closed account's email and mobile columns show what it had when it closed. Closing moves
+     * both aside — the mailbox and the number go to the next hire — and keeps a copy for this list.
+     * Only rows whose read asked for the column are touched.
      */
     private static final String EMAIL_FIELD = "email";
+    private static final String MOBILE_FIELD = "mobile";
     /** The employee record, by model name: an HR deployment has one, others do not. */
     private static final String EMPLOYEE_MODEL = "Employee";
     private static final String EMPLOYEE_NAME_FIELD = "employeeName";
@@ -610,26 +606,36 @@ public class UserAccountController extends EntityController<UserAccountService, 
         }
     }
 
-    private void showClosedEmail(List<Map<String, Object>> rows) {
+    private void showClosedContacts(List<Map<String, Object>> rows) {
         List<Long> ids = rows.stream()
-                .filter(row -> row.containsKey(EMAIL_FIELD) && row.get(EMAIL_FIELD) == null)
+                .filter(row -> blankOf(row, EMAIL_FIELD) || blankOf(row, MOBILE_FIELD))
                 .map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull)
                 .toList();
         if (ids.isEmpty()) {
             return;
         }
-        Map<Long, String> closed = service.searchList(new Filters()
+        Map<Long, UserAccount> closed = service.searchList(new Filters()
                         .in(ModelConstant.ID, ids)
                         .eq(UserAccount::getStatus, AccountStatus.DEACTIVATED)).stream()
-                .filter(account -> account.getClosedEmail() != null)
-                .collect(Collectors.toMap(UserAccount::getId, UserAccount::getClosedEmail));
+                .collect(Collectors.toMap(UserAccount::getId, account -> account));
         for (Map<String, Object> row : rows) {
-            String email = closed.get(idOf(row.get(ModelConstant.ID)));
-            if (email != null && row.containsKey(EMAIL_FIELD) && row.get(EMAIL_FIELD) == null) {
-                row.put(EMAIL_FIELD, email);
+            UserAccount account = closed.get(idOf(row.get(ModelConstant.ID)));
+            if (account == null) {
+                continue;
+            }
+            if (blankOf(row, EMAIL_FIELD) && account.getClosedEmail() != null) {
+                row.put(EMAIL_FIELD, account.getClosedEmail());
+            }
+            if (blankOf(row, MOBILE_FIELD) && account.getClosedMobile() != null) {
+                row.put(MOBILE_FIELD, account.getClosedMobile());
             }
         }
+    }
+
+    /** Whether the read asked for the field and it came back empty. */
+    private static boolean blankOf(Map<String, Object> row, String field) {
+        return row.containsKey(field) && row.get(field) == null;
     }
 
     private static Long idOf(Object value) {

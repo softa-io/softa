@@ -1,87 +1,67 @@
 package io.softa.starter.user.service.impl;
 
-import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
-import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
 /**
- * When HR saves a work email another company's person uses: refused for an account its person has
- * joined, let through for one nobody has joined yet — /join decides that one.
+ * When HR saves a work email: refused when another account of the same tenant has it, whatever
+ * either account's status. The same address on an account of another tenant is another account,
+ * and no obstacle.
  */
 class EnterpriseEmailRefusalTest {
 
     private static final Long ACCOUNT = 100L;
+    private static final Long ACME = 1L;
     private static final String EMAIL = "ada@acme.com";
 
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
-    private final UserAccount account = new UserAccount();
-    /** The other company's account using the address. */
-    private final UserAccount elsewhere = new UserAccount();
-
-    EnterpriseEmailRefusalTest() {
-        account.setId(ACCOUNT);
-        account.setTenantId(1L);
-        account.setProfileId(7L);
-        elsewhere.setId(200L);
-        elsewhere.setTenantId(2L);
-        elsewhere.setProfileId(8L);
-        elsewhere.setEmail(EMAIL);
-        elsewhere.setStatus(AccountStatus.ACTIVE);
-        doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
-        // Nothing in this company holds it; across companies the other person's account does.
-        doReturn(List.of()).when(accountService)
-                .searchList(argThat((Filters f) -> f != null && f.toString().contains("tenantId")));
-        doReturn(List.of(elsewhere)).when(accountService)
-                .searchList(argThat((Filters f) -> f != null && !f.toString().contains("tenantId")));
-    }
+    private final AccountRows accounts = AccountRows.behind(accountService);
+    private final UserAccount account = accounts.add(ACCOUNT, ACME, AccountStatus.ACTIVE, row -> { });
 
     @Test
-    void aJoinedAccountIsRefused() {
-        account.setStatus(AccountStatus.ACTIVE);
-
-        assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL))
-                .isEqualTo("This work email is already used by another user.");
-    }
-
-    @Test
-    void anAccountNobodyHasJoinedYetIsLetThrough() {
-        // It may be the same person, employed in the other company too; the number verified at
-        // /join says whether it is.
-        for (AccountStatus notYet : List.of(AccountStatus.PENDING, AccountStatus.INVITED)) {
-            account.setStatus(notYet);
-            assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL)).isNull();
-        }
-    }
-
-    @Test
-    void onlyAJoinedHolderCounts() {
-        // A Pending account elsewhere names the placeholder minted with it, nobody yet.
-        account.setStatus(AccountStatus.ACTIVE);
-        elsewhere.setStatus(AccountStatus.PENDING);
+    void anotherTenantsAccountWithTheAddress_isNoObstacle() {
+        accounts.add(200L, 2L, AccountStatus.ACTIVE, row -> row.setEmail(EMAIL));
 
         assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL)).isNull();
     }
 
     @Test
-    void anotherAccountOfThisCompanyIsRefusedWhateverTheStatus() {
-        account.setStatus(AccountStatus.PENDING);
-        UserAccount colleague = new UserAccount();
-        colleague.setId(300L);
-        colleague.setTenantId(1L);
-        colleague.setEmail(EMAIL);
-        doReturn(List.of(colleague)).when(accountService)
-                .searchList(argThat((Filters f) -> f != null && f.toString().contains("tenantId")));
+    void anotherAccountOfThisTenantIsRefused_whateverTheStatusOfEither_andCaseAside() {
+        UserAccount colleague = accounts.add(300L, ACME, AccountStatus.PENDING, row -> row.setEmail("Ada@Acme.com"));
+        for (AccountStatus mine : new AccountStatus[] {AccountStatus.PENDING, AccountStatus.INVITED, AccountStatus.ACTIVE}) {
+            for (AccountStatus theirs : new AccountStatus[] {AccountStatus.INVITED, AccountStatus.FROZEN}) {
+                account.setStatus(mine);
+                colleague.setStatus(theirs);
+                assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL))
+                        .isEqualTo(UserAccountServiceImpl.EMAIL_USED);
+            }
+        }
+    }
 
-        assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL))
-                .isEqualTo("This work email is already used by another user.");
+    @Test
+    void theAccountsOwnAddress_isNeverCountedAgainstIt() {
+        account.setEmail(EMAIL);
+
+        assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, "ADA@acme.com")).isNull();
+    }
+
+    @Test
+    void whatAClosedColleagueLeftWith_isFree() {
+        accounts.add(300L, ACME, AccountStatus.DEACTIVATED, row -> row.setClosedEmail(EMAIL));
+
+        assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL)).isNull();
+    }
+
+    @Test
+    void aClosedAccount_hasNothingToRefuse_itTakesNoEmailUntilReopened() {
+        account.setStatus(AccountStatus.DEACTIVATED);
+        accounts.add(300L, ACME, AccountStatus.ACTIVE, row -> row.setEmail(EMAIL));
+
+        assertThat(accountService.enterpriseEmailRefusal(ACCOUNT, EMAIL)).isNull();
     }
 }

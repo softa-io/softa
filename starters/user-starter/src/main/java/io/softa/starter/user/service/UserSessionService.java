@@ -1,5 +1,8 @@
 package io.softa.starter.user.service;
 
+import java.util.Optional;
+
+import io.softa.framework.web.session.SessionRecord;
 import io.softa.framework.web.session.SessionRevokeReason;
 
 /**
@@ -13,6 +16,16 @@ public interface UserSessionService {
 
     /** The session id the current request carries; null outside a request. */
     String currentSessionId();
+
+    /** The session the current request carries, read without sliding it; empty outside a request. */
+    Optional<SessionRecord> currentSession();
+
+    /**
+     * Record on the current session that a verification code has just proven {@code identifier} to
+     * be its holder's — after they changed their mobile or email to it, so the session goes on
+     * listing the tenants that value opens without being asked to verify it again.
+     */
+    void proveCurrent(String identifier);
 
     /** End every session of the account. */
     int revokeAccount(Long accountId, SessionRevokeReason reason);

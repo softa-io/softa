@@ -47,7 +47,7 @@ class ProvisioningScopeWaiverTest {
     @DisplayName("account provisioning entry points waive row scope")
     void accountProvisioningWaivesRowScope() throws Exception {
         assertWaived(UserAccountServiceImpl.class, "registerInvitedUser",
-                String.class, String.class, String.class);
+                String.class, String.class, String.class, String.class);
         assertWaived(UserAccountServiceImpl.class, "registerNewUser",
                 UserAccountDTO.class, UserProfileDTO.class);
     }

@@ -122,6 +122,17 @@ public interface LoginService {
     // ── moving between tenants, signed in ────────────────────────────
 
     /**
+     * Whether the session's holder has somewhere to switch to, or a way to find out — what decides
+     * if a client shows "Switch company" at all.
+     *
+     * <p>A session that proved a mobile or an email is answered exactly: that value opens another
+     * account, or it does not. One that proved neither (a password sign-in) is offered the entry
+     * when its account has a mobile or an email to verify — the other tenants are only looked up
+     * once it has, so the entry cannot say in advance whether there are any.
+     */
+    boolean canSwitchTenant(SessionRecord session);
+
+    /**
      * The accounts the session's proven identifier opens.
      *
      * @throws io.softa.framework.base.exception.BusinessException {@code SWITCH_NEEDS_VERIFICATION}

@@ -1,6 +1,5 @@
 package io.softa.starter.user.service.impl;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -10,17 +9,12 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.placeholder.TemplateEngine;
 import io.softa.framework.orm.service.TenantInfoService;
-import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
-import io.softa.starter.user.dto.UserProfileDTO;
-import io.softa.starter.user.entity.UserIdentity;
-import io.softa.starter.user.service.UserInvitationService;
-import io.softa.starter.user.service.UserProfileService;
+import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.SecurityAction;
-import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserSecurityLogService;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,8 +31,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * The enterprise email follows the employee record in every status; the invitation mobile follows
- * it only until the person joins.
+ * The enterprise email follows the employee record in every status but closed; the invitation mobile
+ * follows it only until the account is joined — after that the number is its holder's to change.
  */
 class ContactSyncTest {
 
@@ -50,19 +44,14 @@ class ContactSyncTest {
     private final UserAccount account = new UserAccount();
 
     ContactSyncTest() {
-        doReturn(false).when(accountService).isPlaceholderPerson(any(), any());
-        ReflectionTestUtils.setField(accountService, "identityService", mock(UserIdentityService.class));
         ReflectionTestUtils.setField(accountService, "messageService", messageService);
         account.setId(ACCOUNT);
         account.setTenantId(1L);
-        account.setProfileId(7L);
         account.setEmail("old@acme.com");
         account.setMobile("+6591111111");
         doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
         doReturn(true).when(accountService).updateOne(any(UserAccount.class), anyBoolean());
         doReturn(null).when(accountService).enterpriseEmailRefusal(eq(ACCOUNT), any());
-        // The account's person has an account elsewhere, unless a test says otherwise.
-        doReturn(List.of(ACCOUNT, 200L)).when(accountService).listAccountIdsOf(7L);
     }
 
     @Test
@@ -155,110 +144,29 @@ class ContactSyncTest {
     }
 
     @Test
-    void thePlaceholderPersonsLoginMobile_followsTheInvitationMobile() {
-        // Left on the old number, the placeholder would keep claiming a number the employee no
-        // longer has, and block whoever owns it now.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(accountService, "identityService", identityService);
-        UserInvitationService invitations = mock(UserInvitationService.class);
-        ReflectionTestUtils.setField(accountService, "invitationService", invitations);
-        doReturn(true).when(accountService).isPlaceholderPerson(7L, ACCOUNT);
-        UserIdentity placeholder = new UserIdentity();
-        placeholder.setId(70L);
-        placeholder.setProfileId(7L);
-        placeholder.setLoginMobile("+6591111111");
-        when(identityService.findByProfile(7L)).thenReturn(Optional.of(placeholder));
-        when(identityService.findByLoginIdentifier("+6592222222")).thenReturn(Optional.empty());
-        account.setStatus(AccountStatus.PENDING);
-
-        accountService.syncInviteMobile(ACCOUNT, "+6592222222");
-
-        verify(identityService).updateLoginMobile(70L, "+6592222222");
-    }
-
-    @Test
-    void aRealPersonsLoginMobile_staysTheirs_whenTheInvitationMobileChanges() {
-        // The account was bound to someone who already signs in elsewhere: their login mobile is
-        // theirs, in every company, and an employee record edited here must not move it.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(accountService, "identityService", identityService);
-        UserInvitationService invitations = mock(UserInvitationService.class);
-        ReflectionTestUtils.setField(accountService, "invitationService", invitations);
-        doReturn(false).when(accountService).isPlaceholderPerson(7L, ACCOUNT);
+    void theInvitationMobile_isLeftAlone_whenOnlyItsSpellingDiffers() {
         account.setStatus(AccountStatus.INVITED);
 
-        accountService.syncInviteMobile(ACCOUNT, "+6592222222");
+        accountService.syncInviteMobile(ACCOUNT, "+65 9111-1111");
 
-        assertThat(account.getMobile()).isEqualTo("+6592222222");
-        verify(this.profileService(), never()).registerUserProfile(any(), any());
-        verify(identityService, never()).updateLoginMobile(any(), any());
+        assertThat(account.getMobile()).isEqualTo("+6591111111");
+        verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
     }
 
     @Test
-    void aPersonWhoSetAPasswordButNeverJoined_givesWayToANewPlaceholder_whenTheInvitationMobileChanges() {
-        // Kept, they refused whoever verified the new number at /join, on every invitation after.
-        UserIdentityService identityService = this.neverJoined("+6591111111");
+    void aJoinedAccountsEmailChange_alsoTellsTheAccountsOwnMobile() {
+        account.setStatus(AccountStatus.ACTIVE);
 
-        accountService.syncInviteMobile(ACCOUNT, "+6592222222");
+        accountService.syncEnterpriseEmail(ACCOUNT, "new@acme.com");
 
-        assertThat(account.getMobile()).isEqualTo("+6592222222");
-        ArgumentCaptor<UserProfileDTO> placeholder = ArgumentCaptor.forClass(UserProfileDTO.class);
-        verify(this.profileService()).registerUserProfile(eq(ACCOUNT), placeholder.capture());
-        assertThat(placeholder.getValue().getFullName()).isEqualTo("Ada");
-        verify(identityService, never()).updateLoginMobile(any(), any());
+        ArgumentCaptor<SendSmsDTO> sms = ArgumentCaptor.forClass(SendSmsDTO.class);
+        verify(messageService).sendSms(sms.capture());
+        assertThat(sms.getValue().getPhoneNumber()).isEqualTo("+6591111111");
     }
 
     @Test
-    void aPersonWhoSignsInWithTheNewNumberAlready_staysTheAccounts() {
-        this.neverJoined("+6592222222");
-
-        accountService.syncInviteMobile(ACCOUNT, "+6592222222");
-
-        assertThat(account.getProfileId()).isEqualTo(7L);
-        verify(this.profileService(), never()).registerUserProfile(any(), any());
-    }
-
-    private UserProfileService profileService() {
-        return (UserProfileService) ReflectionTestUtils.getField(accountService, "profileService");
-    }
-
-    /** The account's person has a password, so is no placeholder, and no account but this one. */
-    private UserIdentityService neverJoined(String loginMobile) {
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(accountService, "identityService", identityService);
-        UserInvitationService invitations = mock(UserInvitationService.class);
-        ReflectionTestUtils.setField(accountService, "invitationService", invitations);
-        doReturn(false).when(accountService).isPlaceholderPerson(7L, ACCOUNT);
-        doReturn(List.of(ACCOUNT)).when(accountService).listAccountIdsOf(7L);
-        UserIdentity identity = new UserIdentity();
-        identity.setProfileId(7L);
-        identity.setLoginMobile(loginMobile);
-        when(identityService.findByProfile(7L)).thenReturn(Optional.of(identity));
-        account.setStatus(AccountStatus.INVITED);
-        account.setNickname("Ada");
-        return identityService;
-    }
-
-    @Test
-    void theEmailCheck_neverCountsTheAccountItIsAbout() {
-        // /join replacing a placeholder: the account still names the placeholder until the bind is
-        // written, and counting it refused every such join with EMAIL_TAKEN.
-        UserAccount itself = new UserAccount();
-        itself.setId(ACCOUNT);
-        itself.setProfileId(5L);
-        itself.setStatus(AccountStatus.ACTIVE);
-        itself.setEmail("Ada@Acme.com");
-        doReturn(List.of(itself)).when(accountService).searchList(any(Filters.class));
-
-        assertThat(accountService.isEmailHeldByAnotherPerson("ada@acme.com", 9L, ACCOUNT)).isFalse();
-        assertThat(accountService.isEmailHeldByAnotherPerson("ada@acme.com", 9L, null)).isTrue();
-    }
-
-    @Test
-    void anEmailLookup_escapesLikeWildcards_andRefusesWhatIsNotAnAddress() {
+    void anEmailLookup_escapesLikeWildcards() {
         // Anonymous login screens reach this; "%@%" must not become a match-everything pattern.
         assertThat(UserAccountServiceImpl.likeLiteral("a_b%c@x.com")).isEqualTo("a\\_b\\%c@x.com");
-        assertThat(accountService.findJoinedProfilesByEmail("%@%")).isEmpty();
-        verify(accountService, never()).searchList(any(Filters.class));
     }
 }

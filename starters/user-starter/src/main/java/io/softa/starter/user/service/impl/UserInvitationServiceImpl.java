@@ -208,7 +208,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                 .orElseThrow(() -> new BusinessException("User not found."));
         // PENDING is excluded on purpose: nobody has accepted, so there is nothing to unbind —
         // correct the contact and Send. DEACTIVATED is excluded because the membership is closed;
-        // bringing it back is reviveMembership, not a re-invitation.
+        // bringing it back is a re-hire, not a re-invitation.
         if (!UNBINDABLE.contains(account.getStatus())) {
             throw new BusinessException("This account cannot be unbound in its current state.");
         }

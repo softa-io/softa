@@ -60,39 +60,31 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     java.util.Set<Long> findJoinedProfilesByEmail(String email);
 
     /**
-     * Take a login mobile back from a DORMANT person — one with no account left that is not
-     * Deactivated — so the number can be used by someone else (a carrier recycles numbers; the
-     * leaver must not be "found" by them). Written to the security log.
+     * Put a new mobile on one account and tell its tenant's records
+     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}). For a joined account whose
+     * holder changed the number, or whose number HR reset — an account nobody has joined yet takes
+     * its mobile from the invitation ({@link #syncInviteMobile}).
      *
-     * @param mobile   the number about to be used
-     * @param scenario what is using it (join, Reset User, change login mobile), for the log
-     * @return whether a dormant holder was released; false when nobody holds it, or the holder is
-     *         still active somewhere and keeps it
+     * <p>Inside the caller's transaction: a listener that refuses the number undoes the change.
+     * Whether another account of the tenant holds the number is the caller's to ask first
+     * ({@link #findContactHolderInTenant(Long, String, Long)}).
      */
-    boolean releaseDormantLoginMobile(String mobile, String scenario);
+    void changeMobile(Long accountId, String mobile);
 
     /**
-     * Whether this number is held as a login mobile only by a dormant person — one
-     * {@link #releaseDormantLoginMobile} would release. Asks, writes nothing.
+     * Put a new email on one account, on its holder's own change, and tell its tenant's records
+     * ({@link io.softa.starter.user.event.LoginEmailChangedEvent}). On the same terms as
+     * {@link #changeMobile}. A change that starts at the employee record goes through
+     * {@link #syncEnterpriseEmail} instead, which tells nobody back.
      */
-    boolean isDormantLoginMobile(String mobile);
+    void changeEmail(Long accountId, String email);
 
     /**
-     * Whether this enterprise email sits on a joined account (Active, Frozen or Locked, in any
-     * tenant) that belongs to a person other than {@code profileId}. One person may use one address in
-     * several companies; two people may not. The account {@code exceptAccountId} never counts —
-     * it is the one being joined or edited.
+     * The joined accounts in OTHER tenants registered with this mobile or email — the ones a holder
+     * may ask to have changed along with their own. A consultant's account is never among them: a
+     * consultant's accounts follow the consultant record, not this.
      */
-    boolean isEmailHeldByAnotherPerson(String email, Long profileId, Long exceptAccountId);
-
-    /**
-     * Put the person's login mobile on every account they have joined, so the account list shows and
-     * finds the number they sign in with, and tell each of those companies
-     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}), so the application's records of
-     * the person follow too. Accounts not joined yet keep their invitation mobile, and closed ones the
-     * number they closed with; neither is told.
-     */
-    void followLoginMobile(Long profileId);
+    List<UserAccount> listJoinedElsewhere(UserAccount account, String identifier);
 
     /**
      * Get user by mobile
@@ -111,78 +103,69 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      */
     UserInfo registerNewUser(@NotNull UserAccountDTO accountInfo, @NotNull UserProfileDTO profileInfo);
 
-
     /**
-     * Register an account for someone who has not been contacted yet — an
-     * {@link io.softa.starter.user.enums.AccountStatus#PENDING} account with NO password.
-     * Sending the invitation is a separate, explicit action
-     * ({@code UserInvitationService.invite}) which flips the account to
-     * {@link io.softa.starter.user.enums.AccountStatus#INVITED}; accepting the link then
-     * sets the password and activates it.
+     * Create an account in the current tenant for somebody it is taking on: Pending, with no
+     * password, and nobody contacted — inviting is a separate, visible step.
      *
-     * @param email    Email (used as the username when present)
-     * @param mobile   Mobile (used as the username when email is absent)
-     * @param fullName Display name for the account (nickname) and profile; when blank, falls
-     *                 back to the login identifier (email or mobile)
-     * @return UserInfo
-     */
-    UserInfo registerInvitedUser(String email, String mobile, String fullName);
-
-    /**
-     * The reason a new account with these contacts must be refused in the current tenant, or
-     * {@code null} when it may be created (possibly by linking to an existing person or reviving
-     * their closed membership). Same rules {@link #registerInvitedUser} applies — one source, so an
-     * import pre-check and the create path cannot disagree.
-     */
-    String newAccountRefusal(String email, String mobile);
-
-    /**
-     * Off-board a membership: close it and strip what must not outlive it.
+     * <p>When a closed account of the tenant had this mobile when it closed, that account is
+     * reopened instead (as {@link #reviveAccount} does), so a leaver who returns with their number
+     * keeps one account.
      *
-     * <p>Three things happen together because leaving any one of them out is a real defect:
+     * <p>Refused, with the reason {@link #newAccountRefusal} gives, when the user name, the email or
+     * the mobile already names another account of the tenant.
+     *
+     * @param username the user name password sign-in takes — what it means is the application's to
+     *                 say (an HR application writes the employee code); may be blank
+     * @param email    may be blank
+     * @param mobile   may be blank; one of the three is needed
+     * @param fullName the name shown for the account; may be blank
+     * @return the account created or reopened
+     */
+    UserAccount registerInvitedUser(String username, String email, String mobile, String fullName);
+
+    /**
+     * Why {@link #registerInvitedUser} would refuse these names in the current tenant, or null when
+     * it would not. Asks, writes nothing — for a form or an import to say so before it creates
+     * anything.
+     */
+    String newAccountRefusal(String username, String email, String mobile);
+
+    /**
+     * Off-board an account: close it and strip what must not outlive it.
+     *
+     * <p>These happen together because leaving any one of them out is a real defect:
      *
      * <ol>
-     *   <li><b>status → DEACTIVATED</b> — the membership is over;</li>
-     *   <li><b>role grants cleared</b> — a closed membership carrying live grants is a standing
-     *       hole, and because a re-hire REVIVES this same row, grants left behind would be
-     *       silently inherited by the returning employee;</li>
-     *   <li><b>the work email released from the person's login identifiers</b> — otherwise, once
-     *       the address is recycled, a new hire holding it could verify by code straight into the
-     *       previous holder's personal account.</li>
+     *   <li><b>status → DEACTIVATED</b> — nobody signs in to it;</li>
+     *   <li><b>the password cleared</b>, and its lock with it — a re-hire REVIVES this same row,
+     *       and must not find the leaver's password waiting;</li>
+     *   <li><b>role grants cleared</b> — for the same reason: grants left behind would be silently
+     *       inherited by whoever is taken back on;</li>
+     *   <li><b>the email and the mobile moved aside</b> ({@code closedEmail}, {@code closedMobile})
+     *       — each names one account of the tenant, and the mailbox or the number goes to the next
+     *       hire. The copies are what the account list shows for a closed account.</li>
      * </ol>
      *
-     * <p>Idempotent: off-boarding an already-off-boarded membership changes nothing.
+     * <p>Sessions end and devices stop receiving notifications. Idempotent: off-boarding an
+     * already-closed account changes nothing.
      *
-     * @param accountId the membership to close
+     * @param accountId the account to close
      */
     void offBoard(Long accountId);
 
     /**
-     * Re-hire: reopen a closed membership as {@code PENDING}, for its own person and with the work
-     * contacts it already carries. Sends nothing — HR follows with the ordinary Send Invitation.
+     * Re-hire: reopen a closed account as {@code PENDING}, with the contacts on its employee record
+     * (else the ones it closed with), keeping its user name and name. Sends nothing — HR follows
+     * with the ordinary Send Invitation, or sets an initial password.
      *
-     * <p>An explicit action rather than something the create path infers from a contact. A closed
-     * row still holding an address says only who held the address LAST: work emails and pool phones
-     * are reissued, so treating the row as "this is the person being created" would revive the
-     * leaver's membership under a newcomer's details and surface the leaver's identity to whoever
-     * typed them. Naming the row by id states the intent instead of guessing it.
+     * <p>The explicit form of what {@link #registerInvitedUser} does when a create names a number a
+     * closed account left with: here the row is named by id.
      *
      * @throws io.softa.framework.base.exception.BusinessException unless the row is DEACTIVATED
      */
     void rehire(Long accountId);
 
-        /**
-     * Whether this contact is used as the work email/mobile of more than one account.
-     *
-     * <p>A shared work number is ordinary as a CONTACT — a shop's phone, a shared floor handset, a
-     * manager's number entered for a worker who has none. What it cannot be is a way to IDENTIFY a
-     * person: a verification code sent there proves control of the number, not of any one holder.
-     * The /join flow asks this before it will resolve an invitee from an identifier, because
-     * resolving a shared contact to whichever person happens to hold it already is exactly how one
-     * employee signs in as another.
-     */
-    boolean isWorkContactShared(String contact);
-
+    
     /**
      * This person's membership of one company, WHATEVER its status — deactivated included.
      *
@@ -210,6 +193,9 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * @param exceptAccountId the account being written, excluded from the search; may be null
      */
     Optional<UserAccount> findContactHolderInTenant(String contact, Long exceptAccountId);
+
+    /** {@link #findContactHolderInTenant(String, Long)} asked of a named tenant rather than the current one. */
+    Optional<UserAccount> findContactHolderInTenant(Long tenantId, String contact, Long exceptAccountId);
 
     /**
      * The work contacts this membership's EMPLOYEE RECORD currently holds.
@@ -257,59 +243,43 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * Why this enterprise email cannot go on this account, or null when it can: another account of
-     * the same company holds it, or — once this account has been joined — a different person's
-     * joined account holds it anywhere. An account not yet joined is let through on the second
-     * ground; /join asks it when the person is known. Asked before the employee record is saved, so
-     * the record and the account cannot disagree.
+     * the same tenant holds it. The same address in another tenant is another account, and no
+     * obstacle. Asked before the employee record is saved, so the record and the account cannot
+     * disagree.
      */
     String enterpriseEmailRefusal(Long accountId, String email);
 
     /**
      * The employee record's Work Email changed: carry it onto the account, whatever its status.
      * Refused with {@code EMAIL_TAKEN} on the same grounds as {@link #enterpriseEmailRefusal}. A
-     * joined account (Active / Locked / Frozen) also mails the OLD address and texts the login
+     * joined account (Active / Locked / Frozen) also mails the OLD address and texts the account's
      * mobile, and the change is written to the security log.
      */
     void syncEnterpriseEmail(Long accountId, String email);
 
     /**
-     * The employee record's personal mobile changed: before the person has joined (Pending /
-     * Invited) the invitation mobile follows it; after that the login mobile is the person's own and
-     * this does nothing.
+     * The employee record's personal mobile changed: before the account is joined (Pending /
+     * Invited) its mobile — where the invitation goes — follows the record; after that the mobile
+     * is its holder's to change, and this does nothing.
      */
     void syncInviteMobile(Long accountId, String mobile);
 
     /**
-     * Prepare a membership for someone re-joining this company, reusing the closed row.
+     * Reopen a closed account for somebody taken on again: Pending, with the contacts given, no
+     * roles and no password — they accept a new invitation, or an administrator sets an initial
+     * password. The account keeps its id, so the records that point at it still do.
      *
-     * <p>Re-hire revives rather than inserts, because {@code (tenantId, profileId)} is unique —
-     * one person has at most one membership per company, which is what lets the database enforce
-     * it instead of application code racing with itself. The row is reset to a fresh
-     * {@code PENDING} (new work contacts, no activation, no roles) so nothing from the previous
-     * stint leaks into the new one; employment history lives on the employee record, which IS
-     * created anew.
+     * <p>Refused when the user name, the email or the mobile names another account of its tenant.
      *
-     * @return the revived membership, or empty when this person has no closed membership here
+     * @param username blank keeps the user name the account has
+     * @param fullName blank keeps the name the account has
+     * @return the reopened account, or empty when the account is not closed
      */
-    java.util.Optional<UserAccount> reviveMembership(Long profileId, String workEmail, String workMobile);
+    Optional<UserAccount> reviveAccount(Long accountId, String username, String email, String mobile, String fullName);
 
     /**
-     * Reopen one closed membership, named by its own id, for a re-hire: the same reset as
-     * {@link #reviveMembership}. Found by id because a row reopened once and closed again before
-     * anyone joined has no person to be found by.
-     *
-     * @return the revived membership, or empty when the account is not closed
-     */
-    java.util.Optional<UserAccount> reviveAccount(Long accountId, String workEmail, String workMobile);
-
-    /**
-     * Name a revived membership as a new one is named — nickname from the employee's name, username from
-     * the email or mobile. Reviving clears both; the join page shows the nickname to the invitee.
-     */
-    void nameRevivedAccount(Long accountId, String email, String mobile, String fullName);
-
-    /**
-     * Change the current user's password
+     * Change the signed-in account's password, given the current one. The account's other devices
+     * are signed out. Refused for an account that signs in with verification codes only.
      *
      * @param currentPassword Current password
      * @param newPassword New password
@@ -317,16 +287,16 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void changeMyPassword(String currentPassword, String newPassword);
 
     /**
-     * Sets a FIRST password for the logged-in person — the actionable half of
-     * {@code AuthenticationResult.mustSetPassword}.
+     * Sets a FIRST password for the signed-in account, which has none: its holder joined with a
+     * verification code and never chose one.
      *
      * <p>Separate from {@link #changeMyPassword} because that method demands the current password,
-     * which is precisely what these people do not have: they arrived by invitation or verification
-     * code, so requiring it would make the forced step impossible to complete.
+     * which is precisely what this account does not have.
      *
      * <p>Refuses when a password already exists. Without that check this would be an
      * authenticated password reset with no proof of the old one — any hijacked session could
-     * silently take the account over.
+     * silently take the account over. Refused, too, for an account that signs in with verification
+     * codes only, and for one with no user name to sign in with.
      */
     void setMyFirstPassword(String newPassword);
 
@@ -342,19 +312,9 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     boolean mustSetMyPassword();
 
     /**
-     * Whether {@link #setMyFirstPassword} would be accepted for the logged-in person — that is,
-     * whether they have no password yet.
-     *
-     * <p>A different question from {@link #mustSetMyPassword}, and the difference is the whole
-     * reason this exists. That one asks whether somebody is FORCED to set a password before going
-     * any further, and it deliberately answers no for a consultant: code login is their intended
-     * way in and nobody asked them to create a credential. A screen that OFFERS to set one has to
-     * ask this instead — keyed on the forcing rule, it showed the exempt consultant the
-     * change-password form, which demands a current password they have never had, leaving the one
-     * person the exemption was written for with no way to ever get a password.
-     *
-     * <p>False for a person with no credentials row at all: the call would refuse them, and
-     * offering a form that cannot succeed is the failure this is here to prevent.
+     * Whether {@link #setMyFirstPassword} would be accepted for the signed-in account: it has no
+     * password yet, and may have one. For a screen deciding which form to offer — a form that
+     * cannot succeed must not be shown.
      */
     boolean canSetMyFirstPassword();
 
@@ -414,43 +374,30 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void unfreezeAccounts(List<Long> userIds, String reason);
 
     /**
-     * Reset User: replace the person's login mobile with the personal mobile on the employee record
-     * behind this joined account, keeping the person.
+     * Reset User: replace the mobile of a joined account with the personal mobile on the employee
+     * record, for a holder whose number changed and who can no longer get a code.
      *
      * <p>The everyday case Unbind & Re-invite is too big a hammer for: the RIGHT person holds this
-     * membership, their number simply changed and they can no longer get a code. So the person stays
-     * attached, their enterprise email and password are untouched, and no invitation is issued.
+     * account, their number simply changed. So the account stays joined, its email and password are
+     * untouched, and no invitation is issued.
      *
-     * <p>The login mobile is the person's, so the new number holds in every company they have joined:
-     * each account there lists it, and each company is told
-     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}) so the application's records
-     * follow. Every device of the person is signed out.
+     * <p>This account alone: its tenant's records are told
+     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}), its devices are signed out. An
+     * account the same person holds in another tenant is that tenant's to reset.
      *
-     * <p>The OLD number and the enterprise email are notified, not the new number: if this reset was
-     * not the person's own doing, the message reaches where they can still read it. Telling only the
+     * <p>The OLD number and the account's email are notified, not the new number: if this reset was
+     * not the holder's own doing, the message reaches where they can still read it. Telling only the
      * new number would inform whoever now holds it.
      */
     void resetWorkContacts(Long userId, String reason);
 
     /**
-     * Writes account rows through {@code write}, carrying any change of email or mobile to the
-     * person's login identifiers in the same transaction.
-     *
-     * <p>A contact edited on the account alone left the person's login identifier behind: the old
-     * address still signed them in, and still named them — a new account created with it was
-     * refused as "already a member". The identifier moves only where it was the account's own
-     * value, the same rule {@link #resetWorkContacts} applies, so a personal login email is never
-     * rewritten.
-     *
-     * <p>Only before the membership is accepted (PENDING / INVITED): nobody has signed in with these
-     * contacts yet, so there is nobody to warn. Afterwards the change goes through
-     * {@link #resetWorkContacts}, which notifies the old address, and an edit here is refused.
-     *
-     * @param rows  the rows about to be written, each carrying its {@code id}
-     * @param write the write itself
-     * @return what {@code write} returned
+     * Writes account rows through {@code write}, refusing a change of email or mobile on an account
+     * that has been joined: those are what its holder signs in with, and an account form is not
+     * where they change. An account nobody has joined yet (Pending / Invited) takes the change —
+     * it is where the invitation goes.
      */
-    <T> T updateCarryingLoginIdentifiers(List<Map<String, Object>> rows, Supplier<T> write);
+    <T> T updateKeepingJoinedContacts(List<Map<String, Object>> rows, Supplier<T> write);
 
     // ── finding the account a sign-in names ──────────────────────────
 

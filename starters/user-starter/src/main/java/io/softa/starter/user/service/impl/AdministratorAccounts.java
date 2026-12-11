@@ -18,6 +18,7 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserRoleRel;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserRoleRelService;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * Which accounts are administrators' — the ones that do not use a password.
@@ -77,5 +78,18 @@ public class AdministratorAccounts {
     public boolean codeOnly(UserAccount account) {
         return account != null && (Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account)
                 || this.isTenantAdmin(account.getId()));
+    }
+
+    /**
+     * Whether the account's holder may set or change its password themselves. Not a tenant
+     * administrator's; not a consultant's or a platform account's unless it holds one already,
+     * which is the platform's first super-administrator; and not an account with no user name,
+     * which could never sign in with it.
+     */
+    public boolean ownPasswordAllowed(UserAccount account, boolean hasPassword) {
+        if (account == null || StringUtils.isBlank(account.getUsername()) || this.isTenantAdmin(account.getId())) {
+            return false;
+        }
+        return hasPassword || !(Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account));
     }
 }

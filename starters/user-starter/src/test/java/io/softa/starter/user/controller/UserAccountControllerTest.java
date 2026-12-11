@@ -95,7 +95,7 @@ class UserAccountControllerTest {
         // The account service carries a contact edit's login identifier before the write it is
         // handed; these cases are about the write, so it simply runs it.
         UserAccountService accountService = mock(UserAccountService.class);
-        when(accountService.updateCarryingLoginIdentifiers(any(), any()))
+        when(accountService.updateKeepingJoinedContacts(any(), any()))
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         ReflectionTestUtils.setField(controller, "service", accountService);
         // The roster window + bounds moved to UserRosterScope; the controller now delegates. Bare
@@ -227,9 +227,9 @@ class UserAccountControllerTest {
         // reads named keys and builds the account itself. This pins that: only the policyId patch
         // reaches modelService, and it carries id + policyId, nothing the caller smuggled in.
         UserAccountService accountService = mock(UserAccountService.class);
-        UserInfo created = new UserInfo();
-        created.setUserId(7L);
-        when(accountService.registerInvitedUser(any(), any(), any())).thenReturn(created);
+        UserAccount created = new UserAccount();
+        created.setId(7L);
+        when(accountService.registerInvitedUser(any(), any(), any(), any())).thenReturn(created);
         ReflectionTestUtils.setField(controller, "service", accountService);
 
         Map<String, Object> row = rowWithLock(null);

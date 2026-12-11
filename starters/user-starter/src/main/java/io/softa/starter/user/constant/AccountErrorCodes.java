@@ -30,12 +30,19 @@ public final class AccountErrorCodes {
     public static final String CODE_BLOCKED = "CODE_BLOCKED";
     /** Codes requested too often. */
     public static final String TOO_MANY_REQUESTS = "TOO_MANY_REQUESTS";
-    /** The new login mobile is already another person's. */
+    /** The new mobile is already another account's in this tenant. */
     public static final String MOBILE_TAKEN = "MOBILE_TAKEN";
-    /** The new login mobile is the current one. */
+    /** The new mobile is the current one. */
     public static final String MOBILE_UNCHANGED = "MOBILE_UNCHANGED";
-    /** The enterprise email is already another person's (outside Deactivated accounts). */
+    /** The email is already another account's in this tenant (outside Deactivated accounts). */
     public static final String EMAIL_TAKEN = "EMAIL_TAKEN";
+    /** The new email is the current one. */
+    public static final String EMAIL_UNCHANGED = "EMAIL_UNCHANGED";
+    /**
+     * The change was asked to be carried to other tenants, and the old mobile or email has not been
+     * verified with a code in this change: verify it, or confirm without the other tenants.
+     */
+    public static final String SYNC_NEEDS_VERIFICATION = "SYNC_NEEDS_VERIFICATION";
     /** The person already holds a live account in this company. */
     public static final String ALREADY_JOINED = "ALREADY_JOINED";
     /**
@@ -49,10 +56,12 @@ public final class AccountErrorCodes {
     public static final String PASSWORD_ALREADY_SET = "PASSWORD_ALREADY_SET";
     /** The APP asked to enter a company before setting the first password it owes. */
     public static final String PASSWORD_REQUIRED = "PASSWORD_REQUIRED";
-    /** A step ticket of a self-service change (password, login mobile) expired, was used, or is not this step's. */
+    /** A step ticket of a self-service change (password, mobile, email) expired, was used, or is not this step's. */
     public static final String TICKET_EXPIRED = "TICKET_EXPIRED";
-    /** The person has no login mobile, so no code can be sent to it. */
+    /** The account has no mobile, so no code can be sent to it. */
     public static final String MOBILE_NOT_SET = "MOBILE_NOT_SET";
+    /** The account has no email, so no code can be sent to it. */
+    public static final String EMAIL_NOT_SET = "EMAIL_NOT_SET";
     /** A consultant tried to sign in on the APP; consultant accounts sign in on the web only. */
     public static final String CONSULTANT_APP_UNSUPPORTED = "CONSULTANT_APP_UNSUPPORTED";
     /** A platform account tried to sign in on the APP; platform accounts sign in on the web only. */

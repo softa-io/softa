@@ -21,6 +21,8 @@ public enum SecurityAction {
     /** Any other account status change: deactivated on the leaving date, reopened for re-hire. */
     STATUS_CHANGED("StatusChanged"),
     LOGIN_MOBILE_CHANGED("LoginMobileChanged"),
+    /** The account's holder changed its email themselves. */
+    LOGIN_EMAIL_CHANGED("LoginEmailChanged"),
     PASSWORD_CHANGED("PasswordChanged"),
     PASSWORD_RESET("PasswordReset"),
     /** An administrator set an initial password for the account. */

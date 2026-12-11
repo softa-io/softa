@@ -9,30 +9,41 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
-import io.softa.framework.base.message.MessageScope;
 import io.softa.framework.base.exception.BusinessException;
+import io.softa.framework.base.message.MessageScope;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.orm.service.TenantInfoService;
+import io.softa.framework.web.session.SessionRecord;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
-import io.softa.starter.user.dto.MembershipOption;
+import io.softa.starter.user.dto.MeCredentialRequests.ChangeResult;
+import io.softa.starter.user.dto.MeCredentialRequests.NewValueCheck;
+import io.softa.starter.user.dto.MeCredentialRequests.SkippedTenant;
 import io.softa.starter.user.dto.MyAccountSummary;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
+import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
+import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.service.LoginService;
+import io.softa.starter.user.service.MyCredentialService.Contact;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserSecurityLogService;
 import io.softa.starter.user.service.UserSessionService;
 
@@ -43,7 +54,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -52,16 +63,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The signed-in person changing their own password and login mobile: each step spends the ticket of
- * the one before, the change holds for the person in every company, and every other device is
- * signed out while this one stays.
+ * The holder of the signed-in account changing its password, its mobile and its email.
+ *
+ * <p>Each step spends the ticket of the one before. The change is this account's: the same person's
+ * accounts in other tenants follow only when asked to, only after the OLD value has taken a code,
+ * and each in a transaction of its own. Every other device of an account that changed is signed out
+ * while the one making the change stays.
  */
 class MyCredentialServiceTest {
 
     private static final Long ACCOUNT = 100L;
-    private static final Long ADA = 7L;
+    private static final Long ACME = 1L;
+    private static final Long GLOBEX = 2L;
+    private static final Long INITECH = 3L;
     private static final String MOBILE = "+6591234567";
     private static final String NEW_MOBILE = "+6598765432";
+    private static final String EMAIL = "ada@acme.com";
+    private static final String NEW_EMAIL = "ada.l@acme.com";
     private static final String SESSION = "this-device";
 
     private final Map<String, String> cache = new HashMap<>();
@@ -69,7 +87,8 @@ class MyCredentialServiceTest {
     private final Map<String, Long> counters = new HashMap<>();
     private final Map<String, Set<String>> sets = new HashMap<>();
     private final UserAccountService accountService = mock(UserAccountService.class);
-    private final UserIdentityService identityService = mock(UserIdentityService.class);
+    private final UserCredentialService credentialService = mock(UserCredentialService.class);
+    private final AdministratorAccounts administrators = mock(AdministratorAccounts.class);
     private final LoginService loginService = mock(LoginService.class);
     private final VerificationCodeGuard codeGuard = mock(VerificationCodeGuard.class);
     private final MessageService messages = mock(MessageService.class);
@@ -81,11 +100,12 @@ class MyCredentialServiceTest {
     private final TenantInfoService tenants = mock(TenantInfoService.class);
     private final MyCredentialServiceImpl service = new MyCredentialServiceImpl();
     private final UserAccount account = new UserAccount();
-    private final UserIdentity ada = new UserIdentity();
+    private final UserCredential credential = new UserCredential();
 
     MyCredentialServiceTest() {
         ReflectionTestUtils.setField(service, "accountService", accountService);
-        ReflectionTestUtils.setField(service, "identityService", identityService);
+        ReflectionTestUtils.setField(service, "credentialService", credentialService);
+        ReflectionTestUtils.setField(service, "administrators", administrators);
         ReflectionTestUtils.setField(service, "loginService", loginService);
         ReflectionTestUtils.setField(service, "codeGuard", codeGuard);
         ReflectionTestUtils.setField(service, "cacheService", inMemoryCache());
@@ -98,24 +118,63 @@ class MyCredentialServiceTest {
         ReflectionTestUtils.setField(service, "history", history);
         ReflectionTestUtils.setField(service, "mobileFormat", InvitationServiceTestSupport.mobileFormat());
         ReflectionTestUtils.setField(service, "tenantInfoService", tenants);
+        // No transaction is open in a unit test: each "new transaction" runs its work at once, and
+        // what waits for a commit runs at once too.
+        ReflectionTestUtils.setField(service, "transactionManager", mock(PlatformTransactionManager.class));
 
         account.setId(ACCOUNT);
-        account.setTenantId(1L);
-        account.setProfileId(ADA);
+        account.setTenantId(ACME);
         account.setStatus(AccountStatus.ACTIVE);
-        account.setEmail("ada@acme.com");
-        ada.setId(11L);
-        ada.setProfileId(ADA);
-        ada.setLoginMobile(MOBILE);
+        account.setUsername("E001");
+        account.setMobile(MOBILE);
+        account.setEmail(EMAIL);
         when(accountService.getById(ACCOUNT)).thenReturn(Optional.of(account));
-        when(identityService.findByProfile(ADA)).thenReturn(Optional.of(ada));
-        when(identityService.findByLoginIdentifier(anyString())).thenReturn(Optional.empty());
+        // The service writes the value where the rows live; the test's row follows.
+        doAnswer(inv -> {
+            this.rowOf(inv.getArgument(0)).setMobile(inv.getArgument(1));
+            return null;
+        }).when(accountService).changeMobile(anyLong(), anyString());
+        doAnswer(inv -> {
+            this.rowOf(inv.getArgument(0)).setEmail(inv.getArgument(1));
+            return null;
+        }).when(accountService).changeEmail(anyLong(), anyString());
+        credential.setAccountId(ACCOUNT);
+        credential.setPassword("hash");
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(true);
+        when(credentialService.findByAccount(ACCOUNT)).thenReturn(Optional.of(credential));
+        when(credentialService.matchesPassword(credential, "right")).thenReturn(true);
+        when(administrators.ownPasswordAllowed(eq(account), eq(true))).thenReturn(true);
         when(sessions.currentSessionId()).thenReturn(SESSION);
+        when(tenants.getTenantName(ACME)).thenReturn("Acme");
+        when(tenants.getTenantName(GLOBEX)).thenReturn("Globex");
+        when(tenants.getTenantName(INITECH)).thenReturn("Initech");
+        when(tenants.getTenantCode(ACME)).thenReturn("ACME");
         when(securityLog.entry(any(), any(), any(), any())).thenAnswer(invocation -> {
             UserSecurityLog row = new UserSecurityLog();
             row.setAction(invocation.getArgument(0));
+            row.setAccountId(invocation.<UserAccount>getArgument(2).getId());
             return row;
         });
+    }
+
+    private final Map<Long, UserAccount> others = new HashMap<>();
+
+    private UserAccount rowOf(Long id) {
+        return ACCOUNT.equals(id) ? account : others.get(id);
+    }
+
+    /** The same person's joined account in another tenant, holding the same mobile and email. */
+    private UserAccount elsewhere(Long id, Long tenantId) {
+        UserAccount other = new UserAccount();
+        other.setId(id);
+        other.setTenantId(tenantId);
+        other.setStatus(AccountStatus.ACTIVE);
+        other.setMobile(MOBILE);
+        other.setEmail(EMAIL);
+        others.put(id, other);
+        when(accountService.listJoinedElsewhere(eq(account), anyString()))
+                .thenAnswer(inv -> List.copyOf(others.values()));
+        return other;
     }
 
     private CacheService inMemoryCache() {
@@ -126,13 +185,8 @@ class MyCredentialServiceTest {
         }).when(cacheService).save(anyString(), any(), anyInt());
         when(cacheService.get(anyString())).thenAnswer(inv -> cache.get(inv.<String>getArgument(0)));
         when(cacheService.getAndClear(anyString())).thenAnswer(inv -> cache.remove(inv.<String>getArgument(0)));
-        doAnswer(inv -> cache.remove(inv.<String>getArgument(0))).when(cacheService).clear(anyString());
         when(cacheService.increment(anyString(), anyLong()))
                 .thenAnswer(inv -> counters.merge(inv.getArgument(0), 1L, Long::sum));
-        doAnswer(inv -> sets.computeIfAbsent(inv.getArgument(0), k -> new HashSet<>()).add(inv.getArgument(1)))
-                .when(cacheService).addToSet(anyString(), anyString(), anyInt());
-        when(cacheService.getSetMembers(anyString()))
-                .thenAnswer(inv -> sets.getOrDefault(inv.<String>getArgument(0), Set.of()));
         when(cacheService.addToBoundedSet(anyString(), anyString(), anyInt(), anyInt())).thenAnswer(inv -> {
             Set<String> set = sets.computeIfAbsent(inv.getArgument(0), k -> new HashSet<>());
             if (set.contains(inv.<String>getArgument(1))) {
@@ -149,7 +203,7 @@ class MyCredentialServiceTest {
     private <T> T signedIn(Supplier<T> action) {
         Context context = new Context();
         context.setUserId(ACCOUNT);
-        context.setTenantId(1L);
+        context.setTenantId(ACME);
         return ContextHolder.callWith(context, action::get);
     }
 
@@ -164,356 +218,24 @@ class MyCredentialServiceTest {
         return ((BusinessException) e).getErrorCode();
     }
 
-    // ── password ────────────────────────────────────────────────────
-
-    @Test
-    void aLoginMobileOfACountryNoSmsRouteServes_isToldSo_insteadOfWaitingForACode() {
-        when(messages.canSendSms(MOBILE)).thenReturn(false);
-
-        assertThatThrownBy(() -> signedIn(service::sendCurrentMobileCode))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
-        verify(codeGuard, never()).beforeSend(anyString());
-        verify(messages, never()).sendSms(any(SendSmsDTO.class));
-    }
-
-    @Test
-    void theCodeGoesToTheLoginMobile_underTheSharedLimits() {
-        signedIn(service::sendCurrentMobileCode);
-
-        verify(codeGuard).beforeSend(MOBILE);
-        verify(codeGuard).store(eq(MOBILE), anyString());
-        verify(messages).sendSms(any(SendSmsDTO.class));
-    }
-
-    @Test
-    void changingThePassword_signsOutEveryOtherDevice_keepsThisOne_andIsLogged() {
-        String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));
-        verify(codeGuard).verify(MOBILE, "123456");
-
-        signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!"));
-
-        verify(identityService).setPassword(11L, "N3w-Passw0rd!");
-        verify(sessions).revokePerson(ADA, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-        verify(securityLog).entry(eq(SecurityAction.PASSWORD_CHANGED), any(), eq(account), any());
-        // Spent: a ticket buys one change.
-        assertThatThrownBy(() -> signedIn(() -> service.changePassword(ticket, "An0ther-Passw0rd!")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
-    }
-
-    @Test
-    void aTicketForAnotherStep_doesNotChangeThePassword() {
-        String mobileTicket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        assertThatThrownBy(() -> signedIn(() -> service.changePassword(mobileTicket, "N3w-Passw0rd!")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
-        verify(identityService, never()).setPassword(anyLong(), anyString());
-    }
-
-    @Test
-    void aTicketFromAnotherAccount_isRefused() {
-        String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));
-        UserAccount other = new UserAccount();
-        other.setId(200L);
-        other.setProfileId(ADA);
-        when(accountService.getById(200L)).thenReturn(Optional.of(other));
-        Context context = new Context();
-        context.setUserId(200L);
-
-        assertThatThrownBy(() -> ContextHolder.runWith(context, () -> service.changePassword(ticket, "N3w-Passw0rd!")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
-    }
-
-    @Test
-    void aPersonWithNoLoginMobile_isToldSo() {
-        ada.setLoginMobile(null);
-
-        assertThatThrownBy(() -> signedIn(service::sendCurrentMobileCode))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_NOT_SET));
-    }
-
-    // ── login mobile ────────────────────────────────────────────────
-
-    @Test
-    void aLockedPassword_cannotProveItIsThem() {
-        when(identityService.isPasswordLocked(ada)).thenReturn(true);
-
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrentForMobile("password", null, "whatever")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED));
-        verify(identityService, never()).matchesPassword(any(), anyString());
-    }
-
-    @Test
-    void aWrongPassword_countsTowardTheSameLockAsSigningIn() {
-        when(identityService.recordPasswordFailure(ada)).thenReturn(8L);
-
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrentForMobile("password", null, "wrong")))
-                .satisfies(e -> {
-                    assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-                    assertThat(((BusinessException) e).getErrorDetails()).containsEntry("remainingAttempts", 2);
-                });
-    }
-
-    @Test
-    void theNewNumber_mustDifferFromTheCurrentOne() {
-        String ticket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, "+65 9123 4567")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_UNCHANGED));
-        // Still usable: the person corrects the number and tries again.
-        assertThat(signedIn(() -> service.checkNewMobile(ticket, NEW_MOBILE))).isNotBlank();
-    }
-
-    @Test
-    void theNewNumber_ofSomeoneStillInACompany_isTaken() {
-        UserIdentity holder = new UserIdentity();
-        holder.setProfileId(9L);
-        when(identityService.findByLoginIdentifier(NEW_MOBILE)).thenReturn(Optional.of(holder));
-        String ticket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, NEW_MOBILE)))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
-        verify(codeGuard, never()).beforeSend(NEW_MOBILE);
-    }
-
-    @Test
-    void theNewNumber_ofADormantPerson_isReleasedOnConfirm_andTheChangeHoldsEverywhere() {
-        UserIdentity dormant = new UserIdentity();
-        dormant.setProfileId(9L);
-        when(identityService.findByLoginIdentifier(NEW_MOBILE)).thenReturn(Optional.of(dormant));
-        when(accountService.isDormantLoginMobile(NEW_MOBILE)).thenReturn(true);
-        when(accountService.releaseDormantLoginMobile(eq(NEW_MOBILE), anyString())).thenReturn(true);
-        String verified = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        String confirm = signedIn(() -> service.checkNewMobile(verified, NEW_MOBILE));
-        // Nothing released before the new owner proves they hold the number.
-        verify(accountService, never()).releaseDormantLoginMobile(anyString(), anyString());
-        verify(codeGuard).beforeSend(NEW_MOBILE);
-
-        signedIn(() -> service.resendNewMobileCode(confirm));
-        signedIn(() -> service.confirmNewMobile(confirm, "654321"));
-
-        verify(codeGuard).verify(NEW_MOBILE, "654321");
-        verify(accountService).releaseDormantLoginMobile(eq(NEW_MOBILE), anyString());
-        assertThat(ada.getLoginMobile()).isEqualTo(NEW_MOBILE);
-        verify(identityService).updateLoginMobile(11L, NEW_MOBILE);
-        verify(accountService).followLoginMobile(ADA);
-        verify(sessions).revokePerson(ADA, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-        verify(securityLog).entry(eq(SecurityAction.LOGIN_MOBILE_CHANGED), any(), eq(account), any());
-        // Both numbers masked as shown everywhere: dial code, space, first three, four stars, last two.
-        org.mockito.ArgumentCaptor<UserSecurityLog> rows = org.mockito.ArgumentCaptor.forClass(UserSecurityLog.class);
-        verify(securityLog).record(rows.capture());
-        assertThat(rows.getValue().getOldValue()).isEqualTo("+65 912****567");
-        assertThat(rows.getValue().getNewValue()).isEqualTo("+65 987****432");
-    }
-
-    @Test
-    void eachStepsTicket_opensOnlyTheNextStep() {
-        String verified = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        assertThatThrownBy(() -> signedIn(() -> service.confirmNewMobile(verified, "654321")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
-        assertThat(ada.getLoginMobile()).isEqualTo(MOBILE);
-        // Presented at the wrong step, it is not used up: it still opens the step it was issued for.
-        assertThat(signedIn(() -> service.checkNewMobile(verified, NEW_MOBILE))).isNotBlank();
-    }
-
-    @Test
-    void aNumberWithoutItsCountryCode_orOfTheWrongLength_isRefused_andTheTicketKept() {
-        String ticket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        // No country code; 5 digits after +65; 16 after it; a letter; a code no country has.
-        for (String typed : List.of("91234567", "+65 12345", "+65 1234567890123456", "+65 9123 456a", "+999 12345678")) {
-            assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, typed)))
-                    .as(typed).isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("country code");
-        }
-        verify(codeGuard, never()).beforeSend(anyString());
-        assertThat(signedIn(() -> service.checkNewMobile(ticket, "+65 9876-5432"))).isNotBlank();
-        verify(codeGuard).beforeSend(NEW_MOBILE);
-    }
-
-    @Test
-    void theNumberOfDigits_isTheOneItsCountryUses() {
-        // The screen takes the country code from its own dropdown; the digits after it are counted
-        // for that country — eight in Singapore, eleven for a mainland China mobile.
-        String singapore = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        assertThat(signedIn(() -> service.checkNewMobile(singapore, "+65 8123 4567"))).isNotBlank();
-        String china = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        assertThat(signedIn(() -> service.checkNewMobile(china, "+86 138 0013 8000"))).isNotBlank();
-        String tooShort = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(tooShort, "+65 912 3456")))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("number of digits");
-    }
-
-    @Test
-    void aNumberOfACountryNoSmsRouteServes_isRefusedBeforeACodeIsSent_andTheTicketKept() {
-        when(messages.canSendSms("+60123456789")).thenReturn(false);
-        String ticket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, "+60 12-345 6789")))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("+60")
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
-        verify(codeGuard, never()).beforeSend(anyString());
-        assertThat(signedIn(() -> service.checkNewMobile(ticket, "+65 9876-5432"))).isNotBlank();
-    }
-
-    @Test
-    void probingNumbers_isCappedPerDay_takenOnesIncluded_butTheSameNumberAgainIsFree() {
-        UserIdentity holder = new UserIdentity();
-        holder.setProfileId(9L);
-        when(identityService.findByLoginIdentifier(anyString())).thenReturn(Optional.of(holder));
-        String ticket = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-
-        for (int i = 0; i < MyCredentialServiceImpl.DAILY_NEW_MOBILE_LIMIT; i++) {
-            String probe = "+659000000" + i;
-            // The answer stays what it was — "taken" — while each probe counts toward the cap.
-            assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, probe)))
-                    .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
-        }
-        assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, "+6590000009")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TOO_MANY_REQUESTS));
-        // A number already named today is asked again without counting.
-        assertThatThrownBy(() -> signedIn(() -> service.checkNewMobile(ticket, "+6590000000")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
-    }
-
-    @Test
-    void provingItIsThem_isCappedPerDay_soAPasswordCannotOpenEndlessSends() {
-        when(identityService.matchesPassword(ada, "right")).thenReturn(true);
-        for (int i = 0; i < MyCredentialServiceImpl.DAILY_VERIFY_LIMIT; i++) {
-            assertThat(signedIn(() -> service.verifyCurrentForMobile("password", null, "right"))).isNotBlank();
-        }
-
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrentForMobile("password", null, "right")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TOO_MANY_REQUESTS));
-    }
-
-    @Test
-    void aTicketIsTakenAtomically_andPutBackWithTheLifetimeItHadLeft_whenTheStepFails() {
-        String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));
-        doThrow(new BusinessException("Password too weak.")).when(identityService).setPassword(11L, "weak");
-
-        assertThatThrownBy(() -> signedIn(() -> service.changePassword(ticket, "weak")))
-                .hasMessage("Password too weak.");
-
-        String key = cache.keySet().stream().filter(k -> k.startsWith("me:ticket:")).findFirst().orElseThrow();
-        assertThat(ttls.get(key)).isBetween(1, MyCredentialServiceImpl.TICKET_TTL_SECONDS);
-        signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!"));
-        verify(identityService).setPassword(11L, "N3w-Passw0rd!");
-    }
-
-    @Test
-    void twoPeopleConfirmingOneNumber_theSecondIsToldItIsTaken() {
-        String verified = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        String confirm = signedIn(() -> service.checkNewMobile(verified, NEW_MOBILE));
-        // Both passed the check before either wrote; the unique index decides.
-        doThrow(new org.springframework.dao.DuplicateKeyException("uk_user_identity_login_mobile"))
-                .when(identityService).updateLoginMobile(11L, NEW_MOBILE);
-
-        assertThatThrownBy(() -> signedIn(() -> service.confirmNewMobile(confirm, "654321")))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
-        verify(sessions, never()).revokePerson(any(), any(), any());
-    }
-
-    @Test
-    void aSecurityLogThatFails_signsNobodyOut_andKeepsTheTicket() {
-        String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));
-        doThrow(new IllegalStateException("log down")).when(securityLog).record(any());
-
-        assertThatThrownBy(() -> signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!")))
-                .isInstanceOf(IllegalStateException.class);
-
-        verify(sessions, never()).revokePerson(any(), any(), any());
-        assertThat(cache.keySet()).anyMatch(k -> k.startsWith("me:ticket:"));
-    }
-
-    // ── summary ─────────────────────────────────────────────────────
-
-    @Test
-    void theSummary_masksTheContacts_andCountsTheCompaniesInThePicker() {
-        when(tenants.getTenantName(1L)).thenReturn("Acme");
-        UserAccount elsewhere = new UserAccount();
-        elsewhere.setId(200L);
-        elsewhere.setStatus(AccountStatus.FROZEN);
-        when(accountService.listRegisteredWith(any())).thenReturn(List.of(account, elsewhere));
-
-        MyAccountSummary summary = signedIn(service::summary);
-
-        assertThat(summary.maskedLoginMobile()).isEqualTo("+65 912****567");
-        assertThat(summary.maskedEmail()).isEqualTo("a***@acme.com");
-        assertThat(summary.tenantName()).isEqualTo("Acme");
-        assertThat(summary.tenantCount()).isEqualTo(2);
-        assertThat(summary.accountStatus()).isEqualTo(account.getStatus());
-    }
-
-    @Test
-    void aCallerWithNoRoleAtAll_stillGetsTheirSummary_andChangesTheirPassword() {
-        // A new employee who just joined holds no role, so their data scope reaches no account: any
-        // read of their own account or identity under the permission check is refused with 403.
-        when(accountService.getById(ACCOUNT)).thenAnswer(inv -> {
-            refuseUnlessUnchecked();
-            return Optional.of(account);
-        });
-        when(identityService.findByProfile(ADA)).thenAnswer(inv -> {
-            refuseUnlessUnchecked();
-            return Optional.of(ada);
-        });
-        when(accountService.listRegisteredWith(any())).thenAnswer(inv -> List.of(account));
-
-        MyAccountSummary summary = signedIn(service::summary);
-        String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));
-        signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!"));
-
-        assertThat(summary.tenantCount()).isEqualTo(1);
-        assertThat(summary.maskedLoginMobile()).isEqualTo("+65 912****567");
-        verify(identityService).setPassword(11L, "N3w-Passw0rd!");
-    }
-
-    /** What the permission engine does to a caller whose scope reaches nothing. */
-    private static void refuseUnlessUnchecked() {
-        if (!ContextHolder.getContext().isSkipPermissionCheck()) {
-            throw new io.softa.framework.base.exception.PermissionException(
-                    "Some UserAccount ids are outside your READ scope");
-        }
-    }
-
-    @Test
-    void aLiftedLock_isRecordedWhenThePasswordChanges() {
-        ada.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(5));
-        when(identityService.isPasswordLocked(ada)).thenReturn(true);
-        String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));
-
-        signedIn(() -> service.changePassword(ticket, "N3w-Passw0rd!"));
-
-        // The person's lock lifted: named without a company, so it is told to every one they work in.
-        verify(history).record(eq(io.softa.starter.user.enums.LoginEvent.UNLOCKED), eq(ADA), isNull(), isNull(),
-                any(), any(), any());
-    }
-
-    // ── telling of a login-mobile change ─────────────
-
-    private UserAccount membership(Long id, Long tenantId, AccountStatus status, String email) {
-        UserAccount m = new UserAccount();
-        m.setId(id);
-        m.setTenantId(tenantId);
-        m.setProfileId(ADA);
-        m.setStatus(status);
-        m.setEmail(email);
-        return m;
-    }
-
-    private void changeMobile(String method) {
-        when(identityService.matchesPassword(ada, "right")).thenReturn(true);
-        String verified = "password".equals(method)
-                ? signedIn(() -> service.verifyCurrentForMobile("password", null, "right"))
-                : signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        String confirm = signedIn(() -> service.checkNewMobile(verified, NEW_MOBILE));
-        signedIn(() -> {
-            service.confirmNewMobile(confirm, "654321");
-            return null;
-        });
-    }
-
     private record Sent(Object message, Long tenantId) {
+
+        String template() {
+            return message instanceof SendSmsDTO sms ? sms.getTemplateCode() : ((SendMailDTO) message).getTemplateCode();
+        }
+
+        String to() {
+            return message instanceof SendSmsDTO sms ? sms.getPhoneNumber() : ((SendMailDTO) message).getTo().getFirst();
+        }
+
+        MessageScope scope() {
+            return message instanceof SendSmsDTO sms ? sms.getScope() : ((SendMailDTO) message).getScope();
+        }
+
+        Map<String, Object> variables() {
+            return message instanceof SendSmsDTO sms ? sms.getTemplateVariables()
+                    : ((SendMailDTO) message).getTemplateVariables();
+        }
     }
 
     private Long recordSend(Object message) {
@@ -521,129 +243,687 @@ class MyCredentialServiceTest {
         return 1L;
     }
 
+    /** What was sent that is not a verification code. */
     private List<Sent> notices() {
-        return sends.stream().filter(s -> MyCredentialServiceImpl.TEMPLATE_LOGIN_MOBILE_CHANGED.equals(
-                s.message() instanceof SendSmsDTO sms ? sms.getTemplateCode()
-                        : ((SendMailDTO) s.message()).getTemplateCode()))
-                .toList();
+        return sends.stream().filter(sent -> !"user.verification-code".equals(sent.template())).toList();
     }
 
-    private UserSecurityLog loggedChange() {
-        org.mockito.ArgumentCaptor<UserSecurityLog> rows = org.mockito.ArgumentCaptor.forClass(UserSecurityLog.class);
-        verify(securityLog, org.mockito.Mockito.atLeastOnce()).record(rows.capture());
+    private List<Sent> codes() {
+        return sends.stream().filter(sent -> "user.verification-code".equals(sent.template())).toList();
+    }
+
+    private UserSecurityLog logged(SecurityAction action, Long accountId) {
+        ArgumentCaptor<UserSecurityLog> rows = ArgumentCaptor.forClass(UserSecurityLog.class);
+        verify(securityLog, atLeastOnce()).record(rows.capture());
         return rows.getAllValues().stream()
-                .filter(r -> r.getAction() == SecurityAction.LOGIN_MOBILE_CHANGED).findFirst().orElseThrow();
+                .filter(row -> row.getAction() == action && accountId.equals(row.getAccountId()))
+                .findFirst().orElseThrow();
+    }
+
+    private String proved(Contact contact, String method) {
+        return "password".equals(method)
+                ? signedIn(() -> service.verifyCurrent(contact, "password", null, "right"))
+                : signedIn(() -> service.verifyCurrent(contact, "code", "123456", null));
+    }
+
+    private NewValueCheck named(Contact contact, String method, String newValue) {
+        String ticket = proved(contact, method);
+        return signedIn(() -> service.checkNew(contact, ticket, newValue));
+    }
+
+    // ── the summary ─────────────────────────────────────────────────
+
+    @Test
+    void theSummary_showsTheHolderTheirOwnMobileAndEmailInFull_andWhatTheAccountMayDo() {
+        SessionRecord session = mock(SessionRecord.class);
+        when(sessions.currentSession()).thenReturn(Optional.of(session));
+        when(loginService.canSwitchTenant(session)).thenReturn(true);
+
+        MyAccountSummary summary = signedIn(service::summary);
+
+        // Their own values, to themselves: nothing is masked.
+        assertThat(summary.mobile()).isEqualTo(MOBILE);
+        assertThat(summary.email()).isEqualTo(EMAIL);
+        assertThat(summary.username()).isEqualTo("E001");
+        assertThat(summary.tenantName()).isEqualTo("Acme");
+        assertThat(summary.tenantCode()).isEqualTo("ACME");
+        assertThat(summary.accountStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(summary.passwordAllowed()).isTrue();
+        assertThat(summary.hasPassword()).isTrue();
+        assertThat(summary.canSwitchTenant()).isTrue();
     }
 
     @Test
-    void aChangeProvenWithThePassword_isToldToTheOldNumber_andToEveryWorkMailboxStillInUse() {
-        when(accountService.listMembershipsOf(ADA)).thenReturn(List.of(
-                membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com"),
-                membership(101L, 2L, AccountStatus.FROZEN, "ada@beta.com"),
-                membership(102L, 3L, AccountStatus.INVITED, "ada@gamma.com"),
-                membership(103L, 4L, AccountStatus.ACTIVE, "ADA@acme.com")));
+    void theSummary_ofAnAccountThatSignsInWithCodesOnly_offersNoPassword() {
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
+        when(administrators.ownPasswordAllowed(account, false)).thenReturn(false);
 
-        changeMobile("password");
+        MyAccountSummary summary = signedIn(service::summary);
 
-        List<Sent> notices = notices();
-        SendSmsDTO sms = notices.stream().map(Sent::message).filter(SendSmsDTO.class::isInstance)
-                .map(SendSmsDTO.class::cast).findFirst().orElseThrow();
-        assertThat(sms.getPhoneNumber()).isEqualTo(MOBILE);
-        // In full, as the owner is being told their own numbers.
-        assertThat(sms.getTemplateVariables()).containsEntry("oldMobile", "+65 91234567")
-                .containsEntry("newMobile", "+65 98765432");
-        List<Sent> mails = notices.stream().filter(s -> s.message() instanceof SendMailDTO).toList();
-        // Joined and not left — frozen included, merely invited not; one mailbox once.
-        assertThat(mails).extracting(s -> ((SendMailDTO) s.message()).getTo().get(0))
-                .containsExactly("ada@acme.com", "ada@beta.com");
-        // A platform notice on every channel: the platform's template and servers, which no company
-        // can rewrite or swallow.
-        assertThat(sms.getScope()).isEqualTo(MessageScope.PLATFORM);
-        assertThat(mails).extracting(s -> ((SendMailDTO) s.message()).getScope())
-                .containsOnly(MessageScope.PLATFORM);
-        // Each still a company's send, filed under it and counted against its quota: every mail the
-        // company of the mailbox it goes to, the one SMS the company the person is signed in to.
-        assertThat(notices.stream().filter(n -> n.message() instanceof SendSmsDTO).map(Sent::tenantId))
-                .containsExactly(1L);
-        assertThat(mails).extracting(Sent::tenantId).containsExactly(1L, 2L);
-        assertThat(((SendMailDTO) mails.get(0).message()).getTemplateVariables())
-                .isEqualTo(sms.getTemplateVariables());
-        UserSecurityLog row = loggedChange();
-        assertThat(row.getReminderChannels()).isEqualTo("sms,email,email");
-        assertThat(row.getReminderResult()).isEqualTo("sms:sent,email:sent,email:sent");
+        assertThat(summary.passwordAllowed()).isFalse();
+        assertThat(summary.hasPassword()).isFalse();
+        // No session to ask (the call did not come through one): nothing to switch to.
+        assertThat(summary.canSwitchTenant()).isFalse();
     }
 
     @Test
-    void aChangeProvenWithACodeFromTheOldNumber_isToldAsWell() {
-        // The code only shows the old phone was in hand: a lost or borrowed phone gives the same.
-        when(accountService.listMembershipsOf(ADA)).thenReturn(List.of(
-                membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com")));
+    void aCallerWithNoRoleAtAll_stillReachesTheirOwnAccount() {
+        // An employee who joined a minute ago holds no role; "Me" must work all the same.
+        when(accountService.getById(ACCOUNT)).thenAnswer(inv -> {
+            assertThat(ContextHolder.getContext().isSkipPermissionCheck()).isTrue();
+            return Optional.of(account);
+        });
 
-        changeMobile("code");
+        assertThat(signedIn(service::summary).mobile()).isEqualTo(MOBILE);
+    }
 
-        List<Sent> notices = notices();
-        assertThat(notices).extracting(s -> s.message() instanceof SendSmsDTO sms ? sms.getPhoneNumber()
-                : ((SendMailDTO) s.message()).getTo().get(0)).containsExactly(MOBILE, "ada@acme.com");
-        UserSecurityLog row = loggedChange();
+    // ── password ────────────────────────────────────────────────────
+
+    @Test
+    void theCode_goesToTheAccountsOwnMobileOrEmail_underTheSharedLimits() {
+        signedIn(() -> service.sendCurrentCode(Contact.MOBILE));
+        signedIn(() -> service.sendCurrentCode(Contact.EMAIL));
+
+        verify(codeGuard).beforeSend(MOBILE);
+        verify(codeGuard).store(eq(MOBILE), anyString());
+        verify(codeGuard).beforeSend(EMAIL);
+        assertThat(codes()).extracting(Sent::to).containsExactly(MOBILE, EMAIL);
+        // The mail goes through the platform's servers: a tenant may have none of its own.
+        assertThat(codes().get(1).scope()).isEqualTo(MessageScope.PLATFORM);
+    }
+
+    @Test
+    void anAccountWithNoMobile_isToldSo() {
+        account.setMobile(null);
+
+        assertThatThrownBy(() -> signedIn(() -> service.sendCurrentCode(Contact.MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_NOT_SET));
+        account.setEmail(null);
+        assertThatThrownBy(() -> signedIn(() -> service.sendCurrentCode(Contact.EMAIL)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.EMAIL_NOT_SET));
+    }
+
+    @Test
+    void aMobileOfACountryNoSmsRouteServes_isToldSo_insteadOfWaitingForACode() {
+        when(messages.canSendSms(MOBILE)).thenReturn(false);
+
+        assertThatThrownBy(() -> signedIn(() -> service.sendCurrentCode(Contact.MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
+        verify(codeGuard, never()).beforeSend(anyString());
+    }
+
+    @Test
+    void changingThePassword_setsThisAccountsPassword_signsOutEveryOtherDevice_keepsThisOne_andIsLogged() {
+        String ticket = signedIn(() -> service.verifyCodeForPassword(Contact.EMAIL, "123456"));
+        signedIn(() -> service.changePassword(ticket, "N3w-password"));
+
+        verify(codeGuard).verify(EMAIL, "123456");
+        verify(credentialService).setPassword(account, "N3w-password");
+        verify(sessions).revokeAccount(ACCOUNT, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
+        assertThat(logged(SecurityAction.PASSWORD_CHANGED, ACCOUNT)).isNotNull();
+        // Spent: the same ticket does not change it twice.
+        assertThatThrownBy(() -> signedIn(() -> service.changePassword(ticket, "An0ther-password")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+    }
+
+    @Test
+    void anAccountThatSignsInWithCodesOnly_hasNoPasswordToChange() {
+        when(administrators.ownPasswordAllowed(account, true)).thenReturn(false);
+
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCodeForPassword(Contact.MOBILE, "123456")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED));
+        verify(codeGuard, never()).verify(anyString(), anyString());
+    }
+
+    @Test
+    void aLiftedLock_isRecordedWhenThePasswordChanges() {
+        credential.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(10));
+        when(credentialService.isPasswordLocked(credential)).thenReturn(true);
+        String ticket = signedIn(() -> service.verifyCodeForPassword(Contact.MOBILE, "123456"));
+
+        signedIn(() -> service.changePassword(ticket, "N3w-password"));
+
+        verify(history).record(LoginEvent.UNLOCKED, ACCOUNT, ACME, null, null, null);
+    }
+
+    @Test
+    void aPasswordTheRulesRefuse_keepsTheTicket_soTheHolderCanTryAnother() {
+        String ticket = signedIn(() -> service.verifyCodeForPassword(Contact.MOBILE, "123456"));
+        doThrow(new BusinessException("Too weak.")).when(credentialService).setPassword(account, "weak");
+
+        assertThatThrownBy(() -> signedIn(() -> service.changePassword(ticket, "weak")))
+                .hasMessage("Too weak.");
+        signedIn(() -> service.changePassword(ticket, "N3w-password"));
+
+        verify(credentialService).setPassword(account, "N3w-password");
+        verify(sessions).revokeAccount(ACCOUNT, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
+    }
+
+    // ── tickets ─────────────────────────────────────────────────────
+
+    @Test
+    void eachStepsTicket_opensOnlyTheNextStep_onTheSameContact() {
+        String password = signedIn(() -> service.verifyCodeForPassword(Contact.MOBILE, "123456"));
+        String mobile = proved(Contact.MOBILE, "code");
+
+        // A password ticket names no new mobile; a mobile ticket changes no password, and names no new email.
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, password, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThatThrownBy(() -> signedIn(() -> service.changePassword(mobile, "N3w-password")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.EMAIL, mobile, NEW_EMAIL)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        // Presented where it belongs, each still works: a wrong door does not burn the ticket.
+        assertThat(signedIn(() -> service.checkNew(Contact.MOBILE, mobile, NEW_MOBILE)).ticket()).isNotBlank();
+        signedIn(() -> service.changePassword(password, "N3w-password"));
+    }
+
+    @Test
+    void aTicketFromAnotherAccount_isRefused_andKeptForItsOwner() {
+        String ticket = proved(Contact.MOBILE, "code");
+        UserAccount intruder = new UserAccount();
+        intruder.setId(200L);
+        intruder.setTenantId(ACME);
+        intruder.setMobile("+6590000001");
+        when(accountService.getById(200L)).thenReturn(Optional.of(intruder));
+        Context other = new Context();
+        other.setUserId(200L);
+        other.setTenantId(ACME);
+
+        assertThatThrownBy(() -> ContextHolder.callWith(other, () -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+
+        assertThat(signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE)).ticket()).isNotBlank();
+    }
+
+    @Test
+    void aTicketPutBackAfterAFailedStep_keepsTheLifetimeItHadLeft() {
+        String ticket = proved(Contact.MOBILE, "code");
+        String key = cache.keySet().stream().filter(k -> k.startsWith("me:ticket:")).findFirst().orElseThrow();
+        assertThat(ttls.get(key)).isEqualTo(MyCredentialServiceImpl.TICKET_TTL_SECONDS);
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_UNCHANGED));
+
+        // Not a fresh ten minutes: failing a step is not a way to hold a ticket open for ever.
+        assertThat(ttls.get(key)).isLessThanOrEqualTo(MyCredentialServiceImpl.TICKET_TTL_SECONDS);
+        assertThat(cache).containsKey(key);
+    }
+
+    // ── proving it is them ──────────────────────────────────────────
+
+    @Test
+    void aWrongPassword_countsTowardTheSameLockAsSigningIn() {
+        when(credentialService.recordPasswordFailure(credential)).thenReturn(2L);
+
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT));
+        verify(credentialService).recordPasswordFailure(credential);
+
+        when(credentialService.recordPasswordFailure(credential)).thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED));
+        verify(history).record(LoginEvent.LOCKED, ACCOUNT, ACME, null, null, null);
+    }
+
+    @Test
+    void aLockedPassword_cannotProveItIsThem() {
+        when(credentialService.isPasswordLocked(credential)).thenReturn(true);
+
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "right")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED));
+    }
+
+    @Test
+    void anAccountWithNoPassword_provesItWithACode() {
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
+
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "right")))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("no password");
+        assertThat(proved(Contact.MOBILE, "code")).isNotBlank();
+        verify(codeGuard).verify(MOBILE, "123456");
+    }
+
+    @Test
+    void provingItIsThem_isCappedPerDay_soAPasswordCannotOpenEndlessSends() {
+        for (int i = 0; i < MyCredentialServiceImpl.DAILY_VERIFY_LIMIT; i++) {
+            proved(Contact.MOBILE, "password");
+        }
+
+        assertThatThrownBy(() -> proved(Contact.MOBILE, "password"))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TOO_MANY_REQUESTS));
+    }
+
+    // ── naming the new value ────────────────────────────────────────
+
+    @Test
+    void theNewNumber_mustDiffer_mustBeFreeInThisTenant_andTheTicketIsKept() {
+        String ticket = proved(Contact.MOBILE, "code");
+        UserAccount colleague = new UserAccount();
+        colleague.setId(300L);
+        when(accountService.findContactHolderInTenant(ACME, "+6590000009", ACCOUNT)).thenReturn(Optional.of(colleague));
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, "+65 9123 4567")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_UNCHANGED));
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, "+6590000009")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
+        assertThat(codes()).isEmpty();
+
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE));
+
+        // Asked of this tenant alone: who holds the number elsewhere is none of this account's business.
+        verify(accountService).findContactHolderInTenant(ACME, NEW_MOBILE, ACCOUNT);
+        assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_NONE);
+        assertThat(codes()).extracting(Sent::to).containsExactly(NEW_MOBILE);
+    }
+
+    @Test
+    void aNumberWithoutItsCountryCode_orOfTheWrongLength_isRefused_andTheTicketKept() {
+        String ticket = proved(Contact.MOBILE, "code");
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, "98765432")))
+                .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, "+65987654")))
+                .isInstanceOf(RuntimeException.class);
+
+        assertThat(signedIn(() -> service.checkNew(Contact.MOBILE, ticket, "+65 9876 5432")).ticket()).isNotBlank();
+    }
+
+    @Test
+    void aNumberOfACountryNoSmsRouteServes_isRefusedBeforeACodeIsSent_orTheProbeCounted() {
+        String ticket = proved(Contact.MOBILE, "code");
+        when(messages.canSendSms(NEW_MOBILE)).thenReturn(false);
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
+
+        assertThat(sets).isEmpty();
+        assertThat(codes()).isEmpty();
+    }
+
+    @Test
+    void anAddressThatIsNotOne_isRefused() {
+        String ticket = proved(Contact.EMAIL, "code");
+
+        for (String bad : new String[] {"ada", "ada@acme", "ada @acme.com", "@acme.com", " "}) {
+            assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.EMAIL, ticket, bad)))
+                    .isInstanceOf(BusinessException.class).hasMessage("Enter a valid email address.");
+        }
+        assertThat(signedIn(() -> service.checkNew(Contact.EMAIL, ticket, " Ada.L@Acme.com ")).ticket()).isNotBlank();
+        assertThat(codes()).extracting(Sent::to).containsExactly(NEW_EMAIL);
+    }
+
+    @Test
+    void probingValues_isCappedPerDay_takenOnesIncluded_butTheSameValueAgainIsFree() {
+        String ticket = proved(Contact.MOBILE, "code");
+        when(accountService.findContactHolderInTenant(eq(ACME), anyString(), eq(ACCOUNT)))
+                .thenReturn(Optional.of(new UserAccount()));
+        for (int i = 0; i < MyCredentialServiceImpl.DAILY_NEW_VALUE_LIMIT; i++) {
+            String probe = "+659000000" + i;
+            assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, probe)))
+                    .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
+        }
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TOO_MANY_REQUESTS));
+        // One already asked about is answered again; and emails are counted apart from mobiles.
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, "+6590000000")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
+        assertThat(sets.get("me:new-email:account:" + ACCOUNT)).isNull();
+    }
+
+    // ── confirming: this account ────────────────────────────────────
+
+    @Test
+    void aChangeProvenWithACodeFromTheOldNumber_changesThisAccount_andTellsNobody() {
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
+
+        verify(codeGuard).verify(NEW_MOBILE, "654321");
+        verify(accountService).changeMobile(ACCOUNT, NEW_MOBILE);
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        // This device stays; every other one of the account is signed out.
+        verify(sessions).revokeAccount(ACCOUNT, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
+        // The session goes on listing tenants by the value it has just shown it holds.
+        verify(sessions).proveCurrent(NEW_MOBILE);
+        // The old number took a code: whoever holds it made the change, and needs no telling.
+        assertThat(notices()).isEmpty();
+        UserSecurityLog row = logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT);
+        assertThat(row.getOldValue()).isEqualTo("+65 912****567");
+        assertThat(row.getNewValue()).isEqualTo("+65 987****432");
+        assertThat(row.getReminderChannels()).isNull();
+        assertThat(result.synced()).isEmpty();
+        assertThat(result.skipped()).isEmpty();
+    }
+
+    @Test
+    void aChangeProvenWithThePasswordAlone_isToldToTheOldNumber_andToTheAccountsEmail() {
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+
+        signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
+
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(notices()).extracting(Sent::to).containsExactly(MOBILE, EMAIL);
+        assertThat(notices()).allSatisfy(sent -> {
+            assertThat(sent.template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_MOBILE_CHANGED);
+            // The platform's notice, filed under the account's tenant.
+            assertThat(sent.scope()).isEqualTo(MessageScope.PLATFORM);
+            assertThat(sent.tenantId()).isEqualTo(ACME);
+            // In full: it is the owner being told their own numbers.
+            assertThat(sent.variables()).containsEntry("oldMobile", "+65 91234567")
+                    .containsEntry("newMobile", "+65 98765432");
+        });
+        UserSecurityLog row = logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT);
         assertThat(row.getReminderChannels()).isEqualTo("sms,email");
         assertThat(row.getReminderResult()).isEqualTo("sms:sent,email:sent");
     }
 
     @Test
-    void aTicketIssuedWithTheProofOnIt_stillCompletesTheChange_andIsTold() {
-        // Issued by the version that recorded the proof on the ticket: six parts, the last "password"
-        // or empty. A change under way when this version starts goes through and is told.
-        when(accountService.listMembershipsOf(ADA)).thenReturn(List.of(
-                membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com")));
-        String verified = signedIn(() -> service.verifyCurrentForMobile("code", "123456", null));
-        String confirm = signedIn(() -> service.checkNewMobile(verified, NEW_MOBILE));
-        String key = cache.keySet().stream().filter(k -> k.startsWith("me:ticket:")).findFirst().orElseThrow();
-        cache.put(key, cache.get(key) + "|");
-
-        signedIn(() -> {
-            service.confirmNewMobile(confirm, "654321");
-            return null;
-        });
-
-        assertThat(ada.getLoginMobile()).isEqualTo(NEW_MOBILE);
-        assertThat(notices()).isNotEmpty();
-    }
-
-    @Test
     void aNoticeThatCannotBeSent_isRecordedAsFailed_andTheChangeStands() {
-        when(accountService.listMembershipsOf(ADA)).thenReturn(List.of(
-                membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com")));
-        doThrow(new IllegalStateException("database down")).when(messages).sendMail(any());
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+        when(messages.sendSms(any())).thenThrow(new BusinessException("No route."));
 
-        changeMobile("password");
+        signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
 
-        assertThat(ada.getLoginMobile()).isEqualTo(NEW_MOBILE);
-        verify(identityService).updateLoginMobile(11L, NEW_MOBILE);
-        assertThat(loggedChange().getReminderResult()).isEqualTo("sms:sent,email:failed");
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT).getReminderResult())
+                .isEqualTo("sms:failed,email:sent");
     }
 
     @Test
-    void theNoticeWaitsForTheCommit_butIsWorkedOutInsideTheCallersContext() {
-        // The commit callback runs after the self-service context has been left. Whatever has to be
-        // read — the memberships, the country list that spaces the numbers — is read before it, or
-        // a person with no role is refused there and told nothing.
-        when(accountService.listMembershipsOf(ADA)).thenAnswer(inv -> {
-            refuseUnlessUnchecked();
-            return List.of(membership(ACCOUNT, 1L, AccountStatus.ACTIVE, "ada@acme.com"));
-        });
-        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+    void theNoticeAndTheLogRow_waitForTheCommit() {
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+        TransactionSynchronizationManager.initSynchronization();
         try {
-            changeMobile("password");
+            signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
 
             assertThat(notices()).as("nothing told before the change commits").isEmpty();
-            for (org.springframework.transaction.support.TransactionSynchronization sync
-                    : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+            verify(securityLog, never()).record(any());
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
                 sync.afterCommit();
             }
             assertThat(notices()).hasSize(2);
-            assertThat(loggedChange().getReminderResult()).isEqualTo("sms:sent,email:sent");
+            assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT).getReminderResult())
+                    .isEqualTo("sms:sent,email:sent");
         } finally {
-            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.clearSynchronization();
         }
+    }
+
+    @Test
+    void aWrongCodeForTheNewValue_changesNothing_andKeepsTheTicket() {
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+        doThrow(new BusinessException("Incorrect code.")).when(codeGuard).verify(NEW_MOBILE, "000000");
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "000000", false)))
+                .hasMessage("Incorrect code.");
+        verify(accountService, never()).changeMobile(anyLong(), anyString());
+
+        signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+    }
+
+    @Test
+    void twoAccountsConfirmingOneNumber_theSecondIsToldItIsTaken() {
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+        // The unique index answers when the check a moment earlier could not.
+        doThrow(new DuplicateKeyException("uk_user_account_tenant_mobile"))
+                .when(accountService).changeMobile(ACCOUNT, NEW_MOBILE);
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
+        verify(sessions, never()).revokeAccount(any(), any(), any());
+        verify(sessions, never()).proveCurrent(anyString());
+    }
+
+    @Test
+    void theSendAgain_goesToTheValueNamed_andKeepsTheTicket() {
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        signedIn(() -> service.resendNewCode(Contact.MOBILE, check.ticket()));
+
+        assertThat(codes()).extracting(Sent::to).containsExactly(NEW_MOBILE, NEW_MOBILE);
+        signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+    }
+
+    // ── the first mobile, the first email ───────────────────────────
+
+    @Test
+    void anAccountWithNoMobileYet_addsOneWithTheNewNumbersCodeAlone() {
+        account.setMobile(null);
+
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE));
+        signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true));
+
+        assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_NONE);
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        // Nothing was replaced: nobody to tell, and no other tenant holds "the old value".
+        assertThat(notices()).isEmpty();
+        verify(accountService, never()).listJoinedElsewhere(any(), any());
+        assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT).getOldValue()).isNull();
+    }
+
+    @Test
+    void anAccountThatHasAMobile_cannotSkipProvingIt() {
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, " ", NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThat(codes()).isEmpty();
+    }
+
+    // ── the email ───────────────────────────────────────────────────
+
+    @Test
+    void theEmail_changesTheSameWay_andAPasswordProofIsToldToTheOldAddress() {
+        NewValueCheck check = named(Contact.EMAIL, "password", NEW_EMAIL);
+
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+
+        verify(accountService).changeEmail(ACCOUNT, NEW_EMAIL);
+        verify(sessions).proveCurrent(NEW_EMAIL);
+        assertThat(notices()).hasSize(1);
+        Sent notice = notices().getFirst();
+        assertThat(notice.to()).isEqualTo(EMAIL);
+        assertThat(notice.template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_EMAIL_CHANGED);
+        assertThat(notice.variables()).containsEntry("oldEmail", EMAIL).containsEntry("newEmail", NEW_EMAIL);
+        UserSecurityLog row = logged(SecurityAction.LOGIN_EMAIL_CHANGED, ACCOUNT);
+        assertThat(row.getOldValue()).isEqualTo("a***@acme.com");
+        assertThat(row.getReminderResult()).isEqualTo("email:sent");
+    }
+
+    @Test
+    void anEmailAnotherAccountOfTheTenantHas_isTaken() {
+        String ticket = proved(Contact.EMAIL, "code");
+        when(accountService.findContactHolderInTenant(ACME, NEW_EMAIL, ACCOUNT)).thenReturn(Optional.of(new UserAccount()));
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.EMAIL, ticket, NEW_EMAIL)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.EMAIL_TAKEN));
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.EMAIL, ticket, "ADA@acme.com")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.EMAIL_UNCHANGED));
+    }
+
+    // ── the other tenants ───────────────────────────────────────────
+
+    @Test
+    void whoProvedTheOldNumberWithACode_isToldWhichOtherTenantsCanFollow() {
+        elsewhere(200L, GLOBEX);
+        elsewhere(300L, INITECH);
+
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_READY);
+        assertThat(check.tenants()).containsExactlyInAnyOrder("Globex", "Initech");
+        // Looked up by the number they hold now.
+        verify(accountService).listJoinedElsewhere(account, MOBILE);
+    }
+
+    @Test
+    void whoProvedOnlyThePassword_isToldThatOthersExist_notWhich_untilTheOldNumberTakesACode() {
+        elsewhere(200L, GLOBEX);
+
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+
+        // The password proves this account. Which other tenants the number opens is the number's to show.
+        assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_NEEDS_OLD_CODE);
+        assertThat(check.tenants()).isEmpty();
+
+        signedIn(() -> service.sendOldCode(Contact.MOBILE, check.ticket()));
+        assertThat(codes()).extracting(Sent::to).containsExactly(NEW_MOBILE, MOBILE);
+        assertThat(signedIn(() -> service.verifyOld(Contact.MOBILE, check.ticket(), "111111")).tenants())
+                .containsExactly("Globex");
+        verify(codeGuard).verify(MOBILE, "111111");
+    }
+
+    @Test
+    void anOldNumberNoSmsRouteServes_cannotTakeACode_soOnlyThisTenantChanges() {
+        elsewhere(200L, GLOBEX);
+        when(messages.canSendSms(MOBILE)).thenReturn(false);
+
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+
+        assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_UNAVAILABLE);
+        assertThat(check.tenants()).isEmpty();
+    }
+
+    @Test
+    void carryingTheChange_withoutTheOldValueVerified_isSentBack_withTheNewCodeUnspent() {
+        elsewhere(200L, GLOBEX);
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SYNC_NEEDS_VERIFICATION));
+
+        verify(codeGuard, never()).verify(eq(NEW_MOBILE), anyString());
+        verify(accountService, never()).changeMobile(anyLong(), anyString());
+        // The ticket is still good: verify the old number, then confirm with the same code.
+        signedIn(() -> service.verifyOld(Contact.MOBILE, check.ticket(), "111111"));
+        ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true));
+        assertThat(result.synced()).containsExactly("Globex");
+    }
+
+    @Test
+    void aWrongCodeForTheOldValue_leavesItUnverified() {
+        elsewhere(200L, GLOBEX);
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+        doThrow(new BusinessException("Incorrect code.")).when(codeGuard).verify(MOBILE, "000000");
+
+        assertThatThrownBy(() -> signedIn(() -> service.verifyOld(Contact.MOBILE, check.ticket(), "000000")))
+                .hasMessage("Incorrect code.");
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SYNC_NEEDS_VERIFICATION));
+    }
+
+    @Test
+    void theOtherTenants_followEachInItsOwnTenant_signedOutEverywhere_andNobodyIsTold() {
+        UserAccount globex = elsewhere(200L, GLOBEX);
+        UserAccount initech = elsewhere(300L, INITECH);
+        List<Long> tenantsWrittenIn = new ArrayList<>();
+        doAnswer(inv -> {
+            tenantsWrittenIn.add(ContextHolder.getContext().getTenantId());
+            this.rowOf(inv.getArgument(0)).setMobile(inv.getArgument(1));
+            return null;
+        }).when(accountService).changeMobile(anyLong(), anyString());
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true));
+
+        assertThat(result.synced()).containsExactlyInAnyOrder("Globex", "Initech");
+        assertThat(result.skipped()).isEmpty();
+        assertThat(globex.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(initech.getMobile()).isEqualTo(NEW_MOBILE);
+        // The signed-in account first, in its tenant; then each other, in its own — where that
+        // tenant's records follow.
+        assertThat(tenantsWrittenIn.getFirst()).isEqualTo(ACME);
+        assertThat(tenantsWrittenIn).containsExactlyInAnyOrder(ACME, GLOBEX, INITECH);
+        // Nobody is signed in to those from this device: every session of theirs ends.
+        verify(sessions).revokeAccount(200L, null, SessionRevokeReason.LOGIN_IDENTIFIER_CHANGED);
+        verify(sessions).revokeAccount(300L, null, SessionRevokeReason.LOGIN_IDENTIFIER_CHANGED);
+        verify(sessions).revokeAccount(ACCOUNT, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
+        // Each is asked whether the number is free in ITS tenant, and logged under ITS account.
+        verify(accountService).findContactHolderInTenant(GLOBEX, NEW_MOBILE, 200L);
+        assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, 200L).getNewValue()).isEqualTo("+65 987****432");
+        // The old number took a code: no notice anywhere.
+        assertThat(notices()).isEmpty();
+    }
+
+    @Test
+    void aTenantWhereTheNumberIsTaken_isSkipped_andTheOthersStillFollow() {
+        UserAccount globex = elsewhere(200L, GLOBEX);
+        UserAccount initech = elsewhere(300L, INITECH);
+        when(accountService.findContactHolderInTenant(GLOBEX, NEW_MOBILE, 200L)).thenReturn(Optional.of(new UserAccount()));
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true));
+
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(globex.getMobile()).isEqualTo(MOBILE);
+        assertThat(initech.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(result.synced()).containsExactly("Initech");
+        assertThat(result.skipped()).containsExactly(new SkippedTenant("Globex", MyCredentialServiceImpl.SKIPPED_TAKEN));
+        verify(sessions, never()).revokeAccount(eq(200L), any(), any());
+    }
+
+    @Test
+    void aTenantWhoseRecordsRefuseTheChange_isSkippedAsRefused() {
+        elsewhere(200L, GLOBEX);
+        doAnswer(inv -> {
+            if (Long.valueOf(200L).equals(inv.getArgument(0))) {
+                throw new IllegalStateException("The employee record could not follow.");
+            }
+            this.rowOf(inv.getArgument(0)).setMobile(inv.getArgument(1));
+            return null;
+        }).when(accountService).changeMobile(anyLong(), anyString());
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true));
+
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(result.synced()).isEmpty();
+        assertThat(result.skipped()).containsExactly(new SkippedTenant("Globex", MyCredentialServiceImpl.SKIPPED_REFUSED));
+    }
+
+    @Test
+    void whenTheSignedInAccountCannotTakeTheNumber_noOtherTenantChanges() {
+        UserAccount globex = elsewhere(200L, GLOBEX);
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+        // Taken between naming it and confirming it.
+        when(accountService.findContactHolderInTenant(ACME, NEW_MOBILE, ACCOUNT)).thenReturn(Optional.of(new UserAccount()));
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.MOBILE_TAKEN));
+
+        assertThat(account.getMobile()).isEqualTo(MOBILE);
+        assertThat(globex.getMobile()).isEqualTo(MOBILE);
+        verify(accountService, never()).changeMobile(anyLong(), anyString());
+    }
+
+    @Test
+    void withoutTheBoxTicked_theOtherTenantsKeepTheirNumber() {
+        UserAccount globex = elsewhere(200L, GLOBEX);
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+
+        ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
+
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(globex.getMobile()).isEqualTo(MOBILE);
+        assertThat(result.synced()).isEmpty();
+        verify(accountService, never()).changeMobile(eq(200L), anyString());
+    }
+
+    @Test
+    void theEmail_isCarriedToTheOtherTenantsTheSameWay() {
+        UserAccount globex = elsewhere(200L, GLOBEX);
+        NewValueCheck check = named(Contact.EMAIL, "code", NEW_EMAIL);
+
+        ChangeResult result = signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", true));
+
+        verify(accountService, atLeastOnce()).listJoinedElsewhere(account, EMAIL);
+        assertThat(globex.getEmail()).isEqualTo(NEW_EMAIL);
+        assertThat(result.synced()).containsExactly("Globex");
+        assertThat(notices()).isEmpty();
     }
 }

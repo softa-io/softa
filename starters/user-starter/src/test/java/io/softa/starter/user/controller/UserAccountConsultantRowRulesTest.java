@@ -81,7 +81,7 @@ class UserAccountConsultantRowRulesTest {
         ReflectionTestUtils.setField(controller, "service", service);
         // The account service carries a contact edit's login identifier before the write it is
         // handed; these cases are about the write, so it simply runs it.
-        when(service.updateCarryingLoginIdentifiers(any(), any()))
+        when(service.updateKeepingJoinedContacts(any(), any()))
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         ReflectionTestUtils.setField(controller, "permissionCacheInvalidator", mock(PermissionCacheInvalidator.class));
         // getById stamps the derived lock badge after a hit; the badge is not what these cases are about.

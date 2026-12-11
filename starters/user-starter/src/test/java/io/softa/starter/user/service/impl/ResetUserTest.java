@@ -1,8 +1,6 @@
 package io.softa.starter.user.service.impl;
 
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -16,12 +14,11 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.event.LoginMobileChangedEvent;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserSecurityLogService;
 import io.softa.starter.user.service.UserSessionService;
 import io.softa.starter.message.push.service.AppPushDeviceService;
@@ -29,8 +26,6 @@ import io.softa.starter.message.push.service.AppPushDeviceService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -40,44 +35,36 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.spy;
 
 /**
- * Reset User replaces the person's login mobile with the personal mobile on the record — in every
- * company, for the same person — and nothing else.
+ * Reset User replaces a joined account's mobile with the personal mobile on the employee record —
+ * that account's, in its own tenant — and nothing else.
  */
 class ResetUserTest {
 
     private static final Long ACCOUNT = 100L;
-    private static final Long PROFILE = 7L;
+    private static final Long ACME = 1L;
     private static final String OLD = "+6591111111";
     private static final String NEW = "+6592222222";
 
-    private final UserIdentityService identityService = mock(UserIdentityService.class);
     private final MessageService messageService = mock(MessageService.class);
     private final AppPushDeviceService devices = mock(AppPushDeviceService.class);
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
+    private final AccountRows accounts = AccountRows.behind(accountService);
     private final UserSecurityLogService securityLog = AccountServiceTestSupport.quiet(accountService);
-    private final UserAccount account = new UserAccount();
-    private final UserIdentity person = new UserIdentity();
+    private final UserAccount account;
 
     ResetUserTest() {
-        ReflectionTestUtils.setField(accountService, "identityService", identityService);
         ReflectionTestUtils.setField(accountService, "messageService", messageService);
         ReflectionTestUtils.setField(accountService, "pushDeviceService", devices);
-        account.setId(ACCOUNT);
-        account.setTenantId(1L);
-        account.setProfileId(PROFILE);
-        account.setStatus(AccountStatus.ACTIVE);
-        account.setEmail("ada@acme.com");
-        person.setId(11L);
-        person.setProfileId(PROFILE);
-        person.setLoginMobile(OLD);
-        person.setPassword("hash");
-        doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
-        doReturn(List.of(account)).when(accountService).listMembershipsOf(PROFILE);
-        doReturn(true).when(accountService).updateOne(any(UserAccount.class), anyBoolean());
-        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.of(person));
-        when(identityService.requireIdentity(account)).thenReturn(person);
-        when(identityService.findByLoginIdentifier(anyString())).thenReturn(Optional.empty());
+        account = accounts.add(ACCOUNT, ACME, AccountStatus.ACTIVE, row -> {
+            row.setUsername("E001");
+            row.setEmail("ada@acme.com");
+            row.setMobile(OLD);
+        });
         doReturn(NEW).when(accountService).archivePersonalMobile(ACCOUNT);
+    }
+
+    private UserCredentialService credentials() {
+        return (UserCredentialService) ReflectionTestUtils.getField(accountService, "credentialService");
     }
 
     private UserSessionService sessions() {
@@ -85,35 +72,31 @@ class ResetUserTest {
     }
 
     @Test
-    void theLoginMobileBecomesThePersonalMobile_andOnlyThat() {
+    void theAccountsMobileBecomesThePersonalMobile_andOnlyThat() {
         accountService.resetWorkContacts(ACCOUNT, "Verified by passport at front desk");
 
-        verify(identityService).updateLoginMobile(11L, NEW);
-        // Same person, same enterprise email, same status, same password.
-        assertThat(account.getProfileId()).isEqualTo(PROFILE);
+        assertThat(account.getMobile()).isEqualTo(NEW);
+        // Same user name, same enterprise email, same status; the password is not touched.
+        assertThat(account.getUsername()).isEqualTo("E001");
         assertThat(account.getEmail()).isEqualTo("ada@acme.com");
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-        assertThat(person.getPassword()).isEqualTo("hash");
-        // The account list shows and finds the number the person now signs in with.
-        assertThat(account.getMobile()).isEqualTo(NEW);
+        verify(credentials(), never()).clearPassword(any());
+        verify(credentials(), never()).setPassword(any(), any());
     }
 
     @Test
-    void everyCompanyThePersonJoined_isToldOfTheNewNumber_thisOneIncluded() {
-        UserAccount elsewhere = new UserAccount();
-        elsewhere.setId(200L);
-        elsewhere.setTenantId(2L);
-        elsewhere.setProfileId(PROFILE);
-        elsewhere.setStatus(AccountStatus.FROZEN);
-        doReturn(List.of(account, elsewhere)).when(accountService).listMembershipsOf(PROFILE);
+    void theSamePersonsAccountInAnotherTenant_isLeftAlone() {
+        // The same old number on an account of another tenant: another account, reset by its own HR.
+        UserAccount elsewhere = accounts.add(200L, 2L, AccountStatus.ACTIVE, row -> row.setMobile(OLD));
 
         accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
 
+        assertThat(elsewhere.getMobile()).isEqualTo(OLD);
         ApplicationEventPublisher events = AccountServiceTestSupport.events(accountService);
-        // The other company's records would keep the old number otherwise. This company's employee
-        // record is where the number came from: told all the same, it has nothing to change.
-        verify(events).publishEvent(new LoginMobileChangedEvent(2L, 200L, NEW));
-        verify(events).publishEvent(new LoginMobileChangedEvent(1L, ACCOUNT, NEW));
+        // This tenant's records are told; no other tenant's.
+        verify(events).publishEvent(new LoginMobileChangedEvent(ACME, ACCOUNT, NEW));
+        verify(events, never()).publishEvent(new LoginMobileChangedEvent(2L, 200L, NEW));
+        verify(sessions(), never()).revokeAccount(eq(200L), any(), any());
     }
 
     @Test
@@ -126,10 +109,10 @@ class ResetUserTest {
     }
 
     @Test
-    void everySessionAndDeviceOfThePersonEnds_theOldNumberAndTheEmailAreTold_andItIsLogged() {
+    void everySessionAndDeviceOfTheAccountEnds_theOldNumberAndTheEmailAreTold_andItIsLogged() {
         accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
 
-        verify(sessions()).revokePerson(PROFILE, null, SessionRevokeReason.RESET_USER);
+        verify(sessions()).revokeAccount(ACCOUNT, null, SessionRevokeReason.RESET_USER);
         verify(devices).unregisterAccount(ACCOUNT);
         verify(messageService).sendSms(any(SendSmsDTO.class));
         verify(messageService).sendMail(any(SendMailDTO.class));
@@ -139,7 +122,7 @@ class ResetUserTest {
     @Test
     void theNotices_nameThePersonTheCompanyAndTheMaskedNewNumber_toTheMinute() {
         TenantInfoService tenants = mock(TenantInfoService.class);
-        when(tenants.getTenantName(1L)).thenReturn("Acme Pte Ltd");
+        when(tenants.getTenantName(ACME)).thenReturn("Acme Pte Ltd");
         ReflectionTestUtils.setField(accountService, "tenantInfoService", tenants);
         doReturn("Ada Lovelace").when(accountService).noticeNameOf(account);
 
@@ -163,7 +146,7 @@ class ResetUserTest {
     void aReasonIsRequired() {
         assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, " "))
                 .isInstanceOf(RuntimeException.class);
-        assertThat(person.getLoginMobile()).isEqualTo(OLD);
+        assertThat(account.getMobile()).isEqualTo(OLD);
     }
 
     @Test
@@ -176,28 +159,31 @@ class ResetUserTest {
     }
 
     @Test
-    void aNumberSomeoneActiveSignsInWith_isTaken() {
-        UserIdentity other = new UserIdentity();
-        other.setProfileId(99L);
-        when(identityService.findByLoginIdentifier(NEW)).thenReturn(Optional.of(other));
-        doReturn(false).when(accountService).releaseDormantLoginMobile(NEW, "Reset User");
+    void aNumberAnotherAccountOfTheTenantHas_isTaken() {
+        accounts.add(300L, ACME, AccountStatus.INVITED, row -> row.setMobile(NEW));
 
         assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("MOBILE_TAKEN"));
-        assertThat(person.getLoginMobile()).isEqualTo(OLD);
+        assertThat(account.getMobile()).isEqualTo(OLD);
     }
 
     @Test
-    void aNumberADormantPersonHeld_isReleasedFirst() {
-        UserIdentity other = new UserIdentity();
-        other.setProfileId(99L);
-        when(identityService.findByLoginIdentifier(NEW)).thenReturn(Optional.of(other));
-        doReturn(true).when(accountService).releaseDormantLoginMobile(NEW, "Reset User");
+    void theSameNumberOnAnAccountOfAnotherTenant_isNoObstacle() {
+        accounts.add(300L, 2L, AccountStatus.ACTIVE, row -> row.setMobile(NEW));
 
         accountService.resetWorkContacts(ACCOUNT, "Verified");
 
-        assertThat(person.getLoginMobile()).isEqualTo(NEW);
+        assertThat(account.getMobile()).isEqualTo(NEW);
+    }
+
+    @Test
+    void whatAClosedAccountLeftWith_isNoObstacle() {
+        accounts.add(300L, ACME, AccountStatus.DEACTIVATED, row -> row.setClosedMobile(NEW));
+
+        accountService.resetWorkContacts(ACCOUNT, "Verified");
+
+        assertThat(account.getMobile()).isEqualTo(NEW);
     }
 
     @Test
@@ -206,8 +192,7 @@ class ResetUserTest {
 
         assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
                 .isInstanceOf(BusinessException.class);
-        verify(identityService, never()).updateLoginMobile(any(), any());
-        assertThat(List.of()).isEmpty();
+        assertThat(account.getMobile()).isEqualTo(OLD);
     }
 
     /** The security-log row of this action that was written. */

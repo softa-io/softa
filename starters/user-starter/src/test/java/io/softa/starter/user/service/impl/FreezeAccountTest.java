@@ -8,9 +8,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.enums.AccountStatus;
-import io.softa.starter.user.service.UserIdentityService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -39,13 +37,11 @@ class FreezeAccountTest {
     private static final Long ACCOUNT = 100L;
     private static final Long PROFILE = 7L;
 
-    private final UserIdentityService identityService = mock(UserIdentityService.class);
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
     private final io.softa.starter.user.service.UserSecurityLogService securityLog =
             AccountServiceTestSupport.quiet(accountService);
 
     FreezeAccountTest() {
-        ReflectionTestUtils.setField(accountService, "identityService", identityService);
     }
 
     private UserAccount given(AccountStatus status) {
@@ -55,7 +51,6 @@ class FreezeAccountTest {
         account.setStatus(status);
         doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
         doReturn(true).when(accountService).updateOne(any(UserAccount.class));
-        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.empty());
         return account;
     }
 

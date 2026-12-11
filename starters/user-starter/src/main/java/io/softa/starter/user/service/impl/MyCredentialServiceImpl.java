@@ -1,17 +1,22 @@
 package io.softa.starter.user.service.impl;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
@@ -28,25 +33,28 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
-import io.softa.starter.user.dto.MembershipOption;
+import io.softa.starter.user.dto.MeCredentialRequests.ChangeResult;
+import io.softa.starter.user.dto.MeCredentialRequests.NewValueCheck;
+import io.softa.starter.user.dto.MeCredentialRequests.OtherTenants;
+import io.softa.starter.user.dto.MeCredentialRequests.SkippedTenant;
 import io.softa.starter.user.dto.MyAccountSummary;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
+import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.entity.UserSecurityLog;
-import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.enums.SecurityLogSource;
 import io.softa.starter.user.service.LoginService;
 import io.softa.starter.user.service.MyCredentialService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserSecurityLogService;
 import io.softa.starter.user.service.UserSessionService;
-import io.softa.starter.user.util.ClientInfo;
-import io.softa.starter.user.util.LoginIdentifiers;
+import io.softa.starter.user.template.LoginEmailChangedVariables;
 import io.softa.starter.user.template.LoginMobileChangedVariables;
 import io.softa.starter.user.template.VerificationCodeVariables;
+import io.softa.starter.user.util.ClientInfo;
+import io.softa.starter.user.util.LoginIdentifiers;
 
 @Slf4j
 @Service
@@ -58,42 +66,69 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     /** Same template and copy as the login code: one code, one message, whichever screen asked. */
     private static final String TEMPLATE_CODE = "user.verification-code";
     /**
-     * The login mobile was changed by its owner, whichever proof was given: told to the old number
-     * and to the enterprise emails. Variables {@code oldMobile} and {@code newMobile}, both in
-     * full ("+86 13312345678").
+     * The mobile was changed by the account's holder on the password alone: told to the old number
+     * and to the account's email. Variables {@code oldMobile} and {@code newMobile}, both in full
+     * ("+86 13312345678").
      */
     static final String TEMPLATE_LOGIN_MOBILE_CHANGED = "user.login-mobile-changed";
+    /** The email was changed by the account's holder on the password alone: told to the old address. */
+    static final String TEMPLATE_LOGIN_EMAIL_CHANGED = "user.login-email-changed";
     private static final int DAY_SECONDS = 86400;
     /**
-     * Times a day one person may prove themselves to change their mobile. Each pass opens a ticket
-     * that can send a code to a number of their choosing, so a password that never runs out of
-     * passes would never run out of texts either.
+     * Times a day one account's holder may prove themselves to change a mobile or an email. Each
+     * pass opens a ticket that can send a code to a value of their choosing, so a password that
+     * never runs out of passes would never run out of messages either.
      */
     static final int DAILY_VERIFY_LIMIT = 10;
     /**
-     * Different numbers one person may name in a day. Naming one also says whether it signs someone
-     * else in, so this bounds the probing as well as the texts; trying the same number again is free.
+     * Different new values one account may name in a day, mobiles and emails counted apart. Naming
+     * one also says whether another account of the tenant holds it, so this bounds the probing as
+     * well as the messages; trying the same value again is free.
      */
-    static final int DAILY_NEW_MOBILE_LIMIT = 5;
+    static final int DAILY_NEW_VALUE_LIMIT = 5;
+
+    private static final int EMAIL_MAX_LENGTH = 256;
+    private static final Pattern EMAIL_SHAPE = Pattern.compile("[^\\s@]+@[^\\s@]+\\.[^\\s@]+");
+
+    /** Answers of {@link NewValueCheck#sync()}. */
+    static final String SYNC_NONE = "None";
+    static final String SYNC_READY = "Ready";
+    static final String SYNC_NEEDS_OLD_CODE = "NeedsOldCode";
+    static final String SYNC_UNAVAILABLE = "Unavailable";
+
+    static final String SKIPPED_TAKEN = "Taken";
+    static final String SKIPPED_REFUSED = "Refused";
 
     /** The step a ticket opens. */
     enum Step {
-        CHANGE_PASSWORD, NAME_NEW_MOBILE, CONFIRM_NEW_MOBILE
+        CHANGE_PASSWORD, NAME_NEW, CONFIRM_NEW
     }
 
     /**
-     * What a ticket stands for: this step, for this person signed into this account, until
+     * What a ticket stands for: this step, on this contact, for this account, until
      * {@code expiresAt} (epoch seconds) — kept so a ticket put back after a failed step keeps the
      * lifetime it had, rather than starting a new one.
+     *
+     * @param contact     the mobile or the email being changed; null on a password ticket
+     * @param newValue    the value named, from the confirm step on
+     * @param oldVerified whether the OLD value was verified with a code in this change — what allows
+     *                    carrying the change to other tenants, and what spares the notice to the old value
      */
-    record Ticket(Step step, Long profileId, Long accountId, String mobile, long expiresAt) {
+    record Ticket(Step step, Contact contact, Long accountId, String newValue, boolean oldVerified, long expiresAt) {
+
+        Ticket withOldVerified() {
+            return new Ticket(step, contact, accountId, newValue, true, expiresAt);
+        }
     }
 
     @Autowired
     private UserAccountService accountService;
 
     @Autowired
-    private UserIdentityService identityService;
+    private UserCredentialService credentialService;
+
+    @Autowired
+    private AdministratorAccounts administrators;
 
     @Autowired
     private LoginService loginService;
@@ -119,35 +154,39 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     @Autowired
     private JoinMobileFormat mobileFormat;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @Autowired(required = false)
     private TenantInfoService tenantInfoService;
 
-    // Every entry point acts on the caller alone — the account the session signed in, and the person
-    // and records behind it — so none of it depends on the caller's roles or data scope: an employee
-    // who joined a minute ago holds no role and must still be able to use "Me". The reads and writes
-    // run in a context with the permission check off, set explicitly (an annotation on a method this
-    // class calls on itself would never reach the proxy); what keeps them to the caller is that every
+    // Every entry point acts on the caller alone — the account the session signed in and the records
+    // behind it — so none of it depends on the caller's roles or data scope: an employee who joined
+    // a minute ago holds no role and must still be able to use "Me". The reads and writes run in a
+    // context with the permission check off, set explicitly (an annotation on a method this class
+    // calls on itself would never reach the proxy); what keeps them to the caller is that every
     // record is found from the account id the session carries, never from the request.
     @Override
     public MyAccountSummary summary() {
-        return asSelf(() -> this.summaryAsSelf());
+        return asSelf(this::summaryAsSelf);
     }
 
     @Override
-    public void sendCurrentMobileCode() {
+    public void sendCurrentCode(Contact contact) {
         asSelf(() -> {
-            this.sendCurrentMobileCodeAsSelf();
+            UserAccount account = this.currentAccount();
+            this.sendCode(contact, this.requireCurrent(account, contact), account);
             return null;
         });
     }
 
     @Override
-    public String verifyCodeForPassword(String code) {
-        return asSelf(() -> this.verifyCodeForPasswordAsSelf(code));
+    public String verifyCodeForPassword(Contact contact, String code) {
+        return asSelf(() -> this.verifyCodeForPasswordAsSelf(contact, code));
     }
 
+    // Not @Transactional: the one write is the credential's own, and the sign-outs follow it.
     @Override
-    @Transactional
     public void changePassword(String ticket, String newPassword) {
         asSelf(() -> {
             this.changePasswordAsSelf(ticket, newPassword);
@@ -156,33 +195,49 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     }
 
     @Override
-    public String verifyCurrentForMobile(String method, String code, String password) {
-        return asSelf(() -> this.verifyCurrentForMobileAsSelf(method, code, password));
+    public String verifyCurrent(Contact contact, String method, String code, String password) {
+        return asSelf(() -> this.verifyCurrentAsSelf(contact, method, code, password));
     }
 
     @Override
-    public String checkNewMobile(String ticket, String newMobile) {
-        return asSelf(() -> this.checkNewMobileAsSelf(ticket, newMobile));
+    public NewValueCheck checkNew(Contact contact, String ticket, String newValue) {
+        return asSelf(() -> this.checkNewAsSelf(contact, ticket, newValue));
     }
 
     @Override
-    public void resendNewMobileCode(String ticket) {
+    public void resendNewCode(Contact contact, String ticket) {
         asSelf(() -> {
-            this.resendNewMobileCodeAsSelf(ticket);
+            UserAccount account = this.currentAccount();
+            Ticket held = this.require(ticket, Step.CONFIRM_NEW, contact, account);
+            this.sendCode(contact, held.newValue(), account);
             return null;
         });
     }
 
     @Override
-    @Transactional
-    public void confirmNewMobile(String ticket, String code) {
+    public void sendOldCode(Contact contact, String ticket) {
         asSelf(() -> {
-            this.confirmNewMobileAsSelf(ticket, code);
+            UserAccount account = this.currentAccount();
+            this.require(ticket, Step.CONFIRM_NEW, contact, account);
+            this.sendCode(contact, this.requireCurrent(account, contact), account);
             return null;
         });
     }
 
-    private static <T> T asSelf(java.util.function.Supplier<T> action) {
+    @Override
+    public OtherTenants verifyOld(Contact contact, String ticket, String code) {
+        return asSelf(() -> this.verifyOldAsSelf(contact, ticket, code));
+    }
+
+    // Not @Transactional, deliberately: the signed-in account is changed in one transaction and each
+    // other tenant in one of its own, so that a tenant that cannot take the new value does not undo
+    // the others. A transaction around all of it would make them one again.
+    @Override
+    public ChangeResult confirm(Contact contact, String ticket, String code, boolean sync) {
+        return asSelf(() -> this.confirmAsSelf(contact, ticket, code, sync));
+    }
+
+    private static <T> T asSelf(Supplier<T> action) {
         Context context = ContextHolder.cloneContext();
         context.setSkipPermissionCheck(true);
         return ContextHolder.callWith(context, action::get);
@@ -190,95 +245,375 @@ public class MyCredentialServiceImpl implements MyCredentialService {
 
     private MyAccountSummary summaryAsSelf() {
         UserAccount account = this.currentAccount();
-        String loginMobile = identityService.findByProfile(account.getProfileId())
-                .map(UserIdentity::getLoginMobile).orElse(null);
-        // TODO(account isolation, change-mobile step): rewritten with the per-account credential flows.
-        int companies = (int) accountService.listRegisteredWith(account.getMobile()).stream()
-                .filter(other -> joinedAndNotLeft(other.getStatus())).count();
+        boolean hasPassword = credentialService.hasPassword(account.getId());
+        Long tenantId = account.getTenantId();
         return new MyAccountSummary(
-                mobileFormat.format(loginMobile).masked(),
-                ContactMasking.email(account.getEmail()),
-                tenantInfoService == null ? null : tenantInfoService.getTenantName(account.getTenantId()),
-                Math.max(companies, 1),
-                account.getStatus());
+                current(account, Contact.MOBILE),
+                StringUtils.trimToNull(account.getEmail()),
+                StringUtils.trimToNull(account.getUsername()),
+                tenantInfoService == null ? null : tenantInfoService.getTenantName(tenantId),
+                tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
+                account.getStatus(),
+                administrators.ownPasswordAllowed(account, hasPassword),
+                hasPassword,
+                sessionService.currentSession().map(loginService::canSwitchTenant).orElse(false));
     }
 
-    private void sendCurrentMobileCodeAsSelf() {
-        String mobile = this.loginMobileOf(this.currentIdentity());
-        // Said instead of sending into a country nothing routes to: the screen then offers the
-        // password, or tells the person this cannot be done with a code.
-        SmsCodeRoute.require(messageService, mobile);
-        this.sendCode(mobile);
+    // ── password ────────────────────────────────────────────────────
+
+    private void requirePasswordAllowed(UserAccount account) {
+        if (!administrators.ownPasswordAllowed(account, credentialService.hasPassword(account.getId()))) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
+                    "This account signs in with a verification code and has no password to change.");
+        }
     }
 
-    private String verifyCodeForPasswordAsSelf(String code) {
+    private String verifyCodeForPasswordAsSelf(Contact contact, String code) {
         UserAccount account = this.currentAccount();
-        UserIdentity identity = this.identityOf(account);
-        codeGuard.verify(this.loginMobileOf(identity), code);
-        return this.issue(Step.CHANGE_PASSWORD, account, null);
+        this.requirePasswordAllowed(account);
+        codeGuard.verify(this.requireCurrent(account, contact), code);
+        return this.issue(new Ticket(Step.CHANGE_PASSWORD, null, account.getId(), null, false, expiry()));
     }
 
     private void changePasswordAsSelf(String ticket, String newPassword) {
         UserAccount account = this.currentAccount();
-        this.spending(ticket, Step.CHANGE_PASSWORD, account, held -> {
-            UserIdentity identity = this.identityOf(account);
-            boolean wasLocked = identityService.isPasswordLocked(identity);
+        this.spending(ticket, Step.CHANGE_PASSWORD, null, account, held -> {
+            this.requirePasswordAllowed(account);
+            boolean wasLocked = credentialService.findByAccount(account.getId())
+                    .map(credentialService::isPasswordLocked).orElse(false);
             // Strength rules, the lock and the failure count all live in setPassword: a new password
             // lifts the lock exactly as a forgot-password reset does.
-            identityService.setPassword(identity.getId(), newPassword);
+            credentialService.setPassword(account, newPassword);
             if (wasLocked) {
-                // The lock lifted is the person's, as a forgot-password reset lifts it: told to every company
-                // they work in, not only to this one.
-                history.record(LoginEvent.UNLOCKED, held.profileId(), null, null, null, null, null);
+                history.record(LoginEvent.UNLOCKED, account.getId(), account.getTenantId(), null, null, null);
             }
-            securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED, this.source(), account, null));
-            this.signOutOtherDevicesAfterCommit(account.getProfileId());
+            securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account, null));
+            this.signOutOtherDevices(account);
             return null;
         });
     }
 
-    private String verifyCurrentForMobileAsSelf(String method, String code, String password) {
+    // ── mobile and email ────────────────────────────────────────────
+
+    private String verifyCurrentAsSelf(Contact contact, String method, String code, String password) {
         UserAccount account = this.currentAccount();
-        UserIdentity identity = this.identityOf(account);
+        String current = this.requireCurrent(account, contact);
         // Counted before the proof is checked: a failed try is a try too.
-        this.withinDailyLimit(dailyKey("verify", account.getProfileId()), DAILY_VERIFY_LIMIT);
+        this.withinDailyLimit(dailyKey("verify", account.getId()), DAILY_VERIFY_LIMIT);
+        boolean byCode;
         if ("password".equalsIgnoreCase(method)) {
-            this.checkPassword(identity, password);
+            // Same lock and count as signing in. An account with no password is told to use the code.
+            if (!credentialService.hasPassword(account.getId())) {
+                throw new BusinessException("This account has no password. Verify with a code.");
+            }
+            CurrentPasswordCheck.require(credentialService, history, account, password, "Incorrect password.");
+            byCode = false;
         } else if ("code".equalsIgnoreCase(method)) {
-            codeGuard.verify(this.loginMobileOf(identity), code);
+            codeGuard.verify(current, code);
+            byCode = true;
         } else {
             throw new BusinessException("Verify with a code or with your password.");
         }
-        return this.issue(Step.NAME_NEW_MOBILE, account, null);
+        return this.issue(new Ticket(Step.NAME_NEW, contact, account.getId(), null, byCode, expiry()));
     }
 
-    private String checkNewMobileAsSelf(String ticket, String newMobile) {
+    private NewValueCheck checkNewAsSelf(Contact contact, String ticket, String newValue) {
         UserAccount account = this.currentAccount();
-        // A refused step — a malformed or taken number, a send refused as too soon — puts the
-        // ticket back, so the person stays on this step and can try another number.
-        return this.spending(ticket, Step.NAME_NEW_MOBILE, account, held -> {
-            // The country code and the number, as the screens send them together: E.164 with the
-            // right number of digits for the country, whatever separators it was typed with.
-            String mobile = PhoneUtils.toE164(newMobile);
+        String current = current(account, contact);
+        if (StringUtils.isBlank(ticket) && current == null) {
+            // Nothing to replace, so nothing to prove: the code sent to the new value is the whole of it.
+            return this.nameNew(contact, account, null, newValue, false);
+        }
+        // A refused step — a malformed or taken value, a send refused as too soon — puts the ticket
+        // back, so the holder stays on this step and can try another value.
+        return this.spending(ticket, Step.NAME_NEW, contact, account,
+                held -> this.nameNew(contact, account, current, newValue, held.oldVerified()));
+    }
+
+    private NewValueCheck nameNew(Contact contact, UserAccount account, String current, String newValue,
+                                  boolean oldVerified) {
+        String value = wellFormed(contact, newValue);
+        if (contact == Contact.MOBILE) {
             // Said before the code is sent, and before the number counts toward the day's probes: a
-            // number this platform cannot text would leave the person waiting for a code that never
+            // number this platform cannot text would leave the holder waiting for a code that never
             // comes. Nothing about any account is in the answer — only the routing.
-            SmsCodeRoute.require(messageService, mobile);
-            this.countNewMobile(account.getProfileId(), mobile);
-            this.refuseUnusable(this.identityOf(account), mobile);
-            this.sendCode(mobile);
-            return this.issue(Step.CONFIRM_NEW_MOBILE, account, mobile);
+            SmsCodeRoute.require(messageService, value);
+        }
+        // Counted before anything is said about the value, so a probe that ends in "taken" is
+        // counted like any other. One atomic step, so two requests at once cannot both slip in as
+        // the last one allowed.
+        if (!cacheService.addToBoundedSet(dailyKey(contact == Contact.MOBILE ? "new-mobile" : "new-email",
+                account.getId()), value, DAILY_NEW_VALUE_LIMIT, DAY_SECONDS)) {
+            throw tooMany();
+        }
+        this.refuseUnusable(contact, account, value);
+        this.sendCode(contact, value, account);
+        String next = this.issue(new Ticket(Step.CONFIRM_NEW, contact, account.getId(), value, oldVerified, expiry()));
+        List<UserAccount> elsewhere = current == null ? List.of() : accountService.listJoinedElsewhere(account, current);
+        String sync = elsewhere.isEmpty() ? SYNC_NONE
+                : oldVerified ? SYNC_READY
+                // The old number would have to take a code, and its country has no route for one:
+                // said here, so the screen states that only this tenant changes instead of offering
+                // a box that cannot be ticked through.
+                : contact == Contact.MOBILE && !SmsCodeRoute.reaches(messageService, current) ? SYNC_UNAVAILABLE
+                : SYNC_NEEDS_OLD_CODE;
+        // Which tenants, only to someone who has shown they hold the old value. The password proves
+        // this account; that others exist is all it is told.
+        return new NewValueCheck(next, sync, oldVerified ? this.tenantNamesOf(elsewhere) : List.of());
+    }
+
+    private OtherTenants verifyOldAsSelf(Contact contact, String token, String code) {
+        UserAccount account = this.currentAccount();
+        String current = this.requireCurrent(account, contact);
+        // Taken out and put back — verified now when the code is right, as it was when it is not.
+        Ticket held = this.held(token, Step.CONFIRM_NEW, contact, account, true);
+        try {
+            if (!held.oldVerified()) {
+                codeGuard.verify(current, code);
+            }
+        } catch (RuntimeException e) {
+            this.store(token, held);
+            throw e;
+        }
+        this.store(token, held.withOldVerified());
+        return new OtherTenants(this.tenantNamesOf(accountService.listJoinedElsewhere(account, current)));
+    }
+
+    private ChangeResult confirmAsSelf(Contact contact, String token, String code, boolean sync) {
+        UserAccount account = this.currentAccount();
+        return this.spending(token, Step.CONFIRM_NEW, contact, account, held -> {
+            String previous = current(account, contact);
+            boolean carry = sync && previous != null;
+            // Before the code is spent: a holder who ticked the box without verifying the old value
+            // is sent back to do that, with the code for the new value still good.
+            if (carry && !held.oldVerified()) {
+                throw AccountErrorCodes.refusal(AccountErrorCodes.SYNC_NEEDS_VERIFICATION, contact == Contact.MOBILE
+                        ? "Verify your current mobile number to update it in your other organizations."
+                        : "Verify your current email to update it in your other organizations.");
+            }
+            codeGuard.verify(held.newValue(), code);
+            // Read now, by the value they still hold: after the changes below it is no longer theirs.
+            List<UserAccount> elsewhere = carry ? accountService.listJoinedElsewhere(account, previous) : List.of();
+
+            // The account signed in, first and alone. If it cannot take the value, nothing changes.
+            this.inNewTransaction(() -> this.change(contact, account, previous, held.newValue(), held.oldVerified(),
+                    sessionService.currentSessionId()));
+            // The session has just shown it holds the new value: what it lists and switches by from now on.
+            sessionService.proveCurrent(held.newValue());
+
+            List<String> synced = new ArrayList<>();
+            List<SkippedTenant> skipped = new ArrayList<>();
+            for (UserAccount other : elsewhere) {
+                String tenantName = this.tenantNameOf(other.getTenantId());
+                try {
+                    // In that tenant, in a transaction of its own: its records follow there, and a
+                    // refusal undoes that tenant alone.
+                    ContextUtils.inTenantContext(other.getTenantId(), () -> this.inNewTransaction(
+                            () -> this.change(contact, other, previous, held.newValue(), true, null)));
+                    synced.add(tenantName);
+                } catch (RuntimeException e) {
+                    boolean taken = e instanceof BusinessException refusal
+                            && (AccountErrorCodes.MOBILE_TAKEN.equals(refusal.getErrorCode())
+                            || AccountErrorCodes.EMAIL_TAKEN.equals(refusal.getErrorCode()));
+                    log.warn("Account {} in tenant {} did not follow account {}'s new {}: {}", other.getId(),
+                            other.getTenantId(), account.getId(), contact.name().toLowerCase(), e.getMessage());
+                    skipped.add(new SkippedTenant(tenantName, taken ? SKIPPED_TAKEN : SKIPPED_REFUSED));
+                }
+            }
+            return new ChangeResult(synced, skipped);
         });
     }
 
     /**
-     * Counts a number toward the day's limit before anything is said about it, so a probe that ends
-     * in "taken" is counted like any other. A number already named today is not counted again.
+     * Put the new value on one account, inside the transaction the caller opened for it: asked once
+     * more whether another account of that tenant took it meanwhile, written, and the tenant's
+     * records told. Once it commits, the account's other sessions end, the log row is written, and
+     * the old value is told — unless it was verified with a code, when its holder made the change.
+     *
+     * @param keepSessionId the session the change is made from; null for an account in another tenant
      */
-    private void countNewMobile(Long profileId, String mobile) {
-        // One atomic step, so two requests at once cannot both slip in as the fifth number.
-        if (!cacheService.addToBoundedSet(dailyKey("new-mobile", profileId), mobile, DAILY_NEW_MOBILE_LIMIT, DAY_SECONDS)) {
-            throw tooMany();
+    private void change(Contact contact, UserAccount account, String previous, String value, boolean oldVerified,
+                        String keepSessionId) {
+        this.refuseUnusable(contact, account, value);
+        try {
+            if (contact == Contact.MOBILE) {
+                accountService.changeMobile(account.getId(), value);
+            } else {
+                accountService.changeEmail(account.getId(), value);
+            }
+        } catch (DuplicateKeyException e) {
+            // Another account of the tenant confirmed the same value a moment earlier: theirs now.
+            throw taken(contact);
+        }
+        UserSecurityLog row = securityLog.entry(contact == Contact.MOBILE ? SecurityAction.LOGIN_MOBILE_CHANGED
+                : SecurityAction.LOGIN_EMAIL_CHANGED, source(), account, null);
+        row.setOldValue(this.masked(contact, previous));
+        row.setNewValue(this.masked(contact, value));
+        // What to send and to whom is settled now; it goes out only once the change has committed,
+        // and the log row with it, so that the row can say how the telling went. A change that
+        // rolls back is told to nobody.
+        List<Runnable> notices = oldVerified || previous == null ? List.of()
+                : this.noticesToOldValue(contact, account, previous, value, row);
+        UserSessionServiceImpl.afterCommit(() -> {
+            send(notices, row);
+            securityLog.record(row);
+            return 0;
+        });
+        sessionService.revokeAccount(account.getId(), keepSessionId, keepSessionId == null
+                ? SessionRevokeReason.LOGIN_IDENTIFIER_CHANGED : SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
+    }
+
+    /**
+     * The notices for a change proved with the password alone: nobody has shown they hold the old
+     * value, so it is told. A mobile change is texted to the old number and mailed to the account's
+     * email; an email change is mailed to the old address. The values go in full — it is the owner
+     * being told their own. The channels are put on the log row now; {@link #send} adds how each went.
+     */
+    private List<Runnable> noticesToOldValue(Contact contact, UserAccount account, String previous, String value,
+                                             UserSecurityLog row) {
+        Long tenantId = account.getTenantId();
+        List<String> channels = new ArrayList<>();
+        List<Runnable> notices = new ArrayList<>();
+        // Platform notices: the platform's template through the platform's servers, so no tenant can
+        // rewrite or swallow them — sent in the account's tenant all the same, filed under it.
+        if (contact == Contact.MOBILE) {
+            LoginMobileChangedVariables vars = new LoginMobileChangedVariables(
+                    StringUtils.defaultString(mobileFormat.spaced(previous)),
+                    StringUtils.defaultString(mobileFormat.spaced(value)));
+            channels.add("sms");
+            notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendSms(
+                    SendSmsDTO.ofTemplate(previous, TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM))));
+            String email = StringUtils.trimToNull(account.getEmail());
+            if (email != null) {
+                channels.add("email");
+                notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
+                        SendMailDTO.ofTemplate(List.of(email), TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM))));
+            }
+        } else {
+            LoginEmailChangedVariables vars = new LoginEmailChangedVariables(previous, value);
+            channels.add("email");
+            notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
+                    SendMailDTO.ofTemplate(List.of(previous), TEMPLATE_LOGIN_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
+        }
+        row.setReminderChannels(String.join(",", channels));
+        return notices;
+    }
+
+    /** Sends each notice; one that fails is logged and recorded, and never undoes the change. */
+    private static void send(List<Runnable> notices, UserSecurityLog row) {
+        if (notices.isEmpty()) {
+            return;
+        }
+        String[] channels = StringUtils.split(StringUtils.defaultString(row.getReminderChannels()), ',');
+        List<String> results = new ArrayList<>();
+        for (int i = 0; i < notices.size(); i++) {
+            results.add(channels[i] + ":" + remind(notices.get(i)));
+        }
+        row.setReminderResult(String.join(",", results));
+    }
+
+    private static String remind(Runnable send) {
+        try {
+            send.run();
+            return "sent";
+        } catch (RuntimeException e) {
+            log.error("Change notice could not be sent: {}", e.getMessage());
+            return "failed";
+        }
+    }
+
+    /**
+     * Refuses a value the account cannot take: it holds it already, or another account of its
+     * tenant does. Asked of that tenant alone — the same number in another tenant is another
+     * account, and none of this one's business.
+     */
+    private void refuseUnusable(Contact contact, UserAccount account, String value) {
+        if (value.equals(current(account, contact))) {
+            throw contact == Contact.MOBILE
+                    ? AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_UNCHANGED,
+                            "This is already your mobile number. Enter a different number.")
+                    : AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_UNCHANGED,
+                            "This is already your email. Enter a different address.");
+        }
+        if (accountService.findContactHolderInTenant(account.getTenantId(), value, account.getId()).isPresent()) {
+            throw taken(contact);
+        }
+    }
+
+    private static BusinessException taken(Contact contact) {
+        return contact == Contact.MOBILE
+                ? AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_TAKEN,
+                        "This mobile number is already linked to another account.")
+                : AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN,
+                        "This email is already linked to another account.");
+    }
+
+    /**
+     * The value as it is stored: a mobile in E.164 with the right number of digits for its country,
+     * whatever separators it was typed with; an email trimmed and lowercased.
+     */
+    private static String wellFormed(Contact contact, String typed) {
+        if (contact == Contact.MOBILE) {
+            return PhoneUtils.toE164(typed);
+        }
+        String email = LoginIdentifiers.normalize(typed);
+        if (email == null || email.length() > EMAIL_MAX_LENGTH || !EMAIL_SHAPE.matcher(email).matches()) {
+            throw new BusinessException("Enter a valid email address.");
+        }
+        return email;
+    }
+
+    private String masked(Contact contact, String value) {
+        return value == null ? null : contact == Contact.MOBILE ? mobileFormat.mask(value) : ContactMasking.email(value);
+    }
+
+    private List<String> tenantNamesOf(List<UserAccount> accounts) {
+        return accounts.stream().map(account -> this.tenantNameOf(account.getTenantId())).toList();
+    }
+
+    private String tenantNameOf(Long tenantId) {
+        return tenantInfoService == null ? "" : StringUtils.defaultString(tenantInfoService.getTenantName(tenantId));
+    }
+
+    /** Every other device signed into the account; the one making the change stays. */
+    private void signOutOtherDevices(UserAccount account) {
+        sessionService.revokeAccount(account.getId(), sessionService.currentSessionId(),
+                SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
+    }
+
+    private static SecurityLogSource source() {
+        return ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB;
+    }
+
+    private void inNewTransaction(Runnable work) {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transaction.executeWithoutResult(status -> work.run());
+    }
+
+    // ── codes and limits ────────────────────────────────────────────
+
+    /** Send a code the shared limits allow, keyed by the value as login keys it. */
+    private void sendCode(Contact contact, String value, UserAccount account) {
+        String address = LoginIdentifiers.normalize(value);
+        if (contact == Contact.MOBILE) {
+            // Said instead of sending into a country nothing routes to.
+            SmsCodeRoute.require(messageService, address);
+        }
+        codeGuard.beforeSend(address);
+        String code = RandomStringUtils.secure().nextNumeric(VerificationCodeGuard.CODE_LENGTH);
+        codeGuard.store(address, code);
+        int minutes = VerificationCodeGuard.CODE_TTL_SECONDS / 60;
+        // A value message-starter rejects refuses the step, like any other refusal here.
+        if (contact == Contact.MOBILE) {
+            messageService.sendSms(SendSmsDTO.ofTemplate(address, TEMPLATE_CODE,
+                    new VerificationCodeVariables(code, minutes), MessageScope.TENANT));
+        } else {
+            // The platform's template and servers, as the sign-in code is mailed: a tenant may have
+            // no mail server of its own, and the code must arrive all the same.
+            messageService.sendMail(SendMailDTO.ofTemplate(List.of(address), TEMPLATE_CODE,
+                    new VerificationCodeVariables(code, minutes, accountService.noticeNameOf(account)),
+                    MessageScope.PLATFORM));
         }
     }
 
@@ -289,211 +624,35 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         }
     }
 
-    private static String dailyKey(String what, Long profileId) {
-        return "me:" + what + ":" + profileId;
+    private static String dailyKey(String what, Long accountId) {
+        return "me:" + what + ":account:" + accountId;
     }
 
     private static BusinessException tooMany() {
         return AccountErrorCodes.refusal(AccountErrorCodes.TOO_MANY_REQUESTS, "Too many requests. Try again later.");
     }
 
-    private void resendNewMobileCodeAsSelf(String ticket) {
-        Ticket held = this.require(ticket, Step.CONFIRM_NEW_MOBILE, this.currentAccount());
-        this.sendCode(held.mobile());
-    }
-
-    private void confirmNewMobileAsSelf(String ticket, String code) {
-        UserAccount account = this.currentAccount();
-        this.spending(ticket, Step.CONFIRM_NEW_MOBILE, account, held -> {
-            codeGuard.verify(held.mobile(), code);
-            UserIdentity identity = this.identityOf(account);
-            // Asked again: the number may have gone to someone in the minutes since it was named.
-            // A dormant holder gives the number up now, once the new owner has proved they have it.
-            if (this.refuseUnusable(identity, held.mobile())
-                    && !accountService.releaseDormantLoginMobile(held.mobile(), "Login mobile changed")) {
-                throw this.mobileTaken();
-            }
-            String previous = identity.getLoginMobile();
-            identity.setLoginMobile(held.mobile());
-            try {
-                // The mobile alone: writing the row read above would also put back its password.
-                identityService.updateLoginMobile(identity.getId(), held.mobile());
-            } catch (DuplicateKeyException e) {
-                // Someone else confirmed the same number a moment earlier: theirs now.
-                throw this.mobileTaken();
-            }
-            // The account list shows and finds the number the person signs in with, in every company,
-            // and each company is told, so its records of the person follow (LoginMobileChangedEvent).
-            accountService.followLoginMobile(identity.getProfileId());
-            UserSecurityLog row = securityLog.entry(SecurityAction.LOGIN_MOBILE_CHANGED, this.source(), account, null);
-            row.setOldValue(mobileFormat.format(previous).masked());
-            row.setNewValue(mobileFormat.format(held.mobile()).masked());
-            // Told whichever proof was given: a code from the old number only shows the phone was in
-            // hand, not that its owner made the change — a lost or borrowed phone proves the same.
-            // Told only once the change has committed, and the log row with it, so that it can say
-            // how the telling went; a change that rolls back is told to nobody. What to send and to
-            // whom is settled HERE, inside the caller's own context: the commit callback runs after
-            // it has been left, where reading the country list or the memberships would be checked
-            // against a role the person may not have.
-            List<Runnable> notices = this.mobileChangeNotices(identity.getProfileId(), previous, held.mobile(), row);
-            UserSessionServiceImpl.afterCommit(() -> {
-                this.send(notices, row);
-                securityLog.record(row);
-                return 0;
-            });
-            this.signOutOtherDevicesAfterCommit(account.getProfileId());
-            return null;
-        });
-    }
-
-    /**
-     * The notices telling the person their login mobile was changed: an SMS to the old number, an
-     * email to the enterprise email of each company they have joined and not left. The numbers go in
-     * full — it is the owner being told their own numbers. The channels are put on the log row now;
-     * {@link #send} adds how each went.
-     */
-    private List<Runnable> mobileChangeNotices(Long profileId, String oldMobile, String newMobile, UserSecurityLog row) {
-        LoginMobileChangedVariables vars = new LoginMobileChangedVariables(
-                StringUtils.defaultString(mobileFormat.spaced(oldMobile)),
-                StringUtils.defaultString(mobileFormat.spaced(newMobile)));
-        List<String> channels = new ArrayList<>();
-        List<Runnable> notices = new ArrayList<>();
-        if (StringUtils.isNotBlank(oldMobile)) {
-            channels.add("sms");
-            // A platform notice (the platform's template), sent from the company the person is signed
-            // in to: one SMS for the person, filed under that company and counted against its quota.
-            notices.add(() -> messageService.sendSms(SendSmsDTO.ofTemplate(
-                    oldMobile, TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM)));
-        }
-        // Joined (not merely invited) and not left: the mailboxes the person actually reads at work.
-        // One per address — the same enterprise email on two accounts is one mailbox.
-        List<String> mailed = new ArrayList<>();
-        for (UserAccount membership : accountService.listMembershipsOf(profileId)) {
-            String email = StringUtils.trimToNull(membership.getEmail());
-            if (email == null || !joinedAndNotLeft(membership.getStatus())
-                    || mailed.stream().anyMatch(email::equalsIgnoreCase)) {
-                continue;
-            }
-            mailed.add(email);
-            channels.add("email");
-            // A platform notice to each company's mailbox: the platform's template through the
-            // platform's servers, so no company can rewrite or swallow it — and that company's mail,
-            // filed under it and counted against its quota.
-            Long tenantId = membership.getTenantId();
-            notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
-                    SendMailDTO.ofTemplate(List.of(email), TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM))));
-        }
-        row.setReminderChannels(String.join(",", channels));
-        return notices;
-    }
-
-    /** Sends each notice; one that fails is logged and recorded, and never undoes the change. */
-    private static void send(List<Runnable> notices, UserSecurityLog row) {
-        String[] channels = StringUtils.split(StringUtils.defaultString(row.getReminderChannels()), ',');
-        List<String> results = new ArrayList<>();
-        for (int i = 0; i < notices.size(); i++) {
-            results.add(channels[i] + ":" + remind(notices.get(i)));
-        }
-        row.setReminderResult(String.join(",", results));
-    }
-
-    private static boolean joinedAndNotLeft(AccountStatus status) {
-        return status == AccountStatus.ACTIVE || status == AccountStatus.FROZEN || status == AccountStatus.LOCKED;
-    }
-
-    private static String remind(Runnable send) {
-        try {
-            send.run();
-            return "sent";
-        } catch (RuntimeException e) {
-            log.error("Login-mobile change notice could not be sent: {}", e.getMessage());
-            return "failed";
-        }
-    }
-
-    /**
-     * Refuses a number that cannot become the person's login mobile: it already is, or it signs in
-     * someone who is still in a company. A dormant holder does not block — their number is released
-     * on confirm — and is what a {@code true} return means.
-     */
-    private boolean refuseUnusable(UserIdentity identity, String mobile) {
-        if (mobile.equals(LoginIdentifiers.normalize(identity.getLoginMobile()))) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_UNCHANGED,
-                    "This is already your login mobile. Enter a different number.");
-        }
-        boolean heldByOther = identityService.findByLoginIdentifier(mobile)
-                .filter(other -> !Objects.equals(other.getProfileId(), identity.getProfileId()))
-                .isPresent();
-        if (heldByOther && !accountService.isDormantLoginMobile(mobile)) {
-            throw this.mobileTaken();
-        }
-        return heldByOther;
-    }
-
-    private BusinessException mobileTaken() {
-        return AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_TAKEN,
-                "This mobile number is already linked to another account.");
-    }
-
-    /**
-     * The password as proof, on the same terms as signing in: refused while locked, a wrong one
-     * counts toward the lock, and the warning names the attempts left as it nears.
-     */
-    private void checkPassword(UserIdentity identity, String password) {
-        CurrentPasswordCheck.require(identityService, history, identity, password,
-                "Incorrect account or password.");
-    }
-
-    /**
-     * Every other device of the person, in every company; the one making the change stays. The
-     * session service ends them once the change commits, so one that rolls back signs nobody out.
-     */
-    private void signOutOtherDevicesAfterCommit(Long profileId) {
-        sessionService.revokePerson(profileId, sessionService.currentSessionId(),
-                SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-    }
-
-    private SecurityLogSource source() {
-        return ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB;
-    }
-
-    /** Send a code the shared limits allow, keyed by the number as login keys it. */
-    private void sendCode(String mobile) {
-        String number = LoginIdentifiers.normalize(mobile);
-        codeGuard.beforeSend(number);
-        String code = RandomStringUtils.secure().nextNumeric(VerificationCodeGuard.CODE_LENGTH);
-        codeGuard.store(number, code);
-        // A number message-starter rejects refuses the step, like any other refusal here.
-        messageService.sendSms(SendSmsDTO.ofTemplate(number, TEMPLATE_CODE,
-                new VerificationCodeVariables(code, VerificationCodeGuard.CODE_TTL_SECONDS / 60),
-                MessageScope.TENANT));
-    }
-
-    private String loginMobileOf(UserIdentity identity) {
-        String mobile = LoginIdentifiers.normalize(identity.getLoginMobile());
-        if (mobile == null) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_NOT_SET,
-                    "You have no login mobile to send a code to. Please contact your HR.");
-        }
-        return mobile;
-    }
+    // ── the account ─────────────────────────────────────────────────
 
     private UserAccount currentAccount() {
         Long accountId = ContextHolder.getContext().getUserId();
-        UserAccount account = accountId == null ? null : accountService.getById(accountId).orElse(null);
-        if (account == null || account.getProfileId() == null) {
-            throw new BusinessException("Current user not found.");
+        return (accountId == null ? java.util.Optional.<UserAccount>empty() : accountService.getById(accountId))
+                .orElseThrow(() -> new BusinessException("Current user not found."));
+    }
+
+    /** The account's mobile or email in its canonical form; null when it has none. */
+    private static String current(UserAccount account, Contact contact) {
+        return LoginIdentifiers.normalize(contact == Contact.MOBILE ? account.getMobile() : account.getEmail());
+    }
+
+    private String requireCurrent(UserAccount account, Contact contact) {
+        String value = current(account, contact);
+        if (value == null) {
+            throw contact == Contact.MOBILE
+                    ? AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_NOT_SET, "This account has no mobile number yet.")
+                    : AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_NOT_SET, "This account has no email yet.");
         }
-        return account;
-    }
-
-    private UserIdentity currentIdentity() {
-        return this.identityOf(this.currentAccount());
-    }
-
-    private UserIdentity identityOf(UserAccount account) {
-        return identityService.findByProfile(account.getProfileId())
-                .orElseThrow(() -> new BusinessException("Credentials not found."));
+        return value;
     }
 
     // ── tickets ─────────────────────────────────────────────────────
@@ -503,17 +662,23 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         return "me:ticket:" + HashUtils.sha256Hex(ticket);
     }
 
-    private String issue(Step step, UserAccount account, String mobile) {
-        return this.store(RandomUtils.randomString(TICKET_BYTES), new Ticket(step, account.getProfileId(),
-                account.getId(), mobile, nowSeconds() + TICKET_TTL_SECONDS));
+    private static long expiry() {
+        return nowSeconds() + TICKET_TTL_SECONDS;
+    }
+
+    private String issue(Ticket ticket) {
+        return this.store(RandomUtils.randomString(TICKET_BYTES), ticket);
     }
 
     private String store(String token, Ticket ticket) {
         long left = ticket.expiresAt() - nowSeconds();
         if (left > 0) {
             cacheService.save(ticketKey(token), String.join("|", ticket.step().name(),
-                    ticket.profileId().toString(), ticket.accountId().toString(),
-                    StringUtils.defaultString(ticket.mobile()), Long.toString(ticket.expiresAt())), (int) left);
+                    ticket.contact() == null ? "" : ticket.contact().name(), ticket.accountId().toString(),
+                    // An address may hold any character, the separator included.
+                    ticket.newValue() == null ? "" : Base64.getUrlEncoder().withoutPadding()
+                            .encodeToString(ticket.newValue().getBytes(StandardCharsets.UTF_8)),
+                    ticket.oldVerified() ? "1" : "0", Long.toString(ticket.expiresAt())), (int) left);
         }
         return token;
     }
@@ -521,10 +686,10 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     /**
      * Spends the ticket on one step. It is taken out of the cache in one atomic read-and-delete, so
      * two requests presenting it at once cannot both get through; if the step then fails, it is put
-     * back with the lifetime it had left, and the person can try again on the same screen.
+     * back with the lifetime it had left, and the holder can try again on the same screen.
      */
-    private <T> T spending(String token, Step step, UserAccount account, Function<Ticket, T> work) {
-        Ticket ticket = this.held(token, step, account, true);
+    private <T> T spending(String token, Step step, Contact contact, UserAccount account, Function<Ticket, T> work) {
+        Ticket ticket = this.held(token, step, contact, account, true);
         try {
             return work.apply(ticket);
         } catch (RuntimeException e) {
@@ -534,26 +699,26 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     }
 
     /**
-     * The live ticket for this step, issued to the person signed into this very account; refused
-     * otherwise. Read only, for a step that does not move the person on (resending the code).
+     * The live ticket for this step, issued to this very account; refused otherwise. Read only, for
+     * a step that does not move the holder on (sending a code again).
      */
-    private Ticket require(String token, Step step, UserAccount account) {
-        return this.held(token, step, account, false);
+    private Ticket require(String token, Step step, Contact contact, UserAccount account) {
+        return this.held(token, step, contact, account, false);
     }
 
     /**
-     * The ticket for this step, issued to the person signed into this very account — read, or taken
-     * out of the cache when {@code take}. Refused otherwise; one taken by someone it was not issued
-     * to, or at the wrong step, is put back for its owner.
+     * The ticket for this step on this contact, issued to this very account — read, or taken out of
+     * the cache when {@code take}. Refused otherwise; one taken by an account it was not issued to,
+     * or at the wrong step, is put back for its owner.
      */
-    private Ticket held(String token, Step step, UserAccount account, boolean take) {
+    private Ticket held(String token, Step step, Contact contact, UserAccount account, boolean take) {
         String key = StringUtils.isBlank(token) ? null : ticketKey(token);
         String value = key == null ? null : take ? cacheService.getAndClear(key) : cacheService.get(key);
         Ticket ticket = value == null ? null : parse(value);
         if (ticket == null) {
             throw ticketExpired();
         }
-        boolean theirs = ticket.step() == step && Objects.equals(ticket.profileId(), account.getProfileId())
+        boolean theirs = ticket.step() == step && ticket.contact() == contact
                 && Objects.equals(ticket.accountId(), account.getId());
         if (!theirs) {
             if (take) {
@@ -574,13 +739,16 @@ public class MyCredentialServiceImpl implements MyCredentialService {
 
     private static Ticket parse(String value) {
         String[] parts = value.split("\\|", -1);
-        // Six parts: a ticket issued while the proof was still recorded on it; the sixth is ignored.
-        if (parts.length != 5 && parts.length != 6) {
+        // A ticket issued before the change of format — by an earlier release, minutes ago — is
+        // simply expired: its holder starts the step again.
+        if (parts.length != 6) {
             return null;
         }
         try {
-            return new Ticket(Step.valueOf(parts[0]), Long.valueOf(parts[1]), Long.valueOf(parts[2]),
-                    StringUtils.trimToNull(parts[3]), Long.parseLong(parts[4]));
+            return new Ticket(Step.valueOf(parts[0]), parts[1].isEmpty() ? null : Contact.valueOf(parts[1]),
+                    Long.valueOf(parts[2]),
+                    parts[3].isEmpty() ? null : new String(Base64.getUrlDecoder().decode(parts[3]), StandardCharsets.UTF_8),
+                    "1".equals(parts[4]), Long.parseLong(parts[5]));
         } catch (IllegalArgumentException e) {
             return null;
         }

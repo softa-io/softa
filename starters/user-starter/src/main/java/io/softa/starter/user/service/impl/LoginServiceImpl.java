@@ -1026,6 +1026,17 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     // ── moving between tenants, signed in ────────────────────────────
 
     @Override
+    public boolean canSwitchTenant(SessionRecord session) {
+        if (StringUtils.isNotBlank(session.provenIdentifier())) {
+            return this.optionsOf(accountService.listRegisteredWith(session.provenIdentifier())).stream()
+                    .anyMatch(option -> !Objects.equals(option.accountId(), session.accountId()));
+        }
+        return accountService.getById(session.accountId())
+                .map(account -> !StringUtils.isAllBlank(account.getMobile(), account.getEmail()))
+                .orElse(false);
+    }
+
+    @Override
     public List<MembershipOption> myTenants(SessionRecord session) {
         return this.optionsOf(accountService.listRegisteredWith(this.provenBy(session)));
     }

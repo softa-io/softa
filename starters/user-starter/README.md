@@ -221,7 +221,7 @@ then choose which membership to enter.
 
 A code send answers the same whether or not the identifier is anybody's. The send limits (one per minute, ten a day per identifier) are the exception that is said — "Too many requests. Try again later." — because they are spent before the lookup, for every identifier alike.
 
-A code is not texted into a country no SMS route serves: `sendMobileCode`, the mobile channel of `sendJoinCode`, `/me/password/sendCode` and `/me/mobile/checkNew` refuse with `errorCode = SMS_UNAVAILABLE` and `dialCode` in the error details, so the screen can offer another way (the email code, the password) instead of leaving the person waiting. It is decided from the number's country alone, before the send is counted and before anyone is looked up, so it is the same answer for anybody's number and nobody's. `joinEntry` carries `mobileReachable` for the same reason: the join page only sees the mobile masked, so it withholds "text me a code" up front. Screens can mark the countries ahead of time from `GET /SmsProviderRegion/listSupportedRegions` (message-starter).
+A code is not texted into a country no SMS route serves: `sendMobileCode`, the mobile channel of `sendJoinCode`, the mobile channel of `/me/sendCode`, `/me/mobile/checkNew` and `/me/mobile/sendOldCode` refuse with `errorCode = SMS_UNAVAILABLE` and `dialCode` in the error details, so the screen can offer another way (the email code, the password) instead of leaving the person waiting. It is decided from the number's country alone, before the send is counted and before anyone is looked up, so it is the same answer for anybody's number and nobody's. `joinEntry` carries `mobileReachable` for the same reason: the join page only sees the mobile masked, so it withholds "text me a code" up front. Screens can mark the countries ahead of time from `GET /SmsProviderRegion/listSupportedRegions` (message-starter).
 
 `UserAccountController` (`/UserAccount/*`) — the generic CRUD endpoints are all
 **shadowed** here so the roster scope applies to by-id reads and writes as well as
@@ -231,8 +231,8 @@ to lists, plus:
 |---|---|
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend a membership (replaces the former Lock/Unlock, which collided with the password lockout) |
-| `rehire` | Revive a `DEACTIVATED` membership on its original row |
-| `resetWorkContacts` | Reset User: the person's login mobile becomes the personal mobile on their employee record, in every company they have joined — each told with a `LoginMobileChangedEvent` (*Programmatic API*); every device is signed out, the old number and the enterprise email are told |
+| `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
+| `resetWorkContacts` | Reset User: a joined account's mobile becomes the personal mobile on its employee record — that account alone; the same person's account in another tenant is another account. Refused when another account of the tenant has the number. The tenant's records are told with a `LoginMobileChangedEvent` (*Programmatic API*); every device of the account is signed out, the old number and the account's email are told |
 | `unbindAndReinvite` | Correct a mis-bound invitation: unbind the wrong person, correct the work contacts and invite again |
 | `logout`, `getMyAccount`, `saveMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `mustSetMyPassword` | The caller's own membership |
 
@@ -274,19 +274,51 @@ the cached snapshot. A field hidden only on some records is not in `modelHiddenF
 `POST /{model}/getRecordAccess` for those. The same fields are left out of what
 `GET /metadata/getMetaModel` serves this caller (metadata-starter README).
 
-The same controller lets the signed-in person change their own password and login mobile, each a
-chain of steps over `MyCredentialService` in which every step hands back a ticket only the next step
-accepts (`{"ticket": "..."}`):
+The same controller lets the holder of the signed-in account change its password, its mobile and
+its email, each a chain of steps over `MyCredentialService` in which every step hands back a ticket
+only the next step accepts. Every step acts on that one account, in the tenant signed in to.
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
-| `POST /me/password/sendCode` | — | a code sent to the login mobile |
-| `POST /me/password/verifyCode` | `verificationCode` | a ticket for `/me/password/change`, ten minutes |
-| `POST /me/password/change` | `ticket`, `newPassword` | — ; every other device is signed out |
-| `POST /me/mobile/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password` | a ticket for `/me/mobile/checkNew` |
-| `POST /me/mobile/checkNew` | `ticket`, `newMobile` | a ticket for confirming; a code is sent to the new number |
-| `POST /me/mobile/resendCode` | `ticket` | another code, same ticket |
-| `POST /me/mobile/confirm` | `ticket`, `verificationCode` | — ; the number holds in every company, each told with a `LoginMobileChangedEvent` (*Programmatic API*); every other device is signed out, and the old number and the work mailbox of every company joined are told (`user.login-mobile-changed`), whichever proof was given |
+| `GET /me/account` | — | `mobile`, `email` (in full: they are the caller's own), `username`, `tenantName`, `tenantCode`, `accountStatus`, `passwordAllowed`, `hasPassword`, `canSwitchTenant` |
+| `POST /me/sendCode` | `channel` (`mobile` or `email`) | a code sent to the account's own mobile or email |
+| `POST /me/password/verifyCode` | `channel`, `verificationCode` | `ticket` for `/me/password/change`, ten minutes |
+| `POST /me/password/change` | `ticket`, `newPassword` | — ; every other device of the account is signed out |
+| `POST /me/{contact}/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password` | `ticket` for `checkNew` |
+| `POST /me/{contact}/checkNew` | `ticket`, `newValue` | `ticket` for confirming, `sync`, `tenants`; a code is sent to the new value |
+| `POST /me/{contact}/resendCode` | `ticket` | another code to the new value, same ticket |
+| `POST /me/{contact}/sendOldCode` | `ticket` | a code to the current value, to verify it before other tenants follow |
+| `POST /me/{contact}/verifyOld` | `ticket`, `verificationCode` | `tenants`: the other tenants that can follow |
+| `POST /me/{contact}/confirm` | `ticket`, `verificationCode`, `sync` | `synced`, `skipped` (`tenantName`, `reason`: `Taken` / `Refused`) |
+
+`{contact}` is `mobile` or `email`; the two change the same way.
+
+- **Proof.** `verifyCurrent` takes a code sent to the current value, or the account's password
+  (only when it has one) — under the same lock and failure count as signing in. An account with no
+  mobile (or no email) yet adds one with `checkNew` alone, no ticket: the code sent to the new value
+  is the whole proof.
+- **The new value** must differ from the current one and be free in this tenant
+  (`MOBILE_UNCHANGED` / `EMAIL_UNCHANGED`, `MOBILE_TAKEN` / `EMAIL_TAKEN`); another tenant's use of
+  it is another account and is neither checked nor revealed. Five different values a day per
+  account, mobiles and emails counted apart; ten proofs a day.
+- **Other tenants.** `sync` says whether the same person's joined accounts in other tenants — the
+  ones the *current* value opens — can follow: `None` (there are none), `Ready` (the current value
+  took a code; `tenants` names them), `NeedsOldCode` (proved by password: `sendOldCode` +
+  `verifyOld` first, and the tenants are named only then), `Unavailable` (the current mobile is in a
+  country no SMS route serves, so it cannot take that code). `confirm` with `sync: true` and the old
+  value unverified is refused with `SYNC_NEEDS_VERIFICATION`, the code for the new value unspent.
+  Consultant accounts never follow.
+- **Confirming.** The signed-in account changes first, in a transaction of its own; if it cannot
+  take the value nothing changes anywhere. Then each other tenant's account changes in that tenant,
+  in a transaction of its own — one where the value is taken, or whose records refuse it, is skipped
+  and reported, and undoes nothing else. Every account that changed has its other sessions ended
+  (this device stays signed in), and its tenant's records are told with a `LoginMobileChangedEvent`
+  / `LoginEmailChangedEvent` (*Programmatic API*).
+- **Notices.** A change proved with a code from the old value tells nobody: its holder made it. One
+  proved with the password alone is told to the old value once the change commits — a mobile change
+  by SMS to the old number and by mail to the account's email (`user.login-mobile-changed`), an email
+  change by mail to the old address (`user.login-email-changed`) — as platform messages, recorded on
+  the security log row (`LoginMobileChanged` / `LoginEmailChanged`) with how each send went.
 
 They act on the caller only and carry no business permission: the application lists `/me/**` under
 `permission.authenticated-bypass-patterns`, as `uiContext` already needs.
@@ -416,10 +448,13 @@ Limits: 500 names per list (columns included), 128 characters per name, 4000 cha
 
 Inject the service interfaces:
 
-- `UserAccountService` — `listMembershipsOf(profileId)` /
-  `findMembershipInTenant(tenantId, profileId)` (the person ↔ membership hop),
-  `registerInvitedUser(email, mobile, fullName)` (create + invite, which is how an
-  account comes into existence), `registerNewUser(accountInfo, profileInfo)`,
+- `UserAccountService` — `registerInvitedUser(username, email, mobile, fullName)` (how an account
+  comes into existence: Pending, no password, nobody contacted; a closed account of the tenant that
+  left with the same mobile is reopened instead), `newAccountRefusal(username, email, mobile)` (the
+  same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
+  `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
+  moved to `closedEmail` / `closedMobile`), `syncEnterpriseEmail` / `syncInviteMobile` (the employee
+  record's contacts onto the account), `changeMobile` / `changeEmail`,
   `setInitialPassword(accountId)` (an administrator sets a generated password, returned once;
   its holder replaces it at the next sign-in).
 - `LoginService` — `generateSessionId(userId)` (creates the Redis session),
@@ -429,15 +464,21 @@ Inject the service interfaces:
   alone), `save(form)`, `setActive(...)`, `replaceAuthorizations(...)`.
 - `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`.
 
-Listen for `LoginMobileChangedEvent(tenantId, accountId, loginMobile)` to keep the application's own
-copies of a person's number current, such as the personal phone on the employee record whose user
-id is `accountId`. It is fired when the person's login mobile becomes a new number — they changed it
-(`/me/mobile/confirm`) or HR reset it (Reset User) — once for each company they have joined (Active,
-Frozen or Locked). It is published synchronously, inside the change's transaction and in that
-company's tenant (`ContextUtils.inTenantContext`: permission checks off, whoever made the change kept
-for the change log), so a plain `@EventListener` writes in the right company, and what it throws
-undoes the change. Accounts not joined yet are not told: their mobile is the invitation's, which
-follows the employee record the other way.
+Listen for `LoginMobileChangedEvent(tenantId, accountId, mobile)` and
+`LoginEmailChangedEvent(tenantId, accountId, email)` to keep the application's own copies of an
+account's mobile and email current, such as the personal phone and the work email on the employee
+record whose user id is `accountId`. Fired when a joined account's value becomes a new one — its
+holder changed it (`/me/{contact}/confirm`, once for each account that changed) or HR reset the
+mobile (Reset User). Published synchronously, inside the change's transaction and in that account's
+tenant (`ContextUtils.inTenantContext`: permission checks off, whoever made the change kept for the
+change log), so a plain `@EventListener` writes in the right tenant, and what it throws undoes the
+change of that account. An email HR writes through `syncEnterpriseEmail`, and the mobile of an
+account not joined yet, come *from* the employee record and fire nothing.
+
+Within a tenant `username`, `email` and `mobile` each name one account (unique indexes
+`uk_user_account_tenant_username` / `_email` / `_mobile`); a closed account holds none of the last
+two. On a database that already has accounts, duplicates must be resolved before the new jar adds
+the two new indexes — the deploying application ships that check with its release.
 
 ## Configuration
 
