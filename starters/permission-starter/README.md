@@ -604,7 +604,9 @@ rows — inferred, never declared on the annotation, so it cannot drift from the
 - an endpoint every signed-in user may call is admitted on no permission and keeps `accessType`;
 - a permission none of the caller's roles holds is refused, never answered with every role's rows — the
   gate already required one, so an empty set of holders is a misconfiguration, not "nobody said";
-- a snapshot without per-role grants is one combined role, as everywhere else.
+- a snapshot without per-role grants is one combined role, as everywhere else;
+- an exemption from the department grant does not count: it lets a role view past the grant, and a custom
+  permission is never just viewing, whatever `accessType` the endpoint declares.
 
 `report` (the default) keeps judging by `accessType` and logs every call the admitting roles would
 refuse (`Custom endpoint scope (report): would refuse …`); `off` drops the log. Switching every annotated
@@ -618,7 +620,8 @@ answers the same inside work running with permission checks skipped — an appro
 caller's behalf — and passes only a call with nobody behind it. For buttons, `getRecordAccess` takes the custom
 permissions to answer for (`{ids, permissions}`) and returns, per record, those the caller may use on it
 (`permissions`) — so a page offers the action only on the records it will work on. It is judged by the scope
-`holdsOn` uses, permissions held by the same roles share one query, and one call asks about at most 50.
+`holdsOn` uses, permissions held by the same roles share one query, and one call asks about at most 50. Both
+stay within the department grant, as the endpoint check does.
 
 **Approvals.** An approver rarely holds update on what they approve, so per-action scope would refuse
 the approval's own writes. Approval endpoints check once, at the entry, that the approver can see the

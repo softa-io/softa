@@ -1550,7 +1550,7 @@ public class PermissionServiceImpl implements PermissionService {
         for (String permission : asked) {
             List<Grant> holding = holdersOf(pi, List.of(permission));
             reached.put(permission, holding.isEmpty() ? Set.of() : byHolders.computeIfAbsent(holding,
-                    roles -> idsWithin(model, idList, idScope(roles, model, AccessType.READ))));
+                    roles -> idsWithin(model, idList, heldScope(roles, model, AccessType.READ))));
         }
         return access.stream().map(a -> {
             Object key = normalizeId(a.id());
@@ -2119,6 +2119,16 @@ public class PermissionServiceImpl implements PermissionService {
         return anyOf(grants.stream().map(g -> idCheckScope(g, model, accessType)).toList());
     }
 
+    /**
+     * {@link #idScope} for a custom permission: always within the department grant. An exemption from the
+     * grant lets a role view past it — a directory, a profile page — and a custom permission is never just
+     * viewing: cancelling a termination, reassigning a leaver's reports, filling in a form's HR section. Taking
+     * the scope of viewing lent a role's exemption to every custom permission it holds on the model.
+     */
+    private Filters heldScope(List<Grant> grants, String model, AccessType accessType) {
+        return anyOf(grants.stream().map(g -> idCheckScope(g, model, accessType, true)).toList());
+    }
+
     /** Whether every id lies in {@code scope}; a null scope reaches all. */
     private boolean reachesAll(String model, List<Serializable> idList, Filters scope) {
         if (scope == null) {
@@ -2162,7 +2172,7 @@ public class PermissionServiceImpl implements PermissionService {
             throw notHeld(model);
         }
         List<Serializable> idList = ids.stream().distinct().collect(Collectors.toList());
-        if (!reachesAll(model, idList, idScope(holding, model, accessType))) {
+        if (!reachesAll(model, idList, heldScope(holding, model, accessType))) {
             throw outOfScope(model, accessType);
         }
     }
@@ -2182,14 +2192,14 @@ public class PermissionServiceImpl implements PermissionService {
             return true;
         }
         List<Serializable> idList = ids.stream().distinct().collect(Collectors.toList());
-        return reachesAll(model, idList, idScope(holding, model, AccessType.READ));
+        return reachesAll(model, idList, heldScope(holding, model, AccessType.READ));
     }
 
     @Override
     public Filters appendScopeAccessFiltersHeldBy(String model, Filters originalFilters, AccessType accessType,
                                                   Collection<String> permissionIds) {
         // As appendScopeAccessFilters, the rows coming from the holders of the permissions instead of the
-        // holders of the action.
+        // holders of the action, and within the department grant whatever the access (see heldScope).
         originalFilters = rewriteScopeFilters(model, originalFilters);
         if (shouldBypass()) return originalFilters;
         PermissionInfo pi = currentPi();
@@ -2201,8 +2211,7 @@ public class PermissionServiceImpl implements PermissionService {
         if (holding.isEmpty()) {
             return combineAnd(originalFilters, ScopeRuleCompiler.matchNone());
         }
-        boolean withinGrant = staysWithinGrant(accessType);
-        Filters scope = anyOf(holding.stream().map(g -> grantScope(g, model, withinGrant)).toList());
+        Filters scope = anyOf(holding.stream().map(g -> grantScope(g, model, true)).toList());
         return scope == null ? originalFilters : combineAnd(originalFilters, scope);
     }
 
@@ -2271,7 +2280,11 @@ public class PermissionServiceImpl implements PermissionService {
      * see its javadoc for why the order decides whether one-to-many children work at all.
      */
     private Filters idCheckScope(Grant g, String model, AccessType accessType) {
-        boolean withinGrant = staysWithinGrant(accessType);
+        return idCheckScope(g, model, accessType, staysWithinGrant(accessType));
+    }
+
+    /** {@link #idCheckScope} with whether the department grant's exemption is set aside decided by the caller. */
+    private Filters idCheckScope(Grant g, String model, AccessType accessType, boolean withinGrant) {
         if (hasExplicitRules(g, model)) {
             return grantScope(g, model, withinGrant);
         }
