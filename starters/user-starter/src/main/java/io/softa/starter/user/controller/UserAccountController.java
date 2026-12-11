@@ -1068,17 +1068,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    /**
-     * Writes the caller's own account row past row scope — the write half of
-     * {@link UserAccountService#getMyOwnAccount}, which says why. The row is the one that read
-     * returned for the session's user id, never one named by the request.
-     */
-    private <T> T onMyOwnAccount(Supplier<T> op) {
-        Context context = ContextHolder.cloneContext();
-        context.setSkipPermissionCheck(true);
-        return ContextHolder.callWith(context, op::get);
-    }
-
     @Operation(summary = "getMyAccount")
     @GetMapping("/getMyAccount")
     public ApiResponse<UserAccount> getMyAccount() {
@@ -1095,51 +1084,5 @@ public class UserAccountController extends EntityController<UserAccountService, 
         // setPassword(null) calls would not compile, and re-adding them elsewhere would only
         // re-create the leak this move removed.
         return ApiResponse.success(accountOpt.get());
-    }
-
-    @Operation(summary = "saveMyAccount")
-    @PostMapping("/saveMyAccount")
-    public ApiResponse<Void> saveMyAccount(@RequestBody @Valid UserAccountDTO myAccountDTO) {
-        Long currentUserId;
-        try {
-            currentUserId = ContextHolder.getContext().getUserId();
-            if (currentUserId == null) {
-                log.warn("Attempt to save current account without authenticated context.");
-                return new ApiResponse<>(ResponseCode.UNAUTHORIZED.getCode(), "User not authenticated.", null);
-            }
-        } catch (Exception e) {
-            log.error("Error retrieving user ID from context", e);
-            return new ApiResponse<>(ResponseCode.ERROR.getCode(), "Could not determine current user.", null);
-        }
-
-        try {
-            UserAccount existingAccount = service.getMyOwnAccount(currentUserId)
-                    .orElseThrow(() -> new BusinessException(ResponseCode.USER_NOT_FOUND,
-                            "Current user account not found for update."));
-
-            // Only the display name is the holder's to edit here. The mobile and the email change
-            // through the verified flows (/me/mobile/…, /me/email/…). Copying them from the request
-            // would let any signed-in person, with no verification code and no per-tenant
-            // uniqueness check, redirect where this account's codes and notices are delivered —
-            // and collide with uk_user_account_tenant_email on the way.
-            existingAccount.setNickname(myAccountDTO.getNickname());
-
-            boolean success = this.onMyOwnAccount(() -> service.updateOne(existingAccount));
-
-            if (success) {
-                log.info("User account updated successfully for user ID: {}", currentUserId);
-                return ApiResponse.success();
-            } else {
-                log.error("Failed to update user account for user ID: {}. updateOne returned false.", currentUserId);
-                return new ApiResponse<>(ResponseCode.ERROR.getCode(), "Failed to update user account.", null);
-            }
-        } catch (BusinessException be) {
-            log.warn("BusinessException while saving account for user ID {}: {}", currentUserId, be.getMessage());
-            return new ApiResponse<>(be.getResponseCode() != null ? be.getResponseCode().getCode()
-                    : ResponseCode.BUSINESS_EXCEPTION.getCode(), be.getMessage(), null);
-        } catch (Exception e) {
-            log.error("Error saving current user account for ID: {}", currentUserId, e);
-            return new ApiResponse<>(ResponseCode.ERROR.getCode(), "Failed to save user account.", null);
-        }
     }
 }

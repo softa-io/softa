@@ -281,7 +281,7 @@ to lists, plus:
 | `resetWorkContacts` | Reset User: a joined account's mobile becomes the personal mobile on its employee record — that account alone; the same person's account in another tenant is another account. Refused when another account of the tenant has the number. The tenant's records are told with a `LoginMobileChangedEvent` (*Programmatic API*); every device of the account is signed out, the old number and the account's email are told |
 | `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do |
 | `setInitialPassword` | Generate a password for an account with a user name and return it once; its holder replaces it at the next sign-in. Not for an administrator's account, a consultant's, or the caller's own |
-| `logout`, `getMyAccount`, `saveMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `mustSetMyPassword` | The caller's own account |
+| `logout`, `getMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `mustSetMyPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
 `GET /me/userInfo` returns the session's `UserInfo`, which sign-in also returns. Besides the
 account's name, language, timezone and photo it carries `tenantId` and `tenantName`, the tenant's

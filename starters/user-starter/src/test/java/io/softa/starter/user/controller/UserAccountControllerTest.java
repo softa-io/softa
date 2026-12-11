@@ -32,7 +32,6 @@ import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.dto.InitialPasswordResult;
 import io.softa.starter.user.dto.ResetWorkContactsDTO;
 import io.softa.starter.user.dto.UnbindAndReinviteDTO;
-import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleService;
@@ -388,56 +387,16 @@ class UserAccountControllerTest {
         assertThat(rows.get(0)).containsEntry("locked", true);
     }
 
-    // ─── saveMyAccount ───
-
-    @Test
-    void saveMyAccount_writesOnlyTheNickname() {
-        // A joined account's mobile and email change through the verified flows under /me. A
-        // self-service save that copied email/mobile from the body would let
-        // any signed-in person move where their invitations and notices are delivered, unverified,
-        // and straight into uk_user_account_tenant_email.
-        UserAccountService accountService = mock(UserAccountService.class);
-        ReflectionTestUtils.setField(controller, "service", accountService);
-        UserAccount stored = new UserAccount();
-        stored.setId(42L);
-        stored.setNickname("Old Name");
-        stored.setEmail("alice@acme.com");
-        stored.setMobile("+6591234567");
-        when(accountService.getMyOwnAccount(42L)).thenReturn(java.util.Optional.of(stored));
-        when(accountService.updateOne(any(UserAccount.class))).thenReturn(true);
-
-        UserAccountDTO body = new UserAccountDTO();
-        body.setNickname("New Name");
-        body.setEmail("attacker@evil.example");
-        body.setMobile("+6500000000");
-
-        Context ctx = new Context();
-        ctx.setUserId(42L);
-        ctx.setTenantId(9L);
-        AtomicReference<ApiResponse<Void>> response = new AtomicReference<>();
-        ContextHolder.runWith(ctx, () -> response.set(controller.saveMyAccount(body)));
-
-        assertThat(response.get().isSuccess()).isTrue();
-        ArgumentCaptor<UserAccount> written = ArgumentCaptor.forClass(UserAccount.class);
-        verify(accountService).updateOne(written.capture());
-        assertThat(written.getValue().getNickname()).isEqualTo("New Name");
-        assertThat(written.getValue().getEmail()).isEqualTo("alice@acme.com");
-        assertThat(written.getValue().getMobile()).isEqualTo("+6591234567");
-    }
-
-    // ─── the caller's own account is read and written past row scope ───
+    // ─── the caller's own account is read past row scope ───
 
     /**
-     * The self-service endpoints read the session's own row through {@code getMyOwnAccount} (which
-     * skips row scope — see its test on the service) and write it with the scope skipped too; the
-     * mock refuses the write otherwise, as the real scope would for a role without a grant.
+     * The self-service read takes the session's own row through {@code getMyOwnAccount}, which
+     * skips row scope — see its test on the service.
      */
     private UserAccountService ownAccount(UserAccount stored) {
         UserAccountService accountService = mock(UserAccountService.class);
         ReflectionTestUtils.setField(controller, "service", accountService);
         when(accountService.getMyOwnAccount(stored.getId())).thenReturn(java.util.Optional.of(stored));
-        when(accountService.updateOne(any(UserAccount.class))).thenAnswer(call ->
-                ContextHolder.getContext().isSkipPermissionCheck());
         return accountService;
     }
 
@@ -461,25 +420,6 @@ class UserAccountControllerTest {
         assertThat(response.get().isSuccess()).isTrue();
         assertThat(response.get().getData().getNickname()).isEqualTo("Alice");
         verify(accountService, never()).getById(any());
-    }
-
-    @Test
-    void saveMyAccount_writesTheCallersOwnRow_pastRowScope() {
-        UserAccount stored = new UserAccount();
-        stored.setId(42L);
-        stored.setNickname("Old Name");
-        UserAccountService accountService = ownAccount(stored);
-
-        UserAccountDTO body = new UserAccountDTO();
-        body.setNickname("New Name");
-        Context ctx = signedInAs(42L);
-        AtomicReference<ApiResponse<Void>> response = new AtomicReference<>();
-        ContextHolder.runWith(ctx, () -> response.set(controller.saveMyAccount(body)));
-
-        assertThat(response.get().isSuccess()).isTrue();
-        verify(accountService).updateOne(any(UserAccount.class));
-        // The skip is confined to the write: the caller's own context is left as it was.
-        assertThat(ctx.isSkipPermissionCheck()).isFalse();
     }
 
     @Test
