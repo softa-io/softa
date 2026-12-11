@@ -1394,6 +1394,18 @@ The country comes from libphonenumber's number ranges, not from
 `+44` GB/GG/IM/JE, `+61` AU/CC/CX, `+64` NZ/PN), so a dial code cannot name the
 country of a number.
 
+**Which countries can be texted**: `GET /SmsProviderRegion/listSupportedRegions`
+returns one row per country with an enabled route to an enabled provider —
+`code` (ISO alpha-2, the same value `/CountryRegion/listDialCodes` calls `code`)
+and `dialCode`, nothing about providers. It is for dial-code pickers, so a
+screen can say "we cannot text a code there" before the person asks for one.
+It runs without a session (the login screen needs it); an application whose
+gateway only lets listed paths through must add it to its anonymous paths,
+next to `/CountryRegion/listDialCodes`. The list is cached under one Redis
+key (5 minutes) and dropped when a route or provider is saved. It is a hint:
+code that sends still asks `MessageService.canSendSms` or `requireSmsRoute`,
+which read the routes themselves.
+
 #### Configuration model
 
 | Table | Purpose | Per-row data |
