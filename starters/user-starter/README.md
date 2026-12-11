@@ -114,7 +114,10 @@ app is not invited, or is frozen.
     `passwordChangePending` — with `accountName`, for the page that asks for the new password to
     greet its holder — and `/login/setFirstPassword` replaces it before a session opens. A code
     signs in to the same account without replacing it: the initial password is asked about only
-    when it is the one used.
+    when it is the one used. The account list shows it as the derived `initialPassword` and can
+    filter on it (`["initialPassword", "=", true]`, `=` or `!=` only): the mark is on the
+    credential, so `/UserAccount/searchPage`, `searchList` and `count` turn the condition into the
+    account ids it selects.
   - **Who has none**: an account with no user name cannot be given or set a password, and an
     administrator's account does not use one (*Administrator accounts*).
 - **Mobiles and emails are matched in one spelling.** `LoginIdentifiers` is the rule — an email

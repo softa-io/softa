@@ -74,6 +74,13 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
     Set<Long> findInitialPasswordAccounts(Collection<Long> accountIds);
 
     /**
+     * Every account still on a password an administrator set, in the tenants the caller's read
+     * reaches now — its own, or all of them inside a cross-tenant window. For the account list's
+     * filter on that mark, which is not a column of the account.
+     */
+    Set<Long> findInitialPasswordAccounts();
+
+    /**
      * Count a wrong password against the account, and lock it on the {@link #FAILURES_BEFORE_LOCK}-th
      * in a row. Committed whatever the caller's transaction does: the wrong password is reported by
      * throwing, and a lock rolled back with it would never hold.

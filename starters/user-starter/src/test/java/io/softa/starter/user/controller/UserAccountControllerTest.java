@@ -366,6 +366,53 @@ class UserAccountControllerTest {
         verify(credentialService, times(1)).findInitialPasswordAccounts(Set.of(100L, 200L));
     }
 
+    private FlexQuery searchedAsHrWith(Filters filters) {
+        when(modelService.searchList(eq("UserAccount"), any())).thenReturn(List.of());
+        SearchListParams params = new SearchListParams();
+        params.setFilters(filters);
+        Context ctx = new Context();
+        ctx.setTenantId(9L);
+        ctx.setRoleCodes(Set.of("HR"));
+        ContextHolder.runWith(ctx, () -> controller.searchList(params));
+        ArgumentCaptor<FlexQuery> query = ArgumentCaptor.forClass(FlexQuery.class);
+        verify(modelService).searchList(eq("UserAccount"), query.capture());
+        return query.getValue();
+    }
+
+    @Test
+    void searchList_filterOnInitialPassword_becomesTheAccountsThatHoldOne() {
+        // The mark lives on the credential: the account table has no column to compare.
+        UserCredentialService credentialService = credentials(Set.of(), Set.of());
+        when(credentialService.findInitialPasswordAccounts()).thenReturn(Set.of(200L));
+
+        Filters sent = searchedAsHrWith(Filters.and(
+                new Filters().eq("status", "Active"), new Filters().eq("initialPassword", true))).getFilters();
+
+        assertThat(sent.extractFields()).containsExactlyInAnyOrder("status", "id");
+        assertThat(sent.toString()).contains("200").contains("IN").doesNotContain("NOT IN");
+    }
+
+    @Test
+    void searchList_filterOnInitialPasswordFalse_excludesThem_andNobodyHoldingOneExcludesNobody() {
+        UserCredentialService credentialService = credentials(Set.of(), Set.of());
+        when(credentialService.findInitialPasswordAccounts()).thenReturn(Set.of());
+
+        Filters sent = searchedAsHrWith(new Filters().eq("initialPassword", false)).getFilters();
+
+        // -1 names no account, so NOT IN (-1) keeps everybody; an empty IN is ill-defined.
+        assertThat(sent.extractFields()).containsExactly("id");
+        assertThat(sent.toString()).contains("NOT IN").contains("-1");
+    }
+
+    @Test
+    void searchList_withoutThatFilter_asksTheCredentialsNothingExtra() {
+        UserCredentialService credentialService = credentials(Set.of(), Set.of());
+
+        searchedAsHrWith(new Filters().eq("status", "Active"));
+
+        verify(credentialService, never()).findInitialPasswordAccounts();
+    }
+
     @Test
     void searchList_anAccountWithoutAPassword_isNeither() {
         // False, not null: the badge reads a boolean.

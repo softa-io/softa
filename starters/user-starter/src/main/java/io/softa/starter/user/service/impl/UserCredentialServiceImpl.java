@@ -203,6 +203,20 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
                 && StringUtils.isNotBlank(credential.getPassword()));
     }
 
+    @Override
+    public Set<Long> findInitialPasswordAccounts() {
+        // The caller's own tenant reach is kept: asked from the account list, whose read is already
+        // in the window it should be in. Only the grant on this model is waived, as for the badges.
+        Context context = ContextHolder.cloneContext();
+        context.setSkipPermissionCheck(true);
+        Filters stillInitial = new Filters().eq(UserCredential::getInitialPassword, true)
+                .isSet(UserCredential::getPassword);
+        return ContextHolder.callWith(context, () -> this.searchList(stillInitial)).stream()
+                .map(UserCredential::getAccountId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
     /** The roster's badges: asked by roles granted the account list and nothing on this model. */
     private Set<Long> accountsWhere(Collection<Long> accountIds, Predicate<UserCredential> test) {
         List<Long> ids = accountIds == null ? List.of()

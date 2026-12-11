@@ -25,6 +25,7 @@ import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.enums.ResponseCode;
+import io.softa.framework.base.enums.Operator;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.exception.UserNotFoundException;
 import io.softa.framework.base.utils.Assert;
@@ -32,6 +33,7 @@ import io.softa.framework.orm.annotation.DataMask;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.*;
 import io.softa.framework.orm.enums.ConvertType;
+import io.softa.framework.orm.enums.FilterType;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.utils.IdUtils;
 import io.softa.framework.web.controller.EntityController;
@@ -239,7 +241,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         boolean perRow = !flexQuery.isAggregate();
         Page<Map<String, Object>> page = Page.of(queryParams.getPageNumber(), queryParams.getPageSize());
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
+            flexQuery.setFilters(rosterScope.scopeByTenant(byInitialPassword(flexQuery.getFilters())));
             Page<Map<String, Object>> result = modelService.searchPage(MODEL, flexQuery, page);
             // An aggregate read returns grouped rows, not accounts: nothing to stamp.
             if (perRow) {
@@ -263,7 +265,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         FlexQuery flexQuery = SearchListParams.convertParamsToFlexQuery(searchListParams);
         boolean perRow = !flexQuery.isAggregate();
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
+            flexQuery.setFilters(rosterScope.scopeByTenant(byInitialPassword(flexQuery.getFilters())));
             List<Map<String, Object>> rows = modelService.searchList(MODEL, flexQuery);
             return perRow ? stampDerived(rows) : rows;
         }));
@@ -517,7 +519,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         CountParams params = countParams == null ? new CountParams() : countParams;
         ContextHolder.getContext().setEffectiveDate(params.getEffectiveDate());
         return ApiResponse.success(rosterScope.call(() -> {
-            Filters scoped = rosterScope.scopeByTenant(params.getFilters());
+            Filters scoped = rosterScope.scopeByTenant(byInitialPassword(params.getFilters()));
             CountResult result = new CountResult();
             List<String> groupBy = params.getGroupBy();
             if (!CollectionUtils.isEmpty(groupBy)) {
@@ -532,6 +534,43 @@ public class UserAccountController extends EntityController<UserAccountService, 
             }
             return result;
         }));
+    }
+
+    /**
+     * The filters with each condition on {@code initialPassword} replaced, where it stands, by the
+     * accounts it names; the rest as they are.
+     *
+     * <p>The mark lives on the account's credential, so the account table has no column to compare:
+     * the list, the search and the count turn the condition into the ids it selects. Called inside
+     * the roster window, so the ids come from the tenants this read reaches. {@code locked} gets no
+     * such filter — it expires on a clock, and the list badges it without needing to select by it.
+     */
+    private Filters byInitialPassword(Filters filters) {
+        if (!Filters.containsField(filters, INITIAL_PASSWORD_FIELD)) {
+            return filters;
+        }
+        return replaceInitialPassword(filters, credentialService.findInitialPasswordAccounts());
+    }
+
+    private static Filters replaceInitialPassword(Filters filters, Set<Long> initial) {
+        if (FilterType.TREE.equals(filters.getType())) {
+            filters.getChildren().replaceAll(child -> replaceInitialPassword(child, initial));
+            return filters;
+        }
+        FilterUnit unit = filters.getFilterUnit();
+        if (!FilterType.LEAF.equals(filters.getType()) || unit.isTuple()
+                || !INITIAL_PASSWORD_FIELD.equals(unit.getField())) {
+            return filters;
+        }
+        boolean wanted = Boolean.parseBoolean(String.valueOf(unit.getValue()));
+        if (unit.getOperator() == Operator.NOT_EQUAL) {
+            wanted = !wanted;
+        } else if (unit.getOperator() != Operator.EQUAL) {
+            throw new BusinessException("Filter by 'initialPassword' with = or !=.");
+        }
+        // Empty → sentinel -1L, which names no account: an empty IN is ill-defined.
+        Collection<Long> ids = initial.isEmpty() ? List.of(-1L) : initial;
+        return wanted ? new Filters().in(ModelConstant.ID, ids) : new Filters().notIn(ModelConstant.ID, ids);
     }
 
     /**
