@@ -827,6 +827,9 @@ public class PermissionServiceImpl implements PermissionService {
         return or;
     }
 
+    /** How many custom permissions one {@code getRecordAccess} may ask about. */
+    static final int MAX_PERMISSIONS_ASKED = 50;
+
     /**
      * One role's grant, as the data plane reads it — or the snapshot's unions read as one role, for a
      * snapshot that predates per-role grants. A missing permission set, rule map, condition map or
@@ -1521,7 +1524,9 @@ public class PermissionServiceImpl implements PermissionService {
      * {@inheritDoc}
      *
      * <p>A permission is available on a record where a role holding it reaches the record — the rows
-     * {@link #checkIdsAccessHeldBy} would let through. One query per permission asked about.
+     * {@link #holdsOn} answers yes for, judged by the same scope so a page never offers what the check
+     * refuses. Permissions held by the same roles share one query, so asking about several costs no more than
+     * the roles differ.
      */
     @Override
     public List<RecordAccess> getRecordAccess(String model, Collection<? extends Serializable> ids,
@@ -1536,10 +1541,16 @@ public class PermissionServiceImpl implements PermissionService {
         }
         PermissionInfo pi = currentPi();
         List<Serializable> idList = access.stream().map(RecordAccess::id).toList();
+        if (asked.size() > MAX_PERMISSIONS_ASKED) {
+            throw new IllegalArgumentException("At most " + MAX_PERMISSIONS_ASKED
+                    + " permissions can be asked about at once; got " + asked.size() + ".");
+        }
         Map<String, Set<Object>> reached = new java.util.HashMap<>();
+        Map<List<Grant>, Set<Object>> byHolders = new java.util.HashMap<>();
         for (String permission : asked) {
             List<Grant> holding = holdersOf(pi, List.of(permission));
-            reached.put(permission, holding.isEmpty() ? Set.of() : rowsReached(model, holding, idList));
+            reached.put(permission, holding.isEmpty() ? Set.of() : byHolders.computeIfAbsent(holding,
+                    roles -> idsWithin(model, idList, idScope(roles, model, AccessType.READ))));
         }
         return access.stream().map(a -> {
             Object key = normalizeId(a.id());
@@ -2086,6 +2097,24 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
     /** What the grants let {@code accessType} name by id on {@code model}: the union of each one's; null for all. */
+    /** The ids {@link #reachesAll} would answer yes for one by one, in one query where the model allows it. */
+    private Set<Object> idsWithin(String model, List<Serializable> idList, Filters scope) {
+        if (scope == null) {
+            return idList.stream().map(PermissionServiceImpl::normalizeId).collect(Collectors.toSet());
+        }
+        Set<Object> within = unscoped(() -> modelService.getIds(model, Filters.and(byIds(model, idList), scope)))
+                .stream().map(PermissionServiceImpl::normalizeId).collect(Collectors.toCollection(java.util.HashSet::new));
+        if (within.size() < idList.size() && ModelManager.existModel(model) && ModelManager.isTimelineModel(model)) {
+            // A record with no slice today is reached where any of its slices is, as by id.
+            for (Serializable id : idList) {
+                if (!within.contains(normalizeId(id)) && reachedOnAnySlice(model, List.of(id), scope)) {
+                    within.add(normalizeId(id));
+                }
+            }
+        }
+        return within;
+    }
+
     private Filters idScope(List<Grant> grants, String model, AccessType accessType) {
         return anyOf(grants.stream().map(g -> idCheckScope(g, model, accessType)).toList());
     }

@@ -262,6 +262,16 @@ class CustomPermissionScopeTest {
     }
 
     @Test
+    @DisplayName("a request asking about more permissions than a page could need is refused")
+    void recordAccessRefusesTooManyPermissions() {
+        List<String> many = java.util.stream.IntStream.rangeClosed(0, PermissionServiceImpl.MAX_PERMISSIONS_ASKED)
+                .mapToObj(i -> "permission.x." + i).toList();
+
+        assertThatThrownBy(() -> asUser(() -> service.getRecordAccess("Employee", List.of(5L), many)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("asking about no permission answers as before")
     void recordAccessWithoutPermissions() {
         List<RecordAccess> access = asUser(() -> service.getRecordAccess("Employee", List.of(5L), List.of()));

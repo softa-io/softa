@@ -617,7 +617,8 @@ who may reassign a leaver's reports outside an approval — asks the same questi
 answers the same inside work running with permission checks skipped — an approval's writes, a step taken on the
 caller's behalf — and passes only a call with nobody behind it. For buttons, `getRecordAccess` takes the custom
 permissions to answer for (`{ids, permissions}`) and returns, per record, those the caller may use on it
-(`permissions`) — so a page offers the action only on the records it will work on.
+(`permissions`) — so a page offers the action only on the records it will work on. It is judged by the scope
+`holdsOn` uses, permissions held by the same roles share one query, and one call asks about at most 50.
 
 **Approvals.** An approver rarely holds update on what they approve, so per-action scope would refuse
 the approval's own writes. Approval endpoints check once, at the entry, that the approver can see the
