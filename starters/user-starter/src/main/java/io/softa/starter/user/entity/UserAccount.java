@@ -6,6 +6,8 @@ import java.util.List;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import io.softa.framework.base.enums.Language;
+import io.softa.framework.base.enums.Timezone;
 import io.softa.framework.base.utils.PhoneUtils;
 import io.softa.framework.orm.annotation.Field;
 import io.softa.framework.orm.annotation.Index;
@@ -15,6 +17,7 @@ import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.enums.IdStrategy;
 import io.softa.framework.orm.enums.WidgetType;
 import io.softa.starter.user.enums.AccountStatus;
+import io.softa.starter.user.enums.UserLayoutDensity;
 
 /**
  * UserAccount Model
@@ -130,6 +133,26 @@ public class UserAccount extends AuditableModel {
     @Field(length = 256, copyable = false, description = "The enterprise email the account had when it closed; "
             + "shown in the account list, never a login or a uniqueness check")
     private String closedEmail;
+
+    @Field(widgetType = WidgetType.PHONE, copyable = false, description = "The mobile the account had when it "
+            + "closed; shown in the account list, never a login or a uniqueness check")
+    private String closedMobile;
+
+    @Field(label = "Photo File ID", fieldType = FieldType.FILE, copyable = false)
+    private Long photoId;
+
+    @Field
+    private Language language;
+
+    @Field
+    private Timezone timezone;
+
+    @Field
+    private UserLayoutDensity density;
+
+    @Field(copyable = false, readonly = true, description = "When this account was last entered. Of the "
+            + "accounts a verified mobile or email opens, sign-in enters the one entered most recently")
+    private LocalDateTime lastEnteredTime;
 
     @Field(copyable = false)
     private LocalDateTime activationTime;
