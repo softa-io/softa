@@ -125,6 +125,27 @@ class OwnedRecordEndpointsTest {
     }
 
     @Test
+    void aDisabledRowOfTheOwnerIsStillTheOwners() {
+        ownerReadable(true);
+        models.when(() -> ModelManager.isActiveControl("EmpAddress")).thenReturn(true);
+        Filters[] seen = new Filters[1];
+        when(modelService.count(eq("EmpAddress"), any(Filters.class))).thenAnswer(invocation -> {
+            seen[0] = invocation.getArgument(1);
+            return 1L;
+        });
+        when(modelService.getUnmaskedFields("EmpAddress", "99", List.of("line1")))
+                .thenReturn(Map.of("line1", "1 Main St"));
+
+        Map<String, Object> values = controller.getRelationUnmaskedFields("Employee", 7L, "empAddresses", "99",
+                List.of("line1"), null).getData();
+
+        assertThat(values).containsEntry("line1", "1 Main St");
+        // Naming `active` keeps the default `active = true` off: the row is matched enabled or disabled.
+        assertThat(Filters.containsField(seen[0], ModelConstant.ACTIVE_CONTROL_FIELD)).isTrue();
+        assertThat(String.valueOf(seen[0])).contains("employeeId").contains("99");
+    }
+
+    @Test
     void aRowOfAnotherOwnerIsRefused() {
         ownerReadable(true);
         when(modelService.count(eq("EmpAddress"), any(Filters.class))).thenReturn(0L);
