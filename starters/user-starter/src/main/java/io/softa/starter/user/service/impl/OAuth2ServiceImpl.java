@@ -21,6 +21,7 @@ import io.softa.starter.user.oauth2.XProvider;
 import io.softa.starter.user.service.OAuth2Service;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserAuthProviderService;
+import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.UserProfileService;
 import io.softa.starter.user.util.TokenVerifierUtil;
 
@@ -36,6 +37,9 @@ public class OAuth2ServiceImpl implements OAuth2Service {
 
     @Autowired
     private UserProfileService profileService;
+
+    @Autowired
+    private AccountInfoService accountInfoService;
 
     @Autowired
     private UserAuthProviderService authProviderService;
@@ -124,7 +128,7 @@ public class OAuth2ServiceImpl implements OAuth2Service {
                         appleUserInfo);
                 return userInfo;
             } else {
-                return profileService.getUserInfo(optionalUserId.get());
+                return accountInfoService.getUserInfo(optionalUserId.get());
             }
         } catch (Exception e) {
             throw new BusinessException("Apple login failed: {0}", e.getMessage(), e);
@@ -198,7 +202,7 @@ public class OAuth2ServiceImpl implements OAuth2Service {
                         googleUserInfo);
                 return userInfo;
             } else {
-                return profileService.getUserInfo(optionalUserId.get());
+                return accountInfoService.getUserInfo(optionalUserId.get());
             }
         } catch (Exception e) {
             throw new BusinessException("Google login failed: {0}", e.getMessage(), e);
@@ -231,7 +235,7 @@ public class OAuth2ServiceImpl implements OAuth2Service {
             // 3. Check if user exists
             Optional<Long> optionalUserId = authProviderService.getUserIdByAuthProvider(OAuthProvider.TIKTOK, openId);
             if (optionalUserId.isPresent()) {
-                return profileService.getUserInfo(optionalUserId.get());
+                return accountInfoService.getUserInfo(optionalUserId.get());
             } else {
                 String username = generateSocialUsername(OAuthProvider.TIKTOK, null, null, displayName);
                 UserAccountDTO accountInfo = UserAccountDTO.forSocialRegistration(username, displayName);
@@ -272,7 +276,7 @@ public class OAuth2ServiceImpl implements OAuth2Service {
             // 3. Check if user exists
             Optional<Long> optionalUserId = authProviderService.getUserIdByAuthProvider(OAuthProvider.X, xUserId);
             if (optionalUserId.isPresent()) {
-                return profileService.getUserInfo(optionalUserId.get());
+                return accountInfoService.getUserInfo(optionalUserId.get());
             } else {
                 username = generateSocialUsername(OAuthProvider.X, username, null, name);
                 UserAccountDTO accountInfo = UserAccountDTO.forSocialRegistration(username, name);
@@ -313,7 +317,7 @@ public class OAuth2ServiceImpl implements OAuth2Service {
             Optional<Long> optionalUserId = authProviderService.getUserIdByAuthProvider(OAuthProvider.LINKED_IN,
                     linkedInId);
             if (optionalUserId.isPresent()) {
-                return profileService.getUserInfo(optionalUserId.get());
+                return accountInfoService.getUserInfo(optionalUserId.get());
             } else {
                 String username = generateSocialUsername(OAuthProvider.LINKED_IN, null, email, name);
                 UserAccountDTO accountInfo = UserAccountDTO.forSocialRegistration(username, name);

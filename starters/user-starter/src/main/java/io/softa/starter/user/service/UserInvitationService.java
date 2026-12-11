@@ -88,21 +88,18 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     java.util.Optional<io.softa.starter.user.entity.UserAccount> resolveJoinAccount(String rawToken);
 
     /**
-     * Confirm joining: bind the verified person to the membership and activate it.
+     * Accept the invitation: the account becomes Active.
      *
-     * <p>Separate from setting a password because they mean different things — see the
-     * implementation for why activation waits for this call.
+     * <p>Nothing else happens to it. No password is set — the account signs in with a verification
+     * code until its holder sets one — and nobody is looked up or linked: the account is the
+     * invitation's, in the invitation's tenant.
      *
-     * @param proof the value verifyJoinCode returned; required to name this invitation and this
-     *              person, and spent here on success
+     * <p>Repeating the call after it succeeded does nothing and does not fail.
+     *
+     * @param proof the value verifyJoinCode returned; required to name this invitation, and spent
+     *              here on success
      */
-    void confirmJoin(String rawToken, Long profileId, String proof);
-
-    /**
-     * Whether {@code profileId} is only the placeholder person created together with this account —
-     * no password, nothing else joined — whom /join may replace with the person it verified.
-     */
-    boolean isPlaceholderPerson(Long profileId, Long accountId);
+    void confirmJoin(String rawToken, String proof);
 
     /**
      * Issue (or re-issue) an INVITE token for a user and email the set-password link. Any prior
@@ -159,15 +156,19 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void unbindAndReinvite(Long userId, String reason, Long operatedBy);
 
     /**
-     * Self-service forgot-password: issue a PASSWORD_RESET token for the email. Silently no-ops when
-     * the email is unknown (no account enumeration).
+     * Self-service forgot-password: mail a PASSWORD_RESET link for the account registered with this
+     * email in the tenant the code names. Only that account's password is reset by the link.
+     *
+     * <p>Silently does nothing when the tenant code or the email is unknown there, when the account
+     * has not joined, or when it is one that does not use a password (no account enumeration).
      */
-    void forgotPassword(String email);
+    void forgotPassword(String tenantCode, String email);
 
     /**
-     * Set the password via a token (invite accept OR reset). Validates the token (PENDING +
-     * unexpired), sets a fresh salted hash, activates an INVITED account, and marks the token
-     * ACCEPTED. Public entry point — throws a generic {@code BusinessException} on any invalid token.
+     * Set a new password with a PASSWORD_RESET link. Validates the link (PENDING, unexpired, and its
+     * account still registered with the address it was mailed to), sets that account's password,
+     * signs the account out everywhere and marks the link ACCEPTED. Public entry point — throws a
+     * generic {@code BusinessException} on any invalid link.
      */
     void acceptToken(String rawToken, String newPassword);
 

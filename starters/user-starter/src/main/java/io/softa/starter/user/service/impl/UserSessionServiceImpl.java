@@ -57,20 +57,35 @@ public class UserSessionServiceImpl implements UserSessionService {
     }
 
     @Override
+    public int revokeAccount(Long accountId, String keepSessionId, SessionRevokeReason reason) {
+        if (accountId == null) {
+            return 0;
+        }
+        // Marked now, so a sign-in step racing this change is refused, and again after the commit, so
+        // the mark covers the whole time a token issued before the change could still be spent.
+        this.markCredentialsChanged(accountId);
+        return afterCommit(() -> {
+            this.markCredentialsChanged(accountId);
+            return sessionStore.revokeAccount(accountId, keepSessionId, reason);
+        });
+    }
+
+    @Override
+    @Deprecated
     public int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason) {
         if (profileId == null) {
             return 0;
         }
-        // Marked now and again at commit: a sign-in token issued in between must not outlive it.
-        this.markCredentialsChanged(profileId);
+        java.util.List<Long> accountIds = accountService.listAccountIdsOf(profileId);
+        accountIds.forEach(this::markCredentialsChanged);
         return afterCommit(() -> {
-            this.markCredentialsChanged(profileId);
-            return sessionStore.revokeAccounts(accountService.listAccountIdsOf(profileId), keepSessionId, reason);
+            accountIds.forEach(this::markCredentialsChanged);
+            return sessionStore.revokeAccounts(accountIds, keepSessionId, reason);
         });
     }
 
-    private void markCredentialsChanged(Long profileId) {
-        cacheService.save(credentialMarkKey(profileId), String.valueOf(System.currentTimeMillis()),
+    private void markCredentialsChanged(Long accountId) {
+        cacheService.save(credentialMarkKey(accountId), String.valueOf(System.currentTimeMillis()),
                 CREDENTIAL_MARK_TTL_SECONDS);
     }
 
@@ -97,15 +112,15 @@ public class UserSessionServiceImpl implements UserSessionService {
     }
 
     @Override
-    public boolean credentialsChangedSince(Long profileId, long issuedAtMillis) {
-        if (profileId == null) {
+    public boolean credentialsChangedSince(Long accountId, long issuedAtMillis) {
+        if (accountId == null) {
             return false;
         }
-        long changedAt = NumberUtils.toLong(cacheService.get(credentialMarkKey(profileId)), -1L);
+        long changedAt = NumberUtils.toLong(cacheService.get(credentialMarkKey(accountId)), -1L);
         return changedAt >= issuedAtMillis;
     }
 
-    private static String credentialMarkKey(Long profileId) {
-        return "login:credentials-changed:" + profileId;
+    private static String credentialMarkKey(Long accountId) {
+        return "login:credentials-changed:account:" + accountId;
     }
 }

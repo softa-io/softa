@@ -98,8 +98,7 @@ public class ContextBuilder implements SmartInitializingSingleton {
         UserNotFoundException e = new UserNotFoundException(message);
         e.withErrorCode(SessionErrorCodes.ORG_UNAVAILABLE);
         ReentryTokenIssuer issuer = reentryTokenIssuer == null ? null : reentryTokenIssuer.getIfAvailable();
-        String token = issuer == null || session.profileId() == null ? null
-                : issuer.issueReentryToken(session.profileId());
+        String token = issuer == null ? null : issuer.issueReentryToken(session);
         if (token != null) {
             e.withErrorDetail("authToken", token);
         }
@@ -152,14 +151,6 @@ public class ContextBuilder implements SmartInitializingSingleton {
             throw sessionExpired("This session belongs to another kind of client.");
         }
         UserInfo userInfo = this.getUserInfo(session.accountId());
-        // The account now belongs to someone else: closed, reopened and joined by another person. A
-        // session opened for the person before stays theirs and never becomes the new one's. Read
-        // from the cached UserInfo, which every write to the account evicts, so no query is added.
-        if (userInfo.getProfileId() != null && session.profileId() != null
-                && !userInfo.getProfileId().equals(session.profileId())) {
-            this.revokeWithRequest(request, sessionId, SessionRevokeReason.UNBOUND);
-            throw sessionExpired("The account now belongs to another person; session terminated.");
-        }
         // Account lifecycle gate: a session outlives credential entry, so re-check that
         // the account is still active on every request (symmetric to the tenant gate in
         // setMultiTenancyEnv). A Frozen / Deactivated account loses THIS session only — the

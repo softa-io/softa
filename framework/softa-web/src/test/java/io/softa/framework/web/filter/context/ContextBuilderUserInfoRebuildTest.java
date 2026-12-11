@@ -69,7 +69,7 @@ class ContextBuilderUserInfoRebuildTest {
                 new SessionStore(cacheService, mock(ApplicationEventPublisher.class)));
 
         when(cacheService.get(eq(RedisConstant.SESSION + SESSION_ID), eq(SessionRecord.class)))
-                .thenReturn(new SessionRecord(USER_ID, 7L, 9L, null, null, null, null, LocalDateTime.now()));
+                .thenReturn(new SessionRecord(USER_ID, 9L, "SMS_CODE", "+6591234567", null, null, null, null, LocalDateTime.now()));
         when(cacheService.getExpire(RedisConstant.SESSION + SESSION_ID)).thenReturn((long) SessionStore.TTL_SECONDS);
         when(cacheService.clear(java.util.List.of(RedisConstant.SESSION + SESSION_ID))).thenReturn(1L);
     }
@@ -165,9 +165,9 @@ class ContextBuilderUserInfoRebuildTest {
 
     @Test
     void anUnavailableOrganisation_handsBackASignInTokenForTheOtherCompanies() {
-        // The person is still who they were: with the token the APP offers their other companies
-        // instead of a login screen, which is what tells ORG_UNAVAILABLE from SESSION_EXPIRED.
-        ReentryTokenIssuer issuer = profileId -> "reentry-for-" + profileId;
+        // The mobile the session proved is still proven: with the token the APP offers the other
+        // companies registered with it instead of a login screen.
+        ReentryTokenIssuer issuer = session -> "reentry-for-" + session.provenIdentifier();
         @SuppressWarnings("unchecked")
         ObjectProvider<ReentryTokenIssuer> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(issuer);
@@ -178,34 +178,28 @@ class ContextBuilderUserInfoRebuildTest {
         assertThatThrownBy(() -> contextBuilder.buildUserContext(request()))
                 .isInstanceOf(UserNotFoundException.class)
                 .extracting(e -> ((UserNotFoundException) e).getErrorDetails())
-                .isEqualTo(java.util.Map.of("authToken", "reentry-for-7"));
+                .isEqualTo(java.util.Map.of("authToken", "reentry-for-+6591234567"));
     }
 
     @Test
-    void aSessionOpenedForThePreviousHolder_endsOnceTheAccountBelongsToSomeoneElse() {
-        // The session was opened for person 7; the account was closed, reopened and joined by 8.
-        UserInfo now = userInfo(true);
-        now.setProfileId(8L);
-        cachedUserInfo(now);
+    void anIssuerWithNothingToReenterWith_leavesTheErrorWithoutAToken() {
+        // A session that proved only a password: the password opened that one account, so there is
+        // nothing to offer, and the client goes back to the login screen.
+        ReentryTokenIssuer issuer = session -> null;
+        @SuppressWarnings("unchecked")
+        ObjectProvider<ReentryTokenIssuer> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(issuer);
+        ReflectionTestUtils.setField(contextBuilder, "reentryTokenIssuer", provider);
+        cachedUserInfo(null);
+        when(userInfoService.loadUserInfo(USER_ID)).thenReturn(userInfo(false));
 
         assertThatThrownBy(() -> contextBuilder.buildUserContext(request()))
                 .isInstanceOf(UserNotFoundException.class)
-                .extracting(e -> ((UserNotFoundException) e).getErrorCode())
-                .isEqualTo(SessionErrorCodes.SESSION_EXPIRED);
-        verify(cacheService).clear(java.util.List.of(RedisConstant.SESSION + SESSION_ID));
-        // Read off the cached entry: no extra query per request.
-        verify(userInfoService, never()).loadUserInfo(any());
-    }
-
-    @Test
-    void theSamePerson_orAnEntryCachedBeforeTheFieldExisted_passes() {
-        UserInfo same = userInfo(true);
-        same.setProfileId(7L);
-        cachedUserInfo(same);
-        assertThat(contextBuilder.buildUserContext(request()).getUserId()).isEqualTo(USER_ID);
-
-        cachedUserInfo(userInfo(true));
-        assertThat(contextBuilder.buildUserContext(request()).getUserId()).isEqualTo(USER_ID);
+                .satisfies(e -> {
+                    UserNotFoundException u = (UserNotFoundException) e;
+                    assertThat(u.getErrorCode()).isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
+                    assertThat(u.getErrorDetails() == null || !u.getErrorDetails().containsKey("authToken")).isTrue();
+                });
     }
 
     @Test
@@ -227,7 +221,7 @@ class ContextBuilderUserInfoRebuildTest {
     @Test
     void anAppSession_worksFromTheApp_andIsRefusedWithoutItsHeaders() {
         when(cacheService.get(eq(RedisConstant.SESSION + SESSION_ID), eq(SessionRecord.class)))
-                .thenReturn(new SessionRecord(USER_ID, 7L, 9L, "ios", "1.0.0", null, null, LocalDateTime.now()));
+                .thenReturn(new SessionRecord(USER_ID, 9L, "SMS_CODE", "+6591234567", "ios", "1.0.0", null, null, LocalDateTime.now()));
         cachedUserInfo(userInfo(true));
         MockHttpServletRequest app = new MockHttpServletRequest();
         app.addHeader("X-App-Platform", "ios");
@@ -293,21 +287,21 @@ class ContextBuilderUserInfoRebuildTest {
         // The first of two simultaneous requests found the account frozen and ended the session.
         // The second finds no session; it must not answer SESSION_EXPIRED, or a client acting on
         // whichever answer lands first sends the person to the login page.
-        ReentryTokenIssuer issuer = profileId -> "reentry-for-" + profileId;
+        ReentryTokenIssuer issuer = session -> "reentry-for-" + session.provenIdentifier();
         @SuppressWarnings("unchecked")
         ObjectProvider<ReentryTokenIssuer> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(issuer);
         ReflectionTestUtils.setField(contextBuilder, "reentryTokenIssuer", provider);
         when(cacheService.get(eq(RedisConstant.SESSION + SESSION_ID), eq(SessionRecord.class))).thenReturn(null);
         when(cacheService.get(eq(SessionStore.ORG_UNAVAILABLE_SESSIONS + SESSION_ID), eq(SessionRecord.class)))
-                .thenReturn(new SessionRecord(USER_ID, 7L, 9L, null, null, null, null, LocalDateTime.now()));
+                .thenReturn(new SessionRecord(USER_ID, 9L, "SMS_CODE", "+6591234567", null, null, null, null, LocalDateTime.now()));
 
         assertThatThrownBy(() -> contextBuilder.buildUserContext(request()))
                 .isInstanceOf(UserNotFoundException.class)
                 .satisfies(e -> {
                     UserNotFoundException u = (UserNotFoundException) e;
                     assertThat(u.getErrorCode()).isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
-                    assertThat(u.getErrorDetails()).isEqualTo(java.util.Map.of("authToken", "reentry-for-7"));
+                    assertThat(u.getErrorDetails()).isEqualTo(java.util.Map.of("authToken", "reentry-for-+6591234567"));
                 });
     }
 

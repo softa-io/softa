@@ -50,6 +50,7 @@ class ContactSyncTest {
     private final UserAccount account = new UserAccount();
 
     ContactSyncTest() {
+        doReturn(false).when(accountService).isPlaceholderPerson(any(), any());
         ReflectionTestUtils.setField(accountService, "identityService", mock(UserIdentityService.class));
         ReflectionTestUtils.setField(accountService, "messageService", messageService);
         account.setId(ACCOUNT);
@@ -161,7 +162,7 @@ class ContactSyncTest {
         ReflectionTestUtils.setField(accountService, "identityService", identityService);
         UserInvitationService invitations = mock(UserInvitationService.class);
         ReflectionTestUtils.setField(accountService, "invitationService", invitations);
-        when(invitations.isPlaceholderPerson(7L, ACCOUNT)).thenReturn(true);
+        doReturn(true).when(accountService).isPlaceholderPerson(7L, ACCOUNT);
         UserIdentity placeholder = new UserIdentity();
         placeholder.setId(70L);
         placeholder.setProfileId(7L);
@@ -183,7 +184,7 @@ class ContactSyncTest {
         ReflectionTestUtils.setField(accountService, "identityService", identityService);
         UserInvitationService invitations = mock(UserInvitationService.class);
         ReflectionTestUtils.setField(accountService, "invitationService", invitations);
-        when(invitations.isPlaceholderPerson(7L, ACCOUNT)).thenReturn(false);
+        doReturn(false).when(accountService).isPlaceholderPerson(7L, ACCOUNT);
         account.setStatus(AccountStatus.INVITED);
 
         accountService.syncInviteMobile(ACCOUNT, "+6592222222");
@@ -227,7 +228,7 @@ class ContactSyncTest {
         ReflectionTestUtils.setField(accountService, "identityService", identityService);
         UserInvitationService invitations = mock(UserInvitationService.class);
         ReflectionTestUtils.setField(accountService, "invitationService", invitations);
-        when(invitations.isPlaceholderPerson(7L, ACCOUNT)).thenReturn(false);
+        doReturn(false).when(accountService).isPlaceholderPerson(7L, ACCOUNT);
         doReturn(List.of(ACCOUNT)).when(accountService).listAccountIdsOf(7L);
         UserIdentity identity = new UserIdentity();
         identity.setProfileId(7L);

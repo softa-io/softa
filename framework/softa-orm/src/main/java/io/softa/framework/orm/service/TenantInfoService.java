@@ -41,6 +41,15 @@ public interface TenantInfoService {
     }
 
     /**
+     * The code a tenant is named by at sign-in, as stored (upper case).
+     *
+     * @return the code, or null when the tenant is unknown
+     */
+    default String getTenantCode(Long tenantId) {
+        return null;
+    }
+
+    /**
      * The tenant a typed tenant code names, whatever its status — for a sign-in that starts from the code
      * (tenant code, user name, password), before any session exists. The code is matched as people type
      * it: surrounding spaces and letter case do not matter.

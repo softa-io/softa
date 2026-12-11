@@ -125,10 +125,10 @@ public class SessionStore {
      *
      * @return the new session id, which is also the session token handed to the client
      */
-    public String create(Long accountId, Long profileId, Long tenantId,
+    public String create(Long accountId, Long tenantId, String loginMethod, String provenIdentifier,
                          String platform, String appVersion, String deviceModel, String osVersion) {
         String sessionId = UUIDUtils.shortUUID22();
-        SessionRecord session = new SessionRecord(accountId, profileId, tenantId,
+        SessionRecord session = new SessionRecord(accountId, tenantId, loginMethod, provenIdentifier,
                 platform, appVersion, deviceModel, osVersion, LocalDateTime.now());
         cacheService.save(sessionKey(sessionId), session, TTL_SECONDS);
         // Sessions that expired on their own are dropped from the index here, so it holds roughly
@@ -140,6 +140,24 @@ public class SessionStore {
         }
         cacheService.addToSet(accountKey(accountId), sessionId, TTL_SECONDS);
         return sessionId;
+    }
+
+    /**
+     * Record on a live session that a verification code has just proven {@code identifier} to be its
+     * holder's — the step a session that signed in with a password takes before it may switch to another
+     * account. The session keeps its id and the lifetime it had left.
+     *
+     * @return the session as it now stands, or empty when it is no longer live
+     */
+    public Optional<SessionRecord> prove(String sessionId, String identifier) {
+        Optional<SessionRecord> session = this.peek(sessionId);
+        if (session.isEmpty()) {
+            return Optional.empty();
+        }
+        long left = cacheService.getExpire(sessionKey(sessionId));
+        SessionRecord proven = session.get().withProvenIdentifier(identifier);
+        cacheService.save(sessionKey(sessionId), proven, left > 0 ? (int) left : TTL_SECONDS);
+        return Optional.of(proven);
     }
 
     /**

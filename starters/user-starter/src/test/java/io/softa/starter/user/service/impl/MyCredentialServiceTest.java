@@ -431,9 +431,10 @@ class MyCredentialServiceTest {
     @Test
     void theSummary_masksTheContacts_andCountsTheCompaniesInThePicker() {
         when(tenants.getTenantName(1L)).thenReturn("Acme");
-        when(loginService.myTenants(ACCOUNT)).thenReturn(List.of(
-                new MembershipOption(ACCOUNT, 1L, "Acme", AccountStatus.LOCKED, true, false, null, true),
-                new MembershipOption(200L, 2L, "Globex", AccountStatus.FROZEN, true, false, null, false)));
+        UserAccount elsewhere = new UserAccount();
+        elsewhere.setId(200L);
+        elsewhere.setStatus(AccountStatus.FROZEN);
+        when(accountService.listRegisteredWith(any())).thenReturn(List.of(account, elsewhere));
 
         MyAccountSummary summary = signedIn(service::summary);
 
@@ -441,7 +442,7 @@ class MyCredentialServiceTest {
         assertThat(summary.maskedEmail()).isEqualTo("a***@acme.com");
         assertThat(summary.tenantName()).isEqualTo("Acme");
         assertThat(summary.tenantCount()).isEqualTo(2);
-        assertThat(summary.accountStatus()).isEqualTo(AccountStatus.LOCKED);
+        assertThat(summary.accountStatus()).isEqualTo(account.getStatus());
     }
 
     @Test
@@ -456,10 +457,7 @@ class MyCredentialServiceTest {
             refuseUnlessUnchecked();
             return Optional.of(ada);
         });
-        when(loginService.myTenants(ACCOUNT)).thenAnswer(inv -> {
-            refuseUnlessUnchecked();
-            return List.of(new MembershipOption(ACCOUNT, 1L, "Acme", AccountStatus.ACTIVE, false, false, null, true));
-        });
+        when(accountService.listRegisteredWith(any())).thenAnswer(inv -> List.of(account));
 
         MyAccountSummary summary = signedIn(service::summary);
         String ticket = signedIn(() -> service.verifyCodeForPassword("123456"));

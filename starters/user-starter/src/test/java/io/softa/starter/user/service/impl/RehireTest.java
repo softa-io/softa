@@ -73,7 +73,7 @@ class RehireTest {
         when(profileService.registerUserProfile(anyLong(), any(UserProfileDTO.class)))
                 .thenReturn(new UserInfo());
         when(profileService.linkAccountToPerson(anyLong(), anyLong())).thenReturn(new UserInfo());
-        when(profileService.getUserInfo(anyLong())).thenReturn(new UserInfo());
+        when(accountInfo().getUserInfo(anyLong())).thenReturn(new UserInfo());
         // The person is known by every identifier used here.
         UserIdentity identity = new UserIdentity();
         identity.setProfileId(PERSON);
@@ -114,7 +114,7 @@ class RehireTest {
         verify(accountService).reviveMembership(PERSON, NEW_EMAIL, MOBILE);
         // Named after the new record, as a new account is: reviving cleared the previous stint's name.
         verify(accountService).nameRevivedAccount(CLOSED_ROW, NEW_EMAIL, MOBILE, "Ada L");
-        verify(profileService, never()).getUserInfo(anyLong());
+        verify(accountInfo(), never()).getUserInfo(anyLong());
         verify(accountService, never()).createOne(any(UserAccount.class));
         verify(profileService, never()).registerUserProfile(anyLong(), any(UserProfileDTO.class));
         verify(profileService, never()).linkAccountToPerson(anyLong(), anyLong());
@@ -214,7 +214,7 @@ class RehireTest {
 
         verify(accountService, never()).reviveMembership(any(), any(), any());
         verify(accountService, never()).createOne(any(UserAccount.class));
-        verify(profileService, never()).getUserInfo(anyLong());
+        verify(accountInfo(), never()).getUserInfo(anyLong());
     }
 
     @Test
@@ -368,5 +368,10 @@ class RehireTest {
                 .hasMessage("This work email is already used by another user."));
 
         verify(accountService, never()).reviveMembership(any(), any(), any());
+    }
+
+    private io.softa.starter.user.service.AccountInfoService accountInfo() {
+        return (io.softa.starter.user.service.AccountInfoService)
+                ReflectionTestUtils.getField(accountService, "accountInfoService");
     }
 }

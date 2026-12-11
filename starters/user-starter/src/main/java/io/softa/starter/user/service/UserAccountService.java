@@ -442,4 +442,35 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * @return what {@code write} returned
      */
     <T> T updateCarryingLoginIdentifiers(List<Map<String, Object>> rows, Supplier<T> write);
+
+    // ── finding the account a sign-in names ──────────────────────────
+
+    /**
+     * The account that signs in with this user name in a tenant. A closed account is not found: its
+     * user name signs nobody in.
+     *
+     * @param tenantId the tenant; null only in a deployment without tenants, where user names are
+     *                 looked up on their own
+     * @param username matched exactly, apart from surrounding spaces
+     */
+    Optional<UserAccount> findByUsername(Long tenantId, String username);
+
+    /**
+     * Every account, in any tenant, registered with this mobile number or email address, whatever its
+     * status apart from closed. This is what a verification code opens: proving the identifier proves
+     * each account registered with it, and nothing links them beyond that.
+     *
+     * @param identifier a mobile number or an email address, as typed
+     */
+    List<UserAccount> listRegisteredWith(String identifier);
+
+    /**
+     * The one account in a tenant registered with this mobile number or email address, unless closed.
+     *
+     * @param tenantId the tenant; null only in a deployment without tenants
+     */
+    Optional<UserAccount> findRegisteredInTenant(Long tenantId, String identifier);
+
+    /** Note that the account was just entered; sign-in offers the one entered most recently first. */
+    void markEntered(Long accountId);
 }

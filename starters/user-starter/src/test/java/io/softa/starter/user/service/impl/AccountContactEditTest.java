@@ -49,12 +49,13 @@ class AccountContactEditTest {
     private final io.softa.starter.user.service.UserInvitationService invitations;
 
     AccountContactEditTest() {
+        doReturn(false).when(accountService).isPlaceholderPerson(any(), any());
         ReflectionTestUtils.setField(accountService, "identityService", identityService);
         invitations = (io.softa.starter.user.service.UserInvitationService)
                 ReflectionTestUtils.getField(accountService, "invitationService");
         // The person behind an account nobody has joined yet is, by default, the placeholder minted
         // with it; a test about a real person says so.
-        when(invitations.isPlaceholderPerson(PROFILE, ACCOUNT)).thenReturn(true);
+        doReturn(true).when(accountService).isPlaceholderPerson(PROFILE, ACCOUNT);
     }
 
     private void given(AccountStatus status, String email, String mobile) {
@@ -120,7 +121,7 @@ class AccountContactEditTest {
         // login mobile signs them in everywhere, and an account form must not rewrite it.
         given(AccountStatus.INVITED, null, "+6590000001");
         UserIdentity identity = person(null, "+6590000001");
-        when(invitations.isPlaceholderPerson(PROFILE, ACCOUNT)).thenReturn(false);
+        doReturn(false).when(accountService).isPlaceholderPerson(PROFILE, ACCOUNT);
         doReturn(List.of(ACCOUNT, 200L)).when(accountService).listAccountIdsOf(PROFILE);
 
         assertThat(edit(patch("mobile", "+6590000002"))).isTrue();
@@ -134,7 +135,7 @@ class AccountContactEditTest {
     void aPersonWhoNeverJoinedAnything_givesWayToANewPlaceholder_whenTheMobileIsEdited() {
         given(AccountStatus.INVITED, null, "+6590000001");
         person(null, "+6590000001");
-        when(invitations.isPlaceholderPerson(PROFILE, ACCOUNT)).thenReturn(false);
+        doReturn(false).when(accountService).isPlaceholderPerson(PROFILE, ACCOUNT);
         doReturn(List.of(ACCOUNT)).when(accountService).listAccountIdsOf(PROFILE);
         UserAccount account = accountService.getById(ACCOUNT).orElseThrow();
         account.setNickname("Ada");

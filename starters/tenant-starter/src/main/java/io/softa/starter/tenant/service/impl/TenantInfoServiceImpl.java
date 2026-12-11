@@ -95,6 +95,15 @@ public class TenantInfoServiceImpl extends EntityServiceImpl<TenantInfo, Long> i
     }
 
     @Override
+    public String getTenantCode(Long tenantId) {
+        if (tenantId == null) {
+            return null;
+        }
+        TenantInfo tenantInfo = getTenantInfo(tenantId);
+        return tenantInfo == null ? null : tenantInfo.getCode();
+    }
+
+    @Override
     public Long findTenantIdByCode(String code) {
         String stored = TenantCodes.normalize(code);
         // Not a code at all: no tenant has it, and there is nothing to read.

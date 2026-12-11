@@ -192,16 +192,15 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         UserAccount account = this.currentAccount();
         String loginMobile = identityService.findByProfile(account.getProfileId())
                 .map(UserIdentity::getLoginMobile).orElse(null);
-        List<MembershipOption> companies = loginService.myTenants(account.getId());
-        MembershipOption here = companies.stream()
-                .filter(option -> Objects.equals(option.accountId(), account.getId()))
-                .findFirst().orElse(null);
+        // TODO(account isolation, change-mobile step): rewritten with the per-account credential flows.
+        int companies = (int) accountService.listRegisteredWith(account.getMobile()).stream()
+                .filter(other -> joinedAndNotLeft(other.getStatus())).count();
         return new MyAccountSummary(
                 mobileFormat.format(loginMobile).masked(),
                 ContactMasking.email(account.getEmail()),
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(account.getTenantId()),
-                companies.size(),
-                here != null ? here.status() : account.getStatus());
+                Math.max(companies, 1),
+                account.getStatus());
     }
 
     private void sendCurrentMobileCodeAsSelf() {

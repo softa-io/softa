@@ -147,30 +147,6 @@ class LoginIdentifiersTest {
     }
 
     @Test
-    void theLoginPaths_handTheLookupsTheTypedForm_andKeyTheCodeOnTheCanonicalOne() {
-        // The service is where the typed spelling would be lost: it normalises for the code key
-        // and the counters, and used to hand that same canonical string to the lookups, so no
-        // caller could ever reach a pre-fold row. Load-bearing: the lookups see the typed form.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        UserAccountService accountService =
-                mock(UserAccountService.class);
-        VerificationCodeGuard codeGuard = mock(VerificationCodeGuard.class);
-        LoginServiceImpl loginService = new LoginServiceImpl();
-        ReflectionTestUtils.setField(loginService, "identityService", identityService);
-        ReflectionTestUtils.setField(loginService, "history", mock(LoginHistoryRecorder.class));
-        ReflectionTestUtils.setField(loginService, "consultantService",
-                mock(ConsultantService.class));
-        ReflectionTestUtils.setField(loginService, "accountService", accountService);
-        ReflectionTestUtils.setField(loginService, "codeGuard", codeGuard);
-        when(identityService.findByLoginIdentifier(any())).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> loginService.authenticateByCode(" +65 9123-4567 ", "123456"))
-                .isInstanceOf(BusinessException.class);
-
-        verify(identityService).findByLoginIdentifier("+65 9123-4567");
-    }
-
-    @Test
     void theLookup_queriesTheCanonicalForm_notWhatWasTyped() {
         // The known branch of the login path: a leading space or a capital must reach the database
         // as the value the seeding wrote, or the row is never found and the identifier "does not

@@ -3,36 +3,37 @@ package io.softa.starter.user.service;
 import io.softa.framework.web.session.SessionRevokeReason;
 
 /**
- * Ending sessions by account or by person, on top of the framework's {@code SessionStore}.
+ * Ending the sessions of an account from the account flows.
  *
- * <p>"A person's sessions" is the union of the sessions of every account the person holds; there is
- * no per-person index to keep in step (see {@code SessionStore}).
+ * <p>Every method that revokes runs AFTER the surrounding transaction commits (immediately when
+ * there is none): a session revoked by a change that then rolled back would sign people out for
+ * nothing.
  */
 public interface UserSessionService {
 
-    /**
-     * The session id of the current request (cookie or {@code X-Session-Id}), or null outside a
-     * request or when it carries none.
-     */
+    /** The session id the current request carries; null outside a request. */
     String currentSessionId();
 
-    /**
-     * End every session of one account — inside a transaction, once it commits (then returning 0).
-     */
+    /** End every session of the account. */
     int revokeAccount(Long accountId, SessionRevokeReason reason);
 
     /**
-     * End every session of every account of this person, except {@code keepSessionId} when given —
-     * the session the change was made from. Also voids every sign-in step this person has started
-     * but not finished (see {@link #credentialsChangedSince}). Inside a transaction the sessions end
-     * once it commits (then returning 0).
+     * End the account's sessions because its password or its sign-in contact changed, sparing one.
+     * A sign-in step the account had already started — a single-use token waiting to be spent — stops
+     * working as well (see {@link #credentialsChangedSince}).
+     *
+     * @param keepSessionId the session making the change, which stays; null ends them all
      */
-    int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason);
+    int revokeAccount(Long accountId, String keepSessionId, SessionRevokeReason reason);
 
     /**
-     * Whether this person's sessions were ended for a credential change after {@code issuedAtMillis}.
-     * A single-use sign-in token issued before that must not be redeemed: whoever authenticated with
-     * the old number or password would otherwise still get a fresh session out of it.
+     * End the sessions of every account of a person.
+     *
+     * @deprecated accounts are no longer linked into a person; goes with its last callers.
      */
-    boolean credentialsChangedSince(Long profileId, long issuedAtMillis);
+    @Deprecated
+    int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason);
+
+    /** Whether the account's password or sign-in contact changed at or after the given moment. */
+    boolean credentialsChangedSince(Long accountId, long issuedAtMillis);
 }

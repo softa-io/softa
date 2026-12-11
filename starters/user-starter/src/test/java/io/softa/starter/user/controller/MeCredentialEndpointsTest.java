@@ -32,7 +32,8 @@ class MeCredentialEndpointsTest {
 
     private final MyCredentialService credentials = mock(MyCredentialService.class);
     private final MeController controller = new MeController(mock(CacheService.class), mock(UiContextBuilder.class),
-            mock(ObjectProvider.class), mock(ObjectProvider.class), credentials);
+            mock(ObjectProvider.class), mock(ObjectProvider.class), credentials,
+            mock(io.softa.starter.user.service.AccountInfoService.class));
 
     @Test
     void changingThePasswordGoesCodeTicketChange() {

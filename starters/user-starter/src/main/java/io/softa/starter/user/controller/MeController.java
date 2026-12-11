@@ -16,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.EmpInfo;
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.orm.meta.WithheldFields;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.orm.service.EntitlementService;
@@ -29,7 +30,9 @@ import io.softa.starter.user.dto.MeCredentialRequests.ConfirmMobileBody;
 import io.softa.starter.user.dto.MeCredentialRequests.TicketBody;
 import io.softa.starter.user.dto.MeCredentialRequests.TicketView;
 import io.softa.starter.user.dto.MeCredentialRequests.VerifyCurrentBody;
+import io.softa.starter.user.dto.MyProfileDTO;
 import io.softa.starter.user.dto.UiContext;
+import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.MyCredentialService;
 import io.softa.starter.user.service.impl.UiContextBuilder;
 import io.softa.starter.user.util.PermissionSnapshotKey;
@@ -47,6 +50,10 @@ import io.softa.starter.user.util.PermissionSnapshotKey;
  *
  * <p>Frontend Sidebar / RouteGuard / business pages all consume this single
  * payload via the {@code useUIContext} hook (cached 30s; 401 triggers refetch).
+ *
+ * <p>Also who the signed-in account is ({@code /me/userInfo}) and the part of it the person may change
+ * ({@code /me/profile}): the account's own name, photo, language and timezone, in the tenant they are
+ * signed in to.
  *
  * <p>Also the signed-in person changing their own password and login mobile ({@link MyCredentialService}). Each
  * acts on the caller only, so the application lists {@code /me/**} under its authenticated-bypass patterns; a
@@ -67,6 +74,26 @@ public class MeController {
      *  deployment without a permission engine, which then hides nothing. */
     private final ObjectProvider<PermissionService> permissionServiceProvider;
     private final MyCredentialService credentialService;
+    private final AccountInfoService accountInfoService;
+
+    @GetMapping("/userInfo")
+    @Operation(summary = "Who the signed-in account is: name, tenant, language, timezone, photo")
+    public ApiResponse<UserInfo> userInfo() {
+        return ApiResponse.success(accountInfoService.withPhotoUrl(accountInfoService.getMyUserInfo()));
+    }
+
+    @GetMapping("/profile")
+    @Operation(summary = "The signed-in account's own profile")
+    public ApiResponse<Map<String, Object>> profile() {
+        return ApiResponse.success(accountInfoService.getMyProfile());
+    }
+
+    @PostMapping("/profile")
+    @Operation(summary = "Save the photo, language, timezone and density of the signed-in account")
+    public ApiResponse<Void> saveProfile(@RequestBody MyProfileDTO body) {
+        accountInfoService.saveMyProfile(body);
+        return ApiResponse.success();
+    }
 
     @GetMapping("/uiContext")
     @Operation(summary = "Get the current user's UI context (navigations, permissions, sensitive field sets)")

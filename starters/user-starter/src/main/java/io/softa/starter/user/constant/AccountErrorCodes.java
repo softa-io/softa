@@ -75,6 +75,17 @@ public final class AccountErrorCodes {
     public static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
     /** The single-use sign-in token expired or was already used. */
     public static final String AUTH_TOKEN_EXPIRED = "AUTH_TOKEN_EXPIRED";
+    /**
+     * Switching to another tenant needs a mobile number or an email address this session has proven
+     * with a verification code, and it has proven none: it signed in with a password, which opens
+     * one account. {@code errorDetails} names the account's own {@code mobile} and {@code email} a
+     * code can be sent to, and {@code mobileReachable} — whether a text can reach that mobile.
+     */
+    public static final String SWITCH_NEEDS_VERIFICATION = "SWITCH_NEEDS_VERIFICATION";
+    /** The account has neither a mobile number nor an email, so there is nothing to prove: it cannot switch. */
+    public static final String SWITCH_UNAVAILABLE = "SWITCH_UNAVAILABLE";
+    /** The account does not sign in with a password: it holds the tenant administrator role. */
+    public static final String PASSWORD_LOGIN_NOT_ALLOWED = "PASSWORD_LOGIN_NOT_ALLOWED";
 
     private AccountErrorCodes() {
     }

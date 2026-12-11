@@ -58,14 +58,12 @@ import static org.mockito.Mockito.when;
 class UnbindAndReinviteTest {
 
     private static final Long ACCOUNT = 100L;
-    private static final Long PROFILE = 7L;
     private static final Long OPERATOR = 1L;
 
     private final UserAccountService accountService = mock(UserAccountService.class);
-    private final UserIdentityService identityService = mock(UserIdentityService.class);
     private final MessageService messageService = mock(MessageService.class);
     private final UserInvitationServiceImpl invitationService = spy(new UserInvitationServiceImpl(
-            accountService, identityService, messageService, null, mock(JoinProofGuard.class),
+            accountService, messageService, null, mock(JoinProofGuard.class),
             mock(VerificationCodeGuard.class), siteAt("http://localhost:3000")));
     private final io.softa.starter.user.service.UserSecurityLogService invitationSecurityLog =
             InvitationServiceTestSupport.quiet(invitationService);
@@ -74,7 +72,6 @@ class UnbindAndReinviteTest {
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
         account.setTenantId(1L);
-        account.setProfileId(PROFILE);
         account.setStatus(status);
         account.setEmail("wrong@acme.com");
         account.setActivationTime(LocalDateTime.now());
@@ -121,7 +118,6 @@ class UnbindAndReinviteTest {
                 .isEqualTo(AccountErrorCodes.INVITATION_UNCHANGED);
         verify(sessions, never()).revokeAccount(any(), any());
         verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
-        assertThat(account.getProfileId()).isEqualTo(PROFILE);
     }
 
     @Test
@@ -152,7 +148,7 @@ class UnbindAndReinviteTest {
     }
 
     @Test
-    void theWrongPersonIsSignedOutOfThisCompany_andKeepsTheirOwnLogin() {
+    void theWrongPersonIsSignedOutOfThisCompany_andTheirPasswordGoesWithThem() {
         given(AccountStatus.ACTIVE);
         UserSessionService sessions = mock(UserSessionService.class);
         ReflectionTestUtils.setField(invitationService, "sessionService", sessions);
@@ -160,18 +156,18 @@ class UnbindAndReinviteTest {
         invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR);
 
         verify(sessions).revokeAccount(ACCOUNT, SessionRevokeReason.UNBOUND);
-        verify(identityService, never()).updateOne(any());
-        verify(invitationSecurityLog).entry(eq(SecurityAction.UNBIND_AND_REINVITE), any(), any(), eq(PROFILE));
+        // The password was the previous holder's: whoever joins next starts without it.
+        verify(credentials()).clearPassword(ACCOUNT);
+        verify(invitationSecurityLog).entry(eq(SecurityAction.UNBIND_AND_REINVITE), any(), any(), any());
     }
 
     @Test
-    void theMembershipIsDetached_writtenWithTheOverloadThatKeepsNulls() {
+    void theAccountIsHandedBack_writtenWithTheOverloadThatKeepsNulls() {
         // The trap: updateOne(entity) drops null keys, so the detach would silently not happen.
         UserAccount account = given(AccountStatus.ACTIVE);
 
         invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR);
 
-        assertThat(account.getProfileId()).isNull();
         assertThat(account.getActivationTime()).isNull();
         assertThat(account.getEmail()).isEqualTo("right@acme.com");
         // Invited at the personal mobile on the record — the login mobile of whoever joins.
@@ -275,5 +271,10 @@ class UnbindAndReinviteTest {
                 invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("before re-inviting");
+    }
+
+    private io.softa.starter.user.service.UserCredentialService credentials() {
+        return (io.softa.starter.user.service.UserCredentialService)
+                ReflectionTestUtils.getField(invitationService, "credentialService");
     }
 }

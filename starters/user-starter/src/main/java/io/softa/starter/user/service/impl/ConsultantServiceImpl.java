@@ -46,6 +46,7 @@ import io.softa.starter.user.dto.ConsultantRowDTO;
 import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserProfile;
 import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.UserProfileService;
 import io.softa.starter.user.service.UserSessionService;
 import io.softa.starter.message.push.service.AppPushDeviceService;
@@ -80,6 +81,9 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
 
     @Autowired
     private UserProfileService profileService;
+
+    @Autowired
+    private AccountInfoService accountInfoService;
 
     @Autowired
     private UserSessionService sessionService;
@@ -358,7 +362,7 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
             // value until the entry expires a month later, to somebody just told the change was
             // saved. Once, after both writes, rather than once per write.
             accountService.listMembershipsOf(profileId)
-                    .forEach(account -> profileService.evictUserInfo(account.getId()));
+                    .forEach(account -> accountInfoService.evictUserInfo(account.getId()));
         }
     }
 

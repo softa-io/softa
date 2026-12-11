@@ -66,16 +66,15 @@ class UserSessionServiceAfterCommitTest {
         TransactionSynchronizationManager.initSynchronization();
 
         service.revokeAccount(100L, SessionRevokeReason.UNBOUND);
-        service.revokePerson(7L, "keep", SessionRevokeReason.PASSWORD_RESET);
+        service.revokeAccount(200L, "keep", SessionRevokeReason.PASSWORD_RESET);
         verify(store, never()).revokeAccount(any(), any(), any());
-        verify(store, never()).revokeAccounts(any(), any(), any());
-        // The sign-in tokens are voided at once, and again at commit.
-        verify(cache).save(eq("login:credentials-changed:7"), anyString(), anyInt());
+        // The account's pending sign-in step is voided at once, and again at commit.
+        verify(cache).save(eq("login:credentials-changed:account:200"), anyString(), anyInt());
 
         commit();
         verify(store).revokeAccount(100L, null, SessionRevokeReason.UNBOUND);
-        verify(store).revokeAccounts(List.of(100L), "keep", SessionRevokeReason.PASSWORD_RESET);
-        verify(cache, times(2)).save(eq("login:credentials-changed:7"), anyString(), anyInt());
+        verify(store).revokeAccount(200L, "keep", SessionRevokeReason.PASSWORD_RESET);
+        verify(cache, times(2)).save(eq("login:credentials-changed:account:200"), anyString(), anyInt());
     }
 
     @Test

@@ -74,7 +74,7 @@ class NewAccountRefusalTest {
         when(profileService.registerUserProfile(anyLong(), any(UserProfileDTO.class)))
                 .thenReturn(new UserInfo());
         when(profileService.linkAccountToPerson(anyLong(), anyLong())).thenReturn(new UserInfo());
-        when(profileService.getUserInfo(anyLong())).thenReturn(new UserInfo());
+        when(accountInfo().getUserInfo(anyLong())).thenReturn(new UserInfo());
     }
 
     private String refusalInThisTenant(String email, String mobile) {
@@ -288,5 +288,10 @@ class NewAccountRefusalTest {
 
         verify(identityService, times(1)).findByLoginIdentifier(EMAIL);
         verify(identityService, times(1)).findByLoginIdentifier(MOBILE);
+    }
+
+    private io.softa.starter.user.service.AccountInfoService accountInfo() {
+        return (io.softa.starter.user.service.AccountInfoService)
+                ReflectionTestUtils.getField(accountService, "accountInfoService");
     }
 }

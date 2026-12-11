@@ -61,6 +61,8 @@ class ConsultantBasicInfoSaveTest {
 
     private ConsultantServiceImpl service;
     private UserProfileService profileService;
+    private final io.softa.starter.user.service.AccountInfoService accountInfoService =
+            mock(io.softa.starter.user.service.AccountInfoService.class);
     private UserIdentityService identityService;
     private UserAccountService accountService;
     private ConsultantAuthorizationService authorizationService;
@@ -79,6 +81,7 @@ class ConsultantBasicInfoSaveTest {
         ReflectionTestUtils.setField(service, "sessionService", sessionService);
         ReflectionTestUtils.setField(service, "cacheService", cacheService);
         ReflectionTestUtils.setField(service, "profileService", profileService);
+        ReflectionTestUtils.setField(service, "accountInfoService", accountInfoService);
         ReflectionTestUtils.setField(service, "identityService", identityService);
         ReflectionTestUtils.setField(service, "accountService", accountService);
         ReflectionTestUtils.setField(service, "authorizationService", authorizationService);
@@ -96,7 +99,6 @@ class ConsultantBasicInfoSaveTest {
         person.setFullName("Old Name");
         when(profileService.getById(PROFILE)).thenReturn(Optional.of(person));
         when(profileService.updateOne(any(UserProfile.class))).thenReturn(true);
-        doNothing().when(profileService).evictUserInfo(anyLong());
 
         UserIdentity identity = new UserIdentity();
         identity.setId(11L);
@@ -285,7 +287,7 @@ class ConsultantBasicInfoSaveTest {
 
         verify(profileService, never()).updateOne(any(UserProfile.class));
         verify(identityService, never()).updateOne(any(UserIdentity.class));
-        verify(profileService, never()).evictUserInfo(anyLong());
+        verify(accountInfoService, never()).evictUserInfo(anyLong());
     }
 
     /**
@@ -307,7 +309,7 @@ class ConsultantBasicInfoSaveTest {
 
         assertThat(consultantSeat.getUsername()).isEqualTo("new@zingkey.com");
         // Once, after both writes — not once for the name and again for the identifiers.
-        verify(profileService).evictUserInfo(100L);
+        verify(accountInfoService).evictUserInfo(100L);
     }
 
     /**
@@ -388,7 +390,7 @@ class ConsultantBasicInfoSaveTest {
         assertThat(credential.getValue().getLoginEmail()).isEqualTo("fresh@zingkey.com");
 
         // The cache holds the name per MEMBERSHIP, and nothing evicts it on a bare update.
-        verify(profileService).evictUserInfo(100L);
+        verify(accountInfoService).evictUserInfo(100L);
     }
 
     @Test

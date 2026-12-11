@@ -841,14 +841,14 @@ public class UserAccountController extends EntityController<UserAccountService, 
             refused.withErrorCode(SessionErrorCodes.SESSION_EXPIRED);
             throw refused;
         }
-        Long profileId = session == null ? null : session.profileId();
+        Long accountId = session == null ? null : session.accountId();
         if (sessionId != null) {
             sessionStore.revoke(sessionId, SessionRevokeReason.LOGOUT);
         }
-        // The device is dropped only for the person whose session this was.
+        // The device is dropped only for the account whose session this was.
         if (body != null && StringUtils.isNotBlank(body.getDeviceToken()) && pushDeviceService != null
-                && profileId != null) {
-            pushDeviceService.unregisterDevice(body.getDeviceToken(), profileId);
+                && accountId != null) {
+            pushDeviceService.unregisterDevice(body.getDeviceToken(), accountId);
         }
         CookieUtils.clearCookie(response, BaseConstant.SESSION_ID);
         return ApiResponse.success();

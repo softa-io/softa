@@ -130,7 +130,7 @@ class ResetUserTest {
         accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
 
         verify(sessions()).revokePerson(PROFILE, null, SessionRevokeReason.RESET_USER);
-        verify(devices).unregisterPerson(PROFILE);
+        verify(devices).unregisterAccount(ACCOUNT);
         verify(messageService).sendSms(any(SendSmsDTO.class));
         verify(messageService).sendMail(any(SendMailDTO.class));
         verify(securityLog).entry(eq(SecurityAction.RESET_USER), any(), eq(account), any());

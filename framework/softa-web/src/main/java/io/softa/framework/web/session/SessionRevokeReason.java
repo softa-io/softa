@@ -21,6 +21,6 @@ public enum SessionRevokeReason {
     LOGIN_IDENTIFIER_CHANGED,
     /** HR ran Reset User on the person. */
     RESET_USER,
-    /** HR unbound the account from its person to re-invite someone. */
+    /** The account was handed back to be joined again: an Unbind & Re-invite, or a re-hire reopening it. */
     UNBOUND
 }

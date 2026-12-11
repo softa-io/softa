@@ -12,6 +12,8 @@ import io.softa.starter.user.service.UserSessionService;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import io.softa.starter.user.service.AccountInfoService;
+import io.softa.starter.user.service.UserCredentialService;
 
 /**
  * Collaborators every account-service test needs and none of them is about: the security log, the
@@ -37,6 +39,8 @@ final class AccountServiceTestSupport {
         ReflectionTestUtils.setField(accountService, "loginHistory", mock(LoginHistoryRecorder.class));
         ReflectionTestUtils.setField(accountService, "mobileFormat", InvitationServiceTestSupport.mobileFormat());
         ReflectionTestUtils.setField(accountService, "profileService", mock(UserProfileService.class));
+        ReflectionTestUtils.setField(accountService, "accountInfoService", mock(AccountInfoService.class));
+        ReflectionTestUtils.setField(accountService, "credentialService", mock(UserCredentialService.class));
         ReflectionTestUtils.setField(accountService, "events", mock(ApplicationEventPublisher.class));
         return securityLog;
     }

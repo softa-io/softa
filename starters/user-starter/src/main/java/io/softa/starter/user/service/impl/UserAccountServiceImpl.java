@@ -56,6 +56,7 @@ import io.softa.starter.user.util.ClientInfo;
 import io.softa.starter.user.util.LoginIdentifiers;
 import io.softa.starter.user.template.ResetUserVariables;
 import io.softa.starter.user.template.EnterpriseEmailChangedVariables;
+import io.softa.starter.user.service.UserCredentialService;
 
 /**
  * UserAccount Model Service Implementation
@@ -79,6 +80,13 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
 
     @Autowired
     private UserProfileService profileService;
+
+    @Autowired
+    @Lazy
+    private AccountInfoService accountInfoService;
+
+    @Autowired
+    private UserCredentialService credentialService;
 
     @Autowired
     private UserIdentityService identityService;
@@ -147,7 +155,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     public boolean updateOne(UserAccount entity) {
         boolean updated = super.updateOne(entity);
         if (updated && entity != null) {
-            profileService.evictUserInfo(entity.getId());
+            accountInfoService.evictUserInfo(entity.getId());
         }
         return updated;
     }
@@ -163,7 +171,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     public boolean updateOne(UserAccount entity, boolean ignoreNull) {
         boolean updated = super.updateOne(entity, ignoreNull);
         if (updated && entity != null) {
-            profileService.evictUserInfo(entity.getId());
+            accountInfoService.evictUserInfo(entity.getId());
         }
         return updated;
     }
@@ -965,7 +973,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // in somewhere. And no device keeps receiving their notifications.
         sessionService.revokePerson(account.getProfileId(), null, SessionRevokeReason.RESET_USER);
         if (pushDeviceService != null) {
-            pushDeviceService.unregisterPerson(account.getProfileId());
+            pushDeviceService.unregisterAccount(account.getId());
         }
 
         // Tell the OLD number (it may be lost, but if not, the person learns of it) and the
@@ -1097,7 +1105,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // and, when that number has moved on, block its real owner. It follows the record instead,
         // or lets go when the new number already signs somebody else in.
         Long placeholder = account.getProfileId();
-        if (placeholder != null && invitationService.isPlaceholderPerson(placeholder, accountId)) {
+        if (placeholder != null && this.isPlaceholderPerson(placeholder, accountId)) {
             identityService.findByProfile(placeholder).ifPresent(identity -> {
                 String next = LoginIdentifiers.normalize(wanted);
                 boolean taken = next != null && identityService.findByLoginIdentifier(next)
@@ -1521,7 +1529,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // Only the placeholder minted with the account is the company's to renumber. A real person's
         // login mobile is theirs, in every company: an account form must not move it, silently, to
         // whatever number HR typed — that would sign them in, everywhere, wherever the code lands.
-        if (!invitationService.isPlaceholderPerson(account.getProfileId(), account.getId())) {
+        if (!this.isPlaceholderPerson(account.getProfileId(), account.getId())) {
             return true;
         }
         identityService.findByProfile(account.getProfileId())
@@ -1736,9 +1744,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // no and this said yes, and the login page ORs the two. Whether somebody must set a password
         // has one answer, and LoginService owns it — a consultant is exempt, a person with
         // no credentials row at all is not forced into a screen the set-password call would refuse.
-        return this.getMyOwnAccount(userId)
-                .map(UserAccount::getProfileId)
-                .map(loginService::mustSetPassword)
+        return credentialService.findByAccount(userId)
+                .map(credential -> Boolean.TRUE.equals(credential.getInitialPassword()))
                 .orElse(false);
     }
 
@@ -1856,7 +1863,92 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // updateByFilter bypasses updateOne, so evict here as well — otherwise a bulk-unlocked
         // account stays `active=false` in the cache and every request terminates its session.
         if (userIds != null) {
-            userIds.forEach(profileService::evictUserInfo);
+            userIds.forEach(accountInfoService::evictUserInfo);
+        }
+    }
+
+    /**
+     * Whether a person is only the placeholder created together with an account.
+     *
+     * @deprecated accounts are no longer linked into a person; goes with its last callers.
+     */
+    @Deprecated
+    boolean isPlaceholderPerson(Long profileId, Long accountId) {
+        boolean holdsOthers = this.listMembershipsOf(profileId).stream()
+                .anyMatch(other -> !other.getId().equals(accountId));
+        boolean hasPassword = identityService.findByProfile(profileId)
+                .map(identity -> StringUtils.isNotBlank(identity.getPassword())).orElse(false);
+        return !holdsOthers && !hasPassword;
+    }
+
+    // ── finding the account a sign-in names ──────────────────────────
+
+    @Override
+    public Optional<UserAccount> findByUsername(Long tenantId, String username) {
+        String name = StringUtils.trimToNull(username);
+        if (name == null) {
+            return Optional.empty();
+        }
+        Filters named = new Filters().eq(UserAccount::getUsername, name);
+        return acrossTenants(() -> this.searchList(
+                        tenantId == null ? named : named.eq(UserAccount::getTenantId, tenantId))).stream()
+                .filter(account -> account.getStatus() != AccountStatus.DEACTIVATED)
+                .findFirst();
+    }
+
+    @Override
+    public List<UserAccount> listRegisteredWith(String identifier) {
+        Filters registered = registeredWith(identifier);
+        if (registered == null) {
+            return List.of();
+        }
+        return acrossTenants(() -> this.searchList(registered)).stream()
+                .filter(account -> account.getStatus() != AccountStatus.DEACTIVATED)
+                .toList();
+    }
+
+    @Override
+    public Optional<UserAccount> findRegisteredInTenant(Long tenantId, String identifier) {
+        Filters registered = registeredWith(identifier);
+        if (registered == null) {
+            return Optional.empty();
+        }
+        return acrossTenants(() -> this.searchList(
+                        tenantId == null ? registered : registered.eq(UserAccount::getTenantId, tenantId))).stream()
+                .filter(account -> account.getStatus() != AccountStatus.DEACTIVATED)
+                .findFirst();
+    }
+
+    /**
+     * Accounts whose mobile, or whose email, is this identifier. A number is asked for in every
+     * spelling a row may still hold it in; an address as typed and in lower case.
+     */
+    private static Filters registeredWith(String identifier) {
+        String typed = StringUtils.trimToNull(identifier);
+        if (typed == null) {
+            return null;
+        }
+        if (typed.contains("@")) {
+            return new Filters().in(UserAccount::getEmail,
+                    Stream.of(typed, LoginIdentifiers.typedForm(typed)).distinct().toList());
+        }
+        return new Filters().in(UserAccount::getMobile, LoginIdentifiers.loginSpellings(typed));
+    }
+
+    @Override
+    public void markEntered(Long accountId) {
+        if (accountId == null) {
+            return;
+        }
+        // The one column, straight to the row: nothing a person sees of the account changes, so the
+        // cached UserInfo stays.
+        UserAccount patch = new UserAccount();
+        patch.setId(accountId);
+        patch.setLastEnteredTime(LocalDateTime.now());
+        try {
+            acrossTenants(() -> super.updateOne(patch));
+        } catch (RuntimeException e) {
+            log.warn("Last-entered time not recorded for account {}: {}", accountId, e.getMessage());
         }
     }
 }

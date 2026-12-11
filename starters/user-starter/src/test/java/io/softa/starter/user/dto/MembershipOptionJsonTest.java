@@ -23,7 +23,7 @@ class MembershipOptionJsonTest {
     @Test
     void selectableReachesTheClient() throws Exception {
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", AccountStatus.ACTIVE, false, false, null, false));
+                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, false, false, null, false));
 
         assertThat(json).contains("\"selectable\":true");
     }
@@ -31,7 +31,7 @@ class MembershipOptionJsonTest {
     @Test
     void aNonActiveOptionSaysSoOnTheWire() throws Exception {
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", AccountStatus.FROZEN, false, false, null, false));
+                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.FROZEN, false, false, null, false));
 
         assertThat(json).contains("\"selectable\":false");
     }
@@ -42,7 +42,7 @@ class MembershipOptionJsonTest {
         // person who just got in with a code (allowed during a lock) must still be able to
         // enter their company.
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", AccountStatus.ACTIVE, true, false, null, false));
+                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, true, false, null, false));
 
         assertThat(json).contains("\"locked\":true").contains("\"selectable\":true");
     }
@@ -50,11 +50,12 @@ class MembershipOptionJsonTest {
     @Test
     void theOtherFieldsAreCarriedToo() throws Exception {
         String json = mapper.writeValueAsString(
-                new MembershipOption(1L, 2L, "Acme", AccountStatus.ACTIVE, false, false, null, false));
+                new MembershipOption(1L, 2L, "Acme", "ACME", AccountStatus.ACTIVE, false, false, null, false));
 
         assertThat(json).contains("\"accountId\":1")
                 .contains("\"tenantId\":2")
                 .contains("\"tenantName\":\"Acme\"")
+                .contains("\"tenantCode\":\"ACME\"")
                 .contains("\"status\":");
     }
 }

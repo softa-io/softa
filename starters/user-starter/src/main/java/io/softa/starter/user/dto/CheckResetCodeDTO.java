@@ -7,6 +7,9 @@ import lombok.Data;
 @Data
 public class CheckResetCodeDTO {
 
+    /** Required wherever there are tenants; a deployment without them has no codes and ignores it. */
+    private String tenantCode;
+
     @NotBlank(message = "Account cannot be empty!")
     private String identifier;
 
