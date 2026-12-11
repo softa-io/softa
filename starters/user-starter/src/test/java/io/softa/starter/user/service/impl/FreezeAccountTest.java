@@ -21,6 +21,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import io.softa.starter.user.service.UserCredentialService;
+import io.softa.starter.user.entity.UserCredential;
 
 /**
  * Freeze / Unfreeze, which replaced Lock / Unlock.
@@ -104,18 +106,19 @@ class FreezeAccountTest {
     @Test
     void freezingALockedAccount_clearsThePasswordLockOnTheWayThrough() {
         UserAccount account = given(AccountStatus.LOCKED);
-        UserIdentity person = new UserIdentity();
-        person.setId(11L);
-        person.setProfileId(PROFILE);
-        person.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(20));
-        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.of(person));
+        UserCredentialService credentials = (UserCredentialService)
+                ReflectionTestUtils.getField(accountService, "credentialService");
+        UserCredential credential = new UserCredential();
+        credential.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(20));
+        when(credentials.findByAccount(ACCOUNT)).thenReturn(Optional.of(credential));
 
         accountService.freezeAccount(ACCOUNT, "Under investigation");
 
         assertThat(account.getStatus()).isEqualTo(AccountStatus.FROZEN);
-        // The lock column alone: writing the row that was read would also put back its password.
-        verify(identityService).clearPasswordLock(11L);
-        verify(identityService).clearPasswordFailures(11L);
+        // This account's lock and count, nobody else's: lifting the freeze must not hand back an
+        // account the lockout still refuses.
+        verify(credentials).clearPasswordLock(ACCOUNT);
+        verify(credentials).clearPasswordFailures(ACCOUNT);
     }
 
     @Test

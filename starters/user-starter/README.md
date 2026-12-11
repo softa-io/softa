@@ -420,7 +420,8 @@ Inject the service interfaces:
   `findMembershipInTenant(tenantId, profileId)` (the person ↔ membership hop),
   `registerInvitedUser(email, mobile, fullName)` (create + invite, which is how an
   account comes into existence), `registerNewUser(accountInfo, profileInfo)`,
-  `forceResetPassword(userId, newPassword)` (admin).
+  `setInitialPassword(accountId)` (an administrator sets a generated password, returned once;
+  its holder replaces it at the next sign-in).
 - `LoginService` — `generateSessionId(userId)` (creates the Redis session),
   `leaveTenant(currentAccountId)`.
 - `ConsultantService` — `isConsultant(profileId)`, `canEnter(profileId, tenantId)`

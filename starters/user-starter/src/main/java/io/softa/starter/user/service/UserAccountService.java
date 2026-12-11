@@ -12,6 +12,7 @@ import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.UserProfileDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
+import io.softa.starter.user.dto.InitialPasswordResult;
 
 /**
  * UserAccount Model Service Interface
@@ -369,13 +370,21 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     Optional<UserAccount> getMyOwnAccount(Long userId);
 
     /**
-     * Force reset user password (admin operation). Every session of the person ends, in every company.
+     * Set an initial password for an account, on an administrator's request.
      *
-     * @param userId User ID
-     * @param newPassword New password
-     * @return Success status
+     * <p>The password is generated here and returned this once; only its hash is kept. The account's
+     * password lock is cleared, its sessions end and its devices stop receiving notifications; an
+     * account not yet invited becomes active, since its holder can now sign in. Signing in with the
+     * password does not enter the account: its holder must replace it first.
+     *
+     * <p>Setting one again is how an administrator resets a password — the earlier one stops working.
+     *
+     * <p>Refused for the caller's own account, for an account that is invited (withdraw the
+     * invitation first), frozen (unfreeze it first) or closed, for one without a user name, and
+     * for the accounts that sign in with verification codes only: the platform tenant's, a
+     * consultant's, a tenant administrator's.
      */
-    boolean forceResetPassword(Long userId, String newPassword);
+    InitialPasswordResult setInitialPassword(Long accountId);
 
     /**
      * Suspend a membership: the person keeps their credentials, this company keeps their record,

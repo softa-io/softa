@@ -27,7 +27,7 @@ import io.softa.starter.user.dto.FreezeAccountDTO;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserRoleRelService;
 import io.softa.starter.user.service.UserRosterScope;
 
@@ -85,9 +85,7 @@ class UserAccountConsultantRowRulesTest {
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         ReflectionTestUtils.setField(controller, "permissionCacheInvalidator", mock(PermissionCacheInvalidator.class));
         // getById stamps the derived lock badge after a hit; the badge is not what these cases are about.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of());
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        ReflectionTestUtils.setField(controller, "credentialService", mock(UserCredentialService.class));
         ReflectionTestUtils.setField(controller, "rosterScope",
                 new UserRosterScope(mock(RoleService.class), mock(UserRoleRelService.class)));
     }

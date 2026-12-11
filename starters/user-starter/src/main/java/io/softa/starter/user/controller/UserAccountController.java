@@ -34,7 +34,6 @@ import io.softa.framework.orm.domain.*;
 import io.softa.framework.orm.enums.ConvertType;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.utils.IdUtils;
-import io.softa.framework.orm.vo.ModelReference;
 import io.softa.framework.web.controller.EntityController;
 import io.softa.framework.web.dto.*;
 import io.softa.framework.web.response.ApiResponse;
@@ -48,6 +47,7 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.*;
 import io.softa.starter.message.push.service.AppPushDeviceService;
+import io.softa.starter.user.service.UserCredentialService;
 
 /**
  * UserAccount Controller
@@ -66,9 +66,9 @@ public class UserAccountController extends EntityController<UserAccountService, 
             "An account's status changes only through its actions: invite, revoke, freeze, unfreeze, unbind and re-hire.";
     private static final String NOT_DELETED =
             "Accounts are not deleted. Do not invite the person, or freeze the account, to keep them out.";
-    private static final String PROFILE_FIELD = "profileId";
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
+    private static final String INITIAL_PASSWORD_FIELD = "initialPassword";
     /** {@link UserAccount#getConsultant()} — set when the platform mints the membership, never by a
      *  write that arrives here. See {@link #dropConsultantFlag}. */
     private static final String CONSULTANT_FIELD = "consultant";
@@ -95,7 +95,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     private UserRosterScope rosterScope;
 
     @Autowired
-    private UserIdentityService identityService;
+    private UserCredentialService credentialService;
 
     /**
      * Create a UserAccount from the standard create form. Routes through
@@ -240,13 +240,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
         }
         FlexQuery flexQuery = QueryParams.convertParamsToFlexQuery(queryParams);
         boolean perRow = !flexQuery.isAggregate();
-        boolean borrowed = perRow && borrowProfileId(flexQuery);
         Page<Map<String, Object>> page = Page.of(queryParams.getPageNumber(), queryParams.getPageSize());
         return ApiResponse.success(rosterScope.call(() -> {
             flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
             Page<Map<String, Object>> result = modelService.searchPage(MODEL, flexQuery, page);
+            // An aggregate read returns grouped rows, not accounts: nothing to stamp.
             if (perRow) {
-                stampPasswordLock(result == null ? null : result.getRows(), borrowed);
+                stampDerived(result == null ? null : result.getRows());
             }
             return result;
         }));
@@ -265,11 +265,10 @@ public class UserAccountController extends EntityController<UserAccountService, 
         }
         FlexQuery flexQuery = SearchListParams.convertParamsToFlexQuery(searchListParams);
         boolean perRow = !flexQuery.isAggregate();
-        boolean borrowed = perRow && borrowProfileId(flexQuery);
         return ApiResponse.success(rosterScope.call(() -> {
             flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
             List<Map<String, Object>> rows = modelService.searchList(MODEL, flexQuery);
-            return perRow ? stampPasswordLock(rows, borrowed) : rows;
+            return perRow ? stampDerived(rows) : rows;
         }));
     }
 
@@ -295,8 +294,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         if (getByIdParams.getSubQueries() != null && !getByIdParams.getSubQueries().isEmpty()) {
             subQueries.setQueryMap(getByIdParams.getSubQueries());
         }
-        boolean borrowed = needsProfileId(getByIdParams.getFields());
-        List<String> fields = borrowed ? withProfileId(getByIdParams.getFields()) : getByIdParams.getFields();
+        List<String> fields = getByIdParams.getFields();
         return ApiResponse.success(rosterScope.call(() -> {
             // Roster membership first, for EVERYONE — the same bounds the list reads apply, consultant
             // memberships excluded. This used to ask only for the super-admin; an ordinary tenant admin
@@ -313,7 +311,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
                     .getById(MODEL, id, fields, subQueries, ConvertType.REFERENCE)
                     .orElse(null);
             if (row != null) {
-                stampPasswordLock(List.of(row), borrowed);
+                stampDerived(List.of(row));
             }
             return row;
         }));
@@ -539,80 +537,34 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Fill the derived {@code locked} flag on account rows: true when the row's PERSON currently has
-     * their password login locked ({@code UserIdentity.passwordLockedUntil} in the future).
+     * Fill the derived columns on account rows: the employee record, and the two things the
+     * account's password says about it — {@code locked}, true while password sign-in is locked,
+     * and {@code initialPassword}, true while the password is one an administrator set and its
+     * holder has not replaced.
      *
-     * <p>The lock is a SECOND AXIS, not a status value — the row keeps reading Active / Frozen /
-     * whatever, and the list badges the lock next to it. Deriving it here rather than storing a
-     * column on the membership is what keeps the two from disagreeing: the lock belongs to the
-     * person (so it is the same across their tenants) and it expires on a clock nothing writes to.
+     * <p>Neither is a status value: the row keeps reading Active, and the list badges these next
+     * to it. Both live on the account's credential and are read here rather than copied onto the
+     * account, so there are not two copies to disagree — the lock expires on a clock nothing
+     * writes to.
      *
-     * <p>ONE query per response, not per row: the page's people are collected first and resolved
-     * together. A roster of fifty rows is otherwise fifty credential reads.
+     * <p>Two queries per response, not per row: the page's accounts are collected first and
+     * resolved together.
      */
-    private List<Map<String, Object>> stampPasswordLock(List<Map<String, Object>> rows, boolean borrowedProfileId) {
-        stampPasswordLock(rows);
-        if (borrowedProfileId && rows != null) {
-            // Give the field list back exactly as asked for. The caller never requested profileId;
-            // leaving it in adds a person id to a response that was scoped to other columns.
-            rows.forEach(row -> row.remove(PROFILE_FIELD));
-        }
-        return rows;
-    }
-
-    /**
-     * Read the row's person even when the caller asked for a narrower field list.
-     *
-     * <p>The account table sends an explicit field set built from its own declared columns, and
-     * profileId is not one of them — the ORM only adds id / version / sliceId to a caller-supplied
-     * set, so {@link #profileIdOf} found nothing on every row of the real request and the lock badge
-     * was stamped false for everyone. An empty/absent set already means every field, so it is left
-     * alone; a non-empty one is widened here and narrowed back in {@link #stampPasswordLock}.
-     *
-     * <p>Only for a per-row read. An AGGREGATE query ({@link FlexQuery#isAggregate()} — set by any
-     * of groupBy / splitBy / aggFunctions) returns grouped rows, not accounts: there is no account
-     * for a lock to belong to, and adding a plain column to the selection is not a widening but a
-     * different query — profileId would either have to join the GROUP BY (splitting every group by
-     * person) or be wrapped in an aggregate function. Both change the caller's result, so an
-     * aggregate read is passed through exactly as it was sent; see the guards in
-     * {@link #searchPage} / {@link #searchList} for the matching skip of the stamping.
-     *
-     * @return whether profileId was borrowed, i.e. must be removed from the rows afterwards
-     */
-    private static boolean borrowProfileId(FlexQuery flexQuery) {
-        if (!needsProfileId(flexQuery.getFields())) {
-            return false;
-        }
-        flexQuery.setFields(withProfileId(flexQuery.getFields()));
-        return true;
-    }
-
-    /** Whether this caller-supplied field set has to be widened — see {@link #borrowProfileId}. */
-    private static boolean needsProfileId(List<String> fields) {
-        return !CollectionUtils.isEmpty(fields) && !fields.contains(PROFILE_FIELD);
-    }
-
-    /** A widened COPY: the caller's own list may be immutable, and mutating it is not ours to do. */
-    private static List<String> withProfileId(List<String> fields) {
-        List<String> widened = new ArrayList<>(fields);
-        widened.add(PROFILE_FIELD);
-        return widened;
-    }
-
-    private List<Map<String, Object>> stampPasswordLock(List<Map<String, Object>> rows) {
+    private List<Map<String, Object>> stampDerived(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             return rows;
         }
         showClosedEmail(rows);
         stampEmployee(rows);
-        Set<Long> people = rows.stream().map(UserAccountController::profileIdOf)
+        Set<Long> accountIds = rows.stream().map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<Long> locked = identityService.findPasswordLockedProfiles(people);
+        Set<Long> locked = credentialService.findPasswordLockedAccounts(accountIds);
+        Set<Long> initial = credentialService.findInitialPasswordAccounts(accountIds);
         for (Map<String, Object> row : rows) {
-            Long profileId = profileIdOf(row);
-            // An account with no person cannot carry a person's lock — false, never null: the badge
-            // reads a boolean and a missing key would render as "unknown" in the UI.
-            row.put(LOCKED_FIELD, profileId != null && locked.contains(profileId));
+            Long accountId = idOf(row.get(ModelConstant.ID));
+            // false, never null: the badge reads a boolean and a missing key would render as "unknown".
+            row.put(LOCKED_FIELD, accountId != null && locked.contains(accountId));
+            row.put(INITIAL_PASSWORD_FIELD, accountId != null && initial.contains(accountId));
         }
         return rows;
     }
@@ -688,25 +640,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return StringUtils.isNumeric(id) ? Long.valueOf(id) : null;
     }
 
-    /**
-     * The row's person id, whatever shape the read left it in: a raw number, a string (ids are
-     * serialized as strings on the paths a browser reads, which loses precision on a 19-digit long),
-     * or the {@code {id, displayName}} pair {@link ConvertType#REFERENCE} renders a MANY_TO_ONE as.
-     */
-    private static Long profileIdOf(Map<String, Object> row) {
-        Object value = row == null ? null : row.get(PROFILE_FIELD);
-        if (value instanceof ModelReference reference) {
-            value = reference.getId();
-        } else if (value instanceof Map<?, ?> reference) {
-            value = reference.get(ModelConstant.ID);
-        }
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        String id = value == null ? null : value.toString();
-        // Not a number at all → no person to ask about, rather than a 500 on a list read.
-        return StringUtils.isNumeric(id) ? Long.valueOf(id) : null;
-    }
 
 
     /**
@@ -732,6 +665,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private static void dropDerivedLock(Map<String, Object> row) {
         row.remove(LOCKED_FIELD);
+        row.remove(INITIAL_PASSWORD_FIELD);
         // The employee columns are derived the same way, and a write of them has nowhere to go.
         row.remove(EMPLOYEE_NAME_FIELD);
         row.remove(EMPLOYEE_CODE_FIELD);
@@ -940,6 +874,21 @@ public class UserAccountController extends EntityController<UserAccountService, 
         onOwnRosterAccount(id, () -> invitationService.unbindAndReinvite(
                 id, dto.getReason(), currentUserId));
         return ApiResponse.success();
+    }
+
+    /**
+     * Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with every other
+     * tenant-side write; the service refuses the caller's own account and the accounts that sign
+     * in with verification codes only.
+     */
+    @Operation(summary = "Set an initial password for an account — generated here and returned this once; "
+            + "its holder must replace it at the next sign-in")
+    @PostMapping("/setInitialPassword")
+    public ApiResponse<InitialPasswordResult> setInitialPassword(@RequestParam @NotNull Long id) {
+        validateNotSelf(id, "set an initial password for");
+        InitialPasswordResult[] result = new InitialPasswordResult[1];
+        onOwnRosterAccount(id, () -> result[0] = service.setInitialPassword(id));
+        return ApiResponse.success(result[0]);
     }
 
     @Operation(summary = "Revoke the outstanding invitation — invalidates the link and returns "

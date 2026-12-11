@@ -29,6 +29,7 @@ import io.softa.framework.web.dto.GetByIdParams;
 import io.softa.framework.web.dto.SearchListParams;
 import io.softa.framework.web.response.ApiResponse;
 import io.softa.starter.user.constant.RoleConstant;
+import io.softa.starter.user.dto.InitialPasswordResult;
 import io.softa.starter.user.dto.ResetWorkContactsDTO;
 import io.softa.starter.user.dto.UnbindAndReinviteDTO;
 import io.softa.starter.user.dto.UserAccountDTO;
@@ -36,7 +37,7 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserInvitationService;
 import io.softa.starter.user.service.UserRoleRelService;
 import io.softa.starter.user.service.UserRosterScope;
@@ -319,18 +320,26 @@ class UserAccountControllerTest {
         return roleService;
     }
 
-    // ─── the derived password lock on the roster ───
+    // ─── the derived password flags on the roster ───
 
     /**
-     * The lock is the PERSON's ({@code UserIdentity.passwordLockedUntil}) and the row reports it as
-     * a SECOND AXIS next to its status — so the list has to derive it per row, and cheaply.
+     * The lock and the "initial password not changed yet" mark live on the account's credential,
+     * and a row reports them as extra axes next to its status — so the list derives them per row,
+     * and cheaply.
      */
-    private static Map<String, Object> accountRow(Long accountId, Object profileId) {
+    private static Map<String, Object> accountRow(Object accountId) {
         Map<String, Object> row = new HashMap<>();
         row.put("id", accountId);
-        row.put("profileId", profileId);
         row.put("status", "Active");
         return row;
+    }
+
+    private UserCredentialService credentials(Set<Long> locked, Set<Long> initial) {
+        UserCredentialService credentialService = mock(UserCredentialService.class);
+        when(credentialService.findPasswordLockedAccounts(any())).thenReturn(locked);
+        when(credentialService.findInitialPasswordAccounts(any())).thenReturn(initial);
+        ReflectionTestUtils.setField(controller, "credentialService", credentialService);
+        return credentialService;
     }
 
     private List<Map<String, Object>> searchListAsHr(List<Map<String, Object>> stored) {
@@ -342,49 +351,41 @@ class UserAccountControllerTest {
     }
 
     @Test
-    void searchList_badgesTheLockOfTheRowsPerson_inOneQuery() {
-        // Two memberships, two people: A is locked, B is not. The status stays whatever it was —
-        // the lock is an extra axis, not a status value.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
+    void searchList_badgesEachAccountsOwnLockAndInitialPassword_inOneReadEach() {
+        // Two accounts: 100 is locked, 200 holds a password an administrator set. The status stays
+        // whatever it was — these are extra axes, not status values.
+        UserCredentialService credentialService = credentials(Set.of(100L), Set.of(200L));
 
-        List<Map<String, Object>> rows = searchListAsHr(List.of(
-                accountRow(100L, 1L), accountRow(200L, 2L)));
+        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L), accountRow(200L)));
 
-        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("status", "Active");
-        assertThat(rows.get(1)).containsEntry("locked", false);
-        // The whole page's people are resolved together. Per-row lookups would put one credential
-        // query on the roster read for every account listed.
-        verify(identityService, times(1)).findPasswordLockedProfiles(Set.of(1L, 2L));
+        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("initialPassword", false)
+                .containsEntry("status", "Active");
+        assertThat(rows.get(1)).containsEntry("locked", false).containsEntry("initialPassword", true);
+        // The whole page is resolved together. Per-row lookups would put one credential query on
+        // the roster read for every account listed.
+        verify(credentialService, times(1)).findPasswordLockedAccounts(Set.of(100L, 200L));
+        verify(credentialService, times(1)).findInitialPasswordAccounts(Set.of(100L, 200L));
     }
 
     @Test
-    void searchList_aRowWithNoPerson_isNotLocked() {
-        // A membership not yet paired with a person cannot carry a person's lock. False, not null:
-        // the badge reads a boolean.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of());
+    void searchList_anAccountWithoutAPassword_isNeither() {
+        // False, not null: the badge reads a boolean.
+        credentials(Set.of(), Set.of());
 
-        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L, null)));
+        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L)));
 
-        assertThat(rows.get(0)).containsEntry("locked", false);
+        assertThat(rows.get(0)).containsEntry("locked", false).containsEntry("initialPassword", false);
     }
 
     @Test
-    void searchList_readsThePersonIdInWhateverShapeTheRowCarriesIt() {
-        // REFERENCE conversion renders profileId as {id, displayName}, and ids reach a browser as
-        // strings (a 19-digit long loses precision in JS). Read from either and the badge is right;
-        // read from neither and every row silently reports "not locked".
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L, 2L));
+    void searchList_readsTheIdInWhateverShapeTheRowCarriesIt() {
+        // Ids reach a browser as strings (a 19-digit long loses precision in JS). Read wrongly,
+        // every row silently reports "not locked".
+        credentials(Set.of(100L), Set.of());
 
-        List<Map<String, Object>> rows = searchListAsHr(List.of(
-                accountRow(100L, "1"), accountRow(200L, Map.of("id", 2L))));
+        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow("100")));
 
-        assertThat(rows).allSatisfy(row -> assertThat(row).containsEntry("locked", true));
+        assertThat(rows.get(0)).containsEntry("locked", true);
     }
 
     // ─── saveMyAccount ───
@@ -583,96 +584,68 @@ class UserAccountControllerTest {
         verify(accountService).rehire(7L);
     }
 
-    // ─── the lock on a read that names its own fields ───
+    // ─── set initial password ───
 
-    /**
-     * The roster table does not send "give me everything": it sends the field list built from its
-     * declared columns, and profileId is not among them. The ORM only auto-adds id / version /
-     * sliceId to a caller-supplied set, so the read came back with no person on any row and the
-     * lock badge was stamped false for the whole page — on every real request, while the
-     * hand-built rows above (which carry profileId already) stayed green.
-     *
-     * <p>Stubbed the way the ORM actually answers: profileId appears in the row only if the query
-     * asked for it.
-     */
-    private List<Map<String, Object>> searchListWithFields(List<String> fields, Map<Long, Long> peopleByAccount) {
+    @Test
+    void setInitialPassword_onTheCallersOwnTenantsRow_returnsWhatTheServiceGenerated() {
+        rosterSeesTheRow();
+        UserAccountService accountService = accountServiceHolding(7L, 2L);
+        InitialPasswordResult generated = new InitialPasswordResult("Ada L", "ACME", "E0042", "K7mP-9xQ2-RtW4");
+        when(accountService.setInitialPassword(7L)).thenReturn(generated);
+        AtomicReference<InitialPasswordResult> answer = new AtomicReference<>();
+
+        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.setInitialPassword(7L).getData()));
+
+        assertThat(answer.get()).isEqualTo(generated);
+    }
+
+    @Test
+    void setInitialPassword_onAnotherTenantsRow_orOnesOwn_isRefused_andNothingIsGenerated() {
+        UserAccountService accountService = accountServiceHolding(7L, 9L);
+
+        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.setInitialPassword(7L)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("User not found.");   // same answer as a nonexistent id: no existence leak
+        // The caller is account 1.
+        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.setInitialPassword(1L)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("You cannot set an initial password for your own account.");
+
+        verify(accountService, never()).setInitialPassword(any());
+    }
+
+    // ─── the flags on a read that names its own fields ───
+
+    @Test
+    void searchList_withAnExplicitFieldList_readsWhatWasAskedFor_andStillBadgesTheRows() {
+        // The shape the production caller sends: a field list built from the table's columns. The
+        // flags are keyed by the row's id, which the ORM always returns, so nothing is added to
+        // the selection and nothing has to be taken back out.
+        credentials(Set.of(100L), Set.of());
+        AtomicReference<List<String>> asked = new AtomicReference<>();
         when(modelService.searchList(eq("UserAccount"), any())).thenAnswer(invocation -> {
-            FlexQuery query = invocation.getArgument(1);
-            List<String> asked = query.getFields();
-            return peopleByAccount.entrySet().stream().map(entry -> {
-                Map<String, Object> row = new HashMap<>();
-                row.put("id", entry.getKey());
-                row.put("status", "Active");
-                if (asked == null || asked.isEmpty() || asked.contains("profileId")) {
-                    row.put("profileId", entry.getValue());
-                }
-                return row;
-            }).toList();
+            asked.set(invocation.<FlexQuery>getArgument(1).getFields());
+            return List.of(accountRow(100L), accountRow(200L));
         });
         SearchListParams params = new SearchListParams();
-        params.setFields(fields);
+        params.setFields(List.of("status"));
         Context ctx = new Context();
         ctx.setTenantId(9L);
         ctx.setRoleCodes(Set.of("HR"));
-        return ContextHolder.callWith(ctx, () -> controller.searchList(params).getData());
-    }
 
-    @Test
-    void searchList_withAnExplicitFieldList_stillBadgesTheLock_andHandsBackNoProfileId() {
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
+        List<Map<String, Object>> rows = ContextHolder.callWith(ctx, () -> controller.searchList(params).getData());
 
-        // The shape the production caller sends: an explicit list built from the table's columns.
-        Map<Long, Long> peopleByAccount = new LinkedHashMap<>();
-        peopleByAccount.put(100L, 1L);
-        peopleByAccount.put(200L, 2L);
-        List<Map<String, Object>> rows = searchListWithFields(List.of("status"), peopleByAccount);
-
-        // Load-bearing: without borrowing profileId for the read, both rows report false here.
+        assertThat(asked.get()).containsExactly("status");
         assertThat(rows.get(0)).containsEntry("locked", true);
         assertThat(rows.get(1)).containsEntry("locked", false);
-        verify(identityService, times(1)).findPasswordLockedProfiles(Set.of(1L, 2L));
-        // Borrowed, not granted: the caller asked for status, so the person id goes back out again.
-        assertThat(rows).allSatisfy(row -> assertThat(row).doesNotContainKey("profileId"));
-    }
-
-    @Test
-    void searchList_whenTheCallerAskedForProfileId_itStaysInTheRow() {
-        // Only a BORROWED key is removed. Stripping one the caller named would break the column
-        // they asked to display.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
-
-        List<Map<String, Object>> rows =
-                searchListWithFields(List.of("status", "profileId"), Map.of(100L, 1L));
-
-        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("profileId", 1L);
-    }
-
-    @Test
-    void searchList_withNoFieldList_isLeftAlone() {
-        // An empty/absent set already means every field — widening it would be a no-op that only
-        // risked turning "all fields" into "these two".
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
-
-        List<Map<String, Object>> rows = searchListWithFields(null, Map.of(100L, 1L));
-
-        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("profileId", 1L);
     }
 
     @Test
     void searchList_anAggregateQuery_isPassedThroughUntouched() {
         // The shape a chart sends: "count the accounts per status" — a field list plus groupBy,
-        // which is what flips FlexQuery.aggregate. Borrowing profileId into THAT selection is not a
-        // widening: the column would have to join the GROUP BY (one group per person, so the counts
-        // stop being per status) or be wrapped in an aggregate function. Either way the caller gets
-        // back a different result than it asked for.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        // which is what flips FlexQuery.aggregate. A grouped row is not an account: there is
+        // nothing to badge and nobody to ask about.
+        UserCredentialService credentialService = credentials(Set.of(), Set.of());
         AtomicReference<List<String>> asked = new AtomicReference<>();
         when(modelService.searchList(eq("UserAccount"), any())).thenAnswer(invocation -> {
             FlexQuery query = invocation.getArgument(1);
@@ -696,27 +669,16 @@ class UserAccountControllerTest {
 
         // Load-bearing: the field set reaches the ORM exactly as the caller sent it.
         assertThat(asked.get()).containsExactly("status");
-        // A grouped row is not an account, so there is nothing to badge and nobody to ask about.
-        verify(identityService, never()).findPasswordLockedProfiles(any());
-        assertThat(rows.get(0)).doesNotContainKey("locked").doesNotContainKey("profileId");
+        verify(credentialService, never()).findPasswordLockedAccounts(any());
+        assertThat(rows.get(0)).doesNotContainKey("locked").doesNotContainKey("initialPassword");
     }
 
     @Test
-    void getById_withAnExplicitFieldList_stillBadgesTheLock_andHandsBackNoProfileId() {
+    void getById_badgesTheRowToo() {
         rosterSeesTheRow();
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
-        when(modelService.getById(eq("UserAccount"), any(), any(), any(), any())).thenAnswer(invocation -> {
-            List<String> asked = invocation.getArgument(2);
-            Map<String, Object> row = new HashMap<>();
-            row.put("id", 100L);
-            row.put("status", "Active");
-            if (asked != null && asked.contains("profileId")) {
-                row.put("profileId", 1L);
-            }
-            return Optional.of(row);
-        });
+        credentials(Set.of(100L), Set.of(100L));
+        when(modelService.getById(eq("UserAccount"), any(), any(), any(), any()))
+                .thenAnswer(invocation -> Optional.of(accountRow(100L)));
 
         GetByIdParams params = new GetByIdParams();
         params.setId(100L);
@@ -730,6 +692,6 @@ class UserAccountControllerTest {
             row = ContextHolder.callWith(ctx, () -> controller.getById(params).getData());
         }
 
-        assertThat(row).containsEntry("locked", true).doesNotContainKey("profileId");
+        assertThat(row).containsEntry("locked", true).containsEntry("initialPassword", true);
     }
 }

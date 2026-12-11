@@ -41,6 +41,7 @@ final class AccountServiceTestSupport {
         ReflectionTestUtils.setField(accountService, "profileService", mock(UserProfileService.class));
         ReflectionTestUtils.setField(accountService, "accountInfoService", mock(AccountInfoService.class));
         ReflectionTestUtils.setField(accountService, "credentialService", mock(UserCredentialService.class));
+        ReflectionTestUtils.setField(accountService, "administrators", mock(AdministratorAccounts.class));
         ReflectionTestUtils.setField(accountService, "events", mock(ApplicationEventPublisher.class));
         return securityLog;
     }

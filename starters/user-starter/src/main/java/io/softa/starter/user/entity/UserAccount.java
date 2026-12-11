@@ -160,8 +160,8 @@ public class UserAccount extends AuditableModel {
     @Field(label = "Policy ID")
     private Long policyId;
 
-    // DERIVED, not stored: the lock lives on the PERSON's credential
-    // (UserIdentity.passwordLockedUntil) and this membership only reports it, so there is nothing
+    // DERIVED, not stored: the lock lives on the account's credential
+    // (UserCredential.passwordLockedUntil) and the account only reports it, so there is nothing
     // here for a write to own — two copies of one fact would drift the moment the lockout expires.
     // dynamic = true is what keeps it out of the DDL (SysDdlContextBuilder.isStored) while still
     // producing a sys_field row, so the account list gets the field in model metadata and can badge
@@ -171,11 +171,16 @@ public class UserAccount extends AuditableModel {
     // — and so out of POST /UserAccount/updateOne {"locked":true} rendering
     // UPDATE user_account SET locked = ?, which writes to the orphaned legacy column on an upgraded
     // database and fails with unknown-column on a fresh one. The value would be ignored either way
-    // (stampPasswordLock overwrites it on every read), which is why accepting the write is worse
+    // (the controller overwrites it on every read), which is why accepting the write is worse
     // than refusing it: it silently does nothing visible. Read from sys_field, so it shares the
     // reconciliation window that UserAccountController's unconditional strip covers.
     @Field(label = "Password lock", dynamic = true, readonly = true)
     private Boolean locked;
+
+    // DERIVED the same way, from UserCredential.initialPassword: the password is one an
+    // administrator set and its holder has not replaced yet.
+    @Field(label = "Initial password not changed", dynamic = true, readonly = true)
+    private Boolean initialPassword;
 
     // DERIVED, not stored, like locked: the employee record this account signs in, read per row by
     // the account list. Null when no employee record points at the account.

@@ -57,6 +57,8 @@ import io.softa.starter.user.util.LoginIdentifiers;
 import io.softa.starter.user.template.ResetUserVariables;
 import io.softa.starter.user.template.EnterpriseEmailChangedVariables;
 import io.softa.starter.user.service.UserCredentialService;
+import io.softa.starter.user.dto.InitialPasswordResult;
+import io.softa.starter.user.template.InitialPasswordSetVariables;
 
 /**
  * UserAccount Model Service Implementation
@@ -87,6 +89,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
 
     @Autowired
     private UserCredentialService credentialService;
+
+    @Autowired
+    @Lazy
+    private AdministratorAccounts administrators;
 
     @Autowired
     private UserIdentityService identityService;
@@ -1790,18 +1796,84 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         log.info("User ID {} set their first password (identity {}).", userId, identity.getId());
     }
 
+    /** The notice to an account's holder that an administrator set an initial password for it. */
+    static final String TEMPLATE_INITIAL_PASSWORD = "user.initial-password-set";
+
     @Override
     @Transactional
-    public boolean forceResetPassword(Long userId, String newPassword) {
-        Assert.notBlank(newPassword, "New password cannot be empty.");
-        // Strength is enforced inside identityService.setPassword — see changeMyPassword.
-        UserAccount user = this.getById(userId).orElseThrow(() -> new BusinessException("User not found."));
-        identityService.setPassword(user, newPassword);
-        // Every device of the person, in every company: whoever knew the old password may be signed in.
-        sessionService.revokePerson(user.getProfileId(), null, SessionRevokeReason.PASSWORD_RESET);
+    public InitialPasswordResult setInitialPassword(Long accountId) {
+        Assert.notNull(accountId, "accountId is required");
+        UserAccount account = this.getById(accountId).orElseThrow(() -> new BusinessException("User not found."));
+        if (accountId.equals(ContextHolder.getContext().getUserId())) {
+            throw new BusinessException("You cannot set an initial password for your own account.");
+        }
+        AccountStatus status = account.getStatus();
+        if (status == AccountStatus.INVITED) {
+            throw new BusinessException("This account has an invitation out. Revoke the invitation first.");
+        }
+        if (status == AccountStatus.FROZEN) {
+            throw new BusinessException("This account is frozen. Unfreeze it first.");
+        }
+        if (status != AccountStatus.PENDING && status != AccountStatus.ACTIVE && status != AccountStatus.LOCKED) {
+            throw new BusinessException("An initial password cannot be set for a closed account.");
+        }
+        if (administrators.codeOnly(account)) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
+                    "This account signs in with a verification code, so it has no password to set.");
+        }
+        if (StringUtils.isBlank(account.getUsername())) {
+            throw new BusinessException("This account has no user name to sign in with a password.");
+        }
 
-        log.info("User ID {} password was reset by admin.", userId);
-        return true;
+        boolean wasLocked = credentialService.findByAccount(accountId)
+                .map(credentialService::isPasswordLocked).orElse(false);
+        String password = InitialPasswords.generate();
+        // Replaces whatever password there was, and with it the lock and the failure count.
+        credentialService.setInitialPassword(account, password);
+        if (wasLocked) {
+            loginHistory.record(LoginEvent.UNLOCKED, accountId, account.getTenantId(), null, null, null);
+        }
+        if (status == AccountStatus.PENDING) {
+            // Its holder can sign in from now on: that is what Active means. No invitation is sent.
+            account.setStatus(AccountStatus.ACTIVE);
+            account.setActivationTime(LocalDateTime.now());
+            this.updateOne(account);
+            this.logStatusChange(account, AccountStatus.PENDING, AccountStatus.ACTIVE,
+                    SecurityLogSource.USER_ACCOUNTS, "Initial password set");
+        }
+        // A reset link mailed before this would set yet another password behind the administrator's back.
+        invitationService.revokeOutstandingLinks(accountId);
+        // Whoever knew the old password may be signed in; this account only — its password is its own.
+        sessionService.revokeAccount(accountId, null, SessionRevokeReason.PASSWORD_RESET);
+        this.unregisterDevices(accountId);
+
+        // The holder is told, at their own mobile and email: an administrator who set a password for
+        // an account can sign in to it, and the person it belongs to should know that it happened.
+        // The password is not in the notice. A failed send does not undo the change; it is recorded.
+        Long tenantId = account.getTenantId();
+        InitialPasswordSetVariables vars = new InitialPasswordSetVariables(this.noticeNameOf(account),
+                this.companyNameOf(tenantId), this.noticeTimeOf(account));
+        List<String> channels = new ArrayList<>();
+        List<String> results = new ArrayList<>();
+        if (StringUtils.isNotBlank(account.getMobile()) && messageService.canSendSms(account.getMobile())) {
+            channels.add("sms");
+            results.add("sms:" + this.remind(tenantId, () -> messageService.sendSms(SendSmsDTO.ofTemplate(
+                    account.getMobile(), TEMPLATE_INITIAL_PASSWORD, vars, MessageScope.PLATFORM))));
+        }
+        if (StringUtils.isNotBlank(account.getEmail())) {
+            channels.add("email");
+            results.add("email:" + this.remind(tenantId, () -> messageService.sendMail(SendMailDTO.ofTemplate(
+                    List.of(account.getEmail()), TEMPLATE_INITIAL_PASSWORD, vars, MessageScope.PLATFORM))));
+        }
+        UserSecurityLog row = securityLog.entry(SecurityAction.INITIAL_PASSWORD_SET,
+                SecurityLogSource.USER_ACCOUNTS, account, null);
+        row.setReminderChannels(String.join(",", channels));
+        row.setReminderResult(String.join(",", results));
+        securityLog.record(row);
+        log.info("Initial password set for account {} by {}.", accountId, ContextHolder.getContext().getUserId());
+        return new InitialPasswordResult(this.noticeNameOf(account),
+                tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
+                account.getUsername(), password);
     }
 
     @Override
@@ -1816,15 +1888,13 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         }
         // Clear the password lock on the way through. Leaving it would mean that lifting the freeze hands back an account the lockout
         // still refuses, and the administrator who lifted it cannot see why.
-        identityService.findByProfile(user.getProfileId()).ifPresent(identity -> {
-            if (identity.getPasswordLockedUntil() != null) {
-                identity.setPasswordLockedUntil(null);
-                identityService.clearPasswordLock(identity.getId());
-                loginHistory.record(LoginEvent.UNLOCKED, user.getProfileId(), user.getId(), user.getTenantId(),
-                        null, null, null);
+        credentialService.findByAccount(user.getId()).ifPresent(credential -> {
+            if (credential.getPasswordLockedUntil() != null) {
+                credentialService.clearPasswordLock(user.getId());
+                loginHistory.record(LoginEvent.UNLOCKED, user.getId(), user.getTenantId(), null, null, null);
             }
-            identityService.clearPasswordFailures(identity.getId());
         });
+        credentialService.clearPasswordFailures(user.getId());
         AccountStatus previous = user.getStatus();
         user.setStatus(AccountStatus.FROZEN);
         this.updateOne(user);

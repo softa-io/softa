@@ -23,6 +23,8 @@ public enum SecurityAction {
     LOGIN_MOBILE_CHANGED("LoginMobileChanged"),
     PASSWORD_CHANGED("PasswordChanged"),
     PASSWORD_RESET("PasswordReset"),
+    /** An administrator set an initial password for the account. */
+    INITIAL_PASSWORD_SET("InitialPasswordSet"),
     JOIN_BLOCKED("JoinBlocked"),
     /** A dormant person's login mobile was taken back so someone else could use the number. */
     DORMANT_MOBILE_RELEASED("DormantMobileReleased"),
