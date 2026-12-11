@@ -19,7 +19,8 @@ public class PlatformTenantProperties {
 
     private String name = "Platform";
 
-    private String code = "platform";
+    /** The platform tenant's code, in the shape every tenant code has (see {@code TenantCodes}). */
+    private String code = "PLATFORM";
 
     /** ISO 3166-1 alpha-2 country code, e.g. {@code SG}. Required to create the platform tenant. */
     private String defaultCountry;

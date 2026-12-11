@@ -20,6 +20,7 @@ import io.softa.framework.orm.meta.ModelManager;
 import io.softa.starter.tenant.config.PlatformTenantProperties;
 import io.softa.starter.tenant.entity.TenantInfo;
 import io.softa.starter.tenant.enums.TenantStatus;
+import io.softa.starter.tenant.util.TenantCodes;
 
 import static io.softa.framework.base.constant.BaseConstant.PLATFORM_TENANT_ID;
 import static io.softa.framework.orm.constant.ModelConstant.CREATED_BY;
@@ -112,6 +113,16 @@ public class PlatformTenantCreator {
         return true;
     }
 
+    /** The configured code in its stored form, held to the shape every tenant code has. */
+    private String platformCode() {
+        String code = TenantCodes.normalize(require(properties.getCode(), "softa.tenant.platform.code"));
+        if (!TenantCodes.isWellFormed(code)) {
+            throw new IllegalStateException("softa.tenant.platform.code '" + properties.getCode()
+                    + "' is not a tenant code: 3 to 20 letters and digits.");
+        }
+        return code;
+    }
+
     /** The row to insert, keyed by field name in {@link #INSERTED_FIELDS} order. */
     Map<String, Object> row() {
         String country = require(properties.getDefaultCountry(), "softa.tenant.platform.default-country")
@@ -140,7 +151,7 @@ public class PlatformTenantCreator {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put(ID, PLATFORM_TENANT_ID);
         row.put(NAME, properties.getName());
-        row.put(CODE, properties.getCode());
+        row.put(CODE, platformCode());
         row.put(STATUS, TenantStatus.ACTIVE.getStatus());
         row.put(ACTIVATED_TIME, now);
         row.put(DEFAULT_LANGUAGE, language == null ? null : language.getCode());

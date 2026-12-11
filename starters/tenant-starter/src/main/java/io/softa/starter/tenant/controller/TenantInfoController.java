@@ -1,6 +1,7 @@
 package io.softa.starter.tenant.controller;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -50,6 +51,7 @@ public class TenantInfoController {
     private static final String VERSION_FIELD = "subscriptionId";
     /** The subscription's period relation — the one part of that nested object this endpoint accepts. */
     private static final String PERIODS_FIELD = "periods";
+    private static final String CODE_FIELD = "code";
 
     private final TenantProvisioningService provisioningService;
     private final TenantInfoServiceImpl tenantInfoService;
@@ -119,6 +121,7 @@ public class TenantInfoController {
         Assert.notNull(row.get("id"), "`id` cannot be null or missing when updating data!");
         Object tenantId = row.get("id");
         IdUtils.formatMapId(MODEL, row);
+        storeCodeUpperCase(row);
         boolean ok = modelService.updateOne(MODEL, row);
         // After the tenant update: a timezone change in the same submit decides what "today" means for a
         // period recorded without a start date.
@@ -135,6 +138,7 @@ public class TenantInfoController {
         Assert.notNull(row.get("id"), "`id` cannot be null or missing when updating data!");
         Object tenantId = row.get("id");
         IdUtils.formatMapId(MODEL, row);
+        storeCodeUpperCase(row);
         Map<String, Object> result = modelService.updateOneAndFetch(MODEL, row, ConvertType.REFERENCE);
         applyPeriodPatch(tenantId, request.periodPatch());
         return ApiResponse.success(result);
@@ -178,6 +182,16 @@ public class TenantInfoController {
         /** The periods patch, or null when the payload carried no subscription / no periods. */
         public SubscriptionPeriodPatch periodPatch() {
             return subscriptionId == null ? null : subscriptionId.getPeriods();
+        }
+    }
+
+    /**
+     * A code is stored in one case whatever case it was typed in, so that typing it at sign-in finds it.
+     * Its shape is the field's own constraint, checked by the update itself.
+     */
+    private static void storeCodeUpperCase(Map<String, Object> row) {
+        if (row.get(CODE_FIELD) instanceof String code) {
+            row.put(CODE_FIELD, code.trim().toUpperCase(Locale.ROOT));
         }
     }
 

@@ -10,6 +10,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.constant.RedisConstant;
 import io.softa.framework.base.exception.IllegalArgumentException;
+import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.starter.tenant.entity.TenantInfo;
 import io.softa.starter.tenant.enums.TenantStatus;
@@ -46,6 +47,31 @@ class TenantInfoServiceImplTest {
         assertFalse(svc.isTenantActive(2L), "SUSPENDED tenant is not active");
         assertFalse(svc.isTenantActive(3L), "missing tenant is not active");
         assertFalse(svc.isTenantActive(null), "null tenantId is not active");
+    }
+
+    @Test
+    void findTenantIdByCode_matchesTheCodeAsTyped_spacesAndCaseAside() {
+        TenantInfoServiceImpl svc = Mockito.spy(new TenantInfoServiceImpl());
+        TenantInfo acme = tenant(TenantStatus.SUSPENDED);
+        acme.setId(42L);
+        org.mockito.ArgumentCaptor<Filters> filters = org.mockito.ArgumentCaptor.forClass(Filters.class);
+        doReturn(Optional.of(acme)).when(svc).searchOne(filters.capture());
+
+        assertEquals(42L, svc.findTenantIdByCode("  acme01 "), "found whatever the tenant's status");
+        assertTrue(filters.getValue().toString().contains("ACME01"), filters.getValue().toString());
+    }
+
+    @Test
+    void findTenantIdByCode_nullForNoSuchCode_andNothingIsReadForWhatIsNotACode() {
+        TenantInfoServiceImpl svc = Mockito.spy(new TenantInfoServiceImpl());
+        doReturn(Optional.empty()).when(svc).searchOne(any(Filters.class));
+
+        assertNull(svc.findTenantIdByCode("NOBODY"));
+        assertNull(svc.findTenantIdByCode(null));
+        assertNull(svc.findTenantIdByCode("  "));
+        assertNull(svc.findTenantIdByCode("acme-corp"));
+        assertNull(svc.findTenantIdByCode("ab"));
+        verify(svc, Mockito.times(1)).searchOne(any(Filters.class));
     }
 
     @Test

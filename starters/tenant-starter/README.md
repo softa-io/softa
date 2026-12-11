@@ -50,6 +50,16 @@ Under `io.softa.starter.tenant.entity`:
 | `ServiceRecord` | Service execution records |
 | `PaymentRecord` | Payments (`paymentMethod`, `paymentStatus`, amounts) |
 
+**Tenant code.** `TenantInfo.code` is what people type to name their tenant — the first field of a password
+sign-in (tenant code, user name, password) — so it has one shape: **3 to 20 letters and digits, stored upper
+case**, unique across tenants (`TenantCodes`). `POST /TenantInfo/createOne` and the shadowed update endpoints
+upper-case what was typed; a code with punctuation, or too short or too long, is refused rather than
+reshaped. A caller that sends no code gets one made from the letters and digits of the name, and is asked for
+a code when that gives fewer than three characters. `TenantInfoService.findTenantIdByCode` resolves a typed
+code (spaces and case aside) to the tenant id, whatever the tenant's status. Tenants created before this rule
+keep whatever code they have until it is edited: bring them into shape with a data update before relying on
+sign-in by code.
+
 ## Entitlement (versioning / 版本计费)
 
 A tenant's entitled module set is resolved from its 1:1 `TenantSubscription`, never the nav tree — so
@@ -196,7 +206,7 @@ softa:
     platform:
       default-country: SG          # required, no default; ISO 3166-1 alpha-2 — which country is the application's call
       default-timezone: UTC+08:00  # required
-      default-language: en-US      # optional; name / code default to Platform / platform
+      default-language: en-US      # optional; name / code default to Platform / PLATFORM
 ```
 
 The row is written through JDBC rather than the model layer, because its id is fixed and `IdProcessor`
