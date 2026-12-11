@@ -1239,23 +1239,6 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     }
 
     @Override
-    public boolean mustSetMyPassword() {
-        Long userId = ContextHolder.getContext().getUserId();
-        if (userId == null) {
-            // No session, nothing owed — the caller is not the person this could apply to.
-            return false;
-        }
-        // Delegated rather than decided here. This used to be its own blank-password test, which is
-        // how a consultant still met the set-password wall after logging in: the login response said
-        // no and this said yes, and the login page ORs the two. Whether somebody must set a password
-        // has one answer, and LoginService owns it — a consultant is exempt, a person with
-        // no credentials row at all is not forced into a screen the set-password call would refuse.
-        return credentialService.findByAccount(userId)
-                .map(credential -> Boolean.TRUE.equals(credential.getInitialPassword()))
-                .orElse(false);
-    }
-
-    @Override
     public boolean canSetMyFirstPassword() {
         Long userId = ContextHolder.getContext().getUserId();
         if (userId == null) {

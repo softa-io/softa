@@ -535,7 +535,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         }
         Proof proof = new Proof(LoginMethod.PASSWORD, null);
         if (Boolean.TRUE.equals(credential.getInitialPassword())) {
-            return AuthenticationResult.passwordChangePending(option, this.issueAccountToken(account.getId()), proof);
+            // The name goes with it: the password was right, so this is the account's holder.
+            return AuthenticationResult.passwordChangePending(option, account.getNickname(),
+                    this.issueAccountToken(account.getId()), proof);
         }
         return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()), proof);
     }

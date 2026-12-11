@@ -175,11 +175,14 @@ class PasswordLoginTest {
     @Test
     void anAdministratorSetPassword_mustBeReplacedBeforeTheAccountIsEntered() {
         adasPassword.setInitialPassword(true);
+        ada.setNickname("Ada Lovelace");
 
         AuthenticationResult pending = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd");
 
         assertThat(pending.isResolved()).isFalse();
         assertThat(pending.mustSetPassword()).isTrue();
+        // The page that asks for the new password greets its holder by name.
+        assertThat(pending.accountName()).isEqualTo("Ada Lovelace");
         assertThat(pending.authToken()).isNotBlank();
         // The token opens nothing until the password is replaced.
         assertThat(catchThrowableOfType(BusinessException.class,

@@ -21,13 +21,15 @@ import io.softa.starter.user.enums.LoginMethod;
  * @param autoEnterAccountId the account the client should enter without asking
  * @param noEnterableReason why {@code tenants} is empty
  * @param prefill           what the login page should have filled in after a join
+ * @param accountName       the account's name, for the page that asks for the new password; only
+ *                          with {@code mustSetPassword}
  * @param proof             how this sign-in was proven; kept on the session it opens, never sent
  */
 public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenants,
                                    boolean mustSetPassword, String authToken, boolean signInRequired,
                                    String sessionToken, Long autoEnterAccountId,
                                    NoEnterableReason noEnterableReason, JoinPrefill prefill,
-                                   @JsonIgnore Proof proof) {
+                                   String accountName, @JsonIgnore Proof proof) {
 
     /** Why a signed-in person has no account to enter. */
     public enum NoEnterableReason {
@@ -61,35 +63,35 @@ public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenant
 
     public static AuthenticationResult resolved(UserInfo userInfo, Proof proof) {
         return new AuthenticationResult(userInfo, List.of(), false, null, false,
-                null, userInfo == null ? null : userInfo.getUserId(), null, null, proof);
+                null, userInfo == null ? null : userInfo.getUserId(), null, null, null, proof);
     }
 
     public static AuthenticationResult choicePending(List<AccountOption> tenants, String authToken,
                                                      NoEnterableReason noEnterableReason, Proof proof) {
         return new AuthenticationResult(null, List.copyOf(tenants), false, authToken, false,
-                null, null, noEnterableReason, null, proof);
+                null, null, noEnterableReason, null, null, proof);
     }
 
     /** The password was right but is an administrator's: it is replaced before the account is entered. */
-    public static AuthenticationResult passwordChangePending(AccountOption account, String authToken,
-                                                             Proof proof) {
+    public static AuthenticationResult passwordChangePending(AccountOption account, String accountName,
+                                                             String authToken, Proof proof) {
         return new AuthenticationResult(null, List.of(account), true, authToken, false,
-                null, account.accountId(), null, null, proof);
+                null, account.accountId(), null, null, accountName, proof);
     }
 
     public AuthenticationResult withSessionToken(String token) {
         return new AuthenticationResult(userInfo, tenants, mustSetPassword, authToken, signInRequired,
-                token, autoEnterAccountId, noEnterableReason, prefill, proof);
+                token, autoEnterAccountId, noEnterableReason, prefill, accountName, proof);
     }
 
     public AuthenticationResult withPrefill(JoinPrefill joinPrefill) {
         return new AuthenticationResult(userInfo, tenants, mustSetPassword, authToken, signInRequired,
-                sessionToken, autoEnterAccountId, noEnterableReason, joinPrefill, proof);
+                sessionToken, autoEnterAccountId, noEnterableReason, joinPrefill, accountName, proof);
     }
 
     /** Nothing was signed in: the client goes to its login page. */
     public static AuthenticationResult requireSignIn() {
-        return new AuthenticationResult(null, List.of(), false, null, true, null, null, null, null, null);
+        return new AuthenticationResult(null, List.of(), false, null, true, null, null, null, null, null, null);
     }
 
     @JsonProperty("resolved")

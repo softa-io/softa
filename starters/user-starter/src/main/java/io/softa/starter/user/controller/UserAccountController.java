@@ -1049,12 +1049,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "Whether the logged-in person still owes a first password")
-    @GetMapping("/mustSetMyPassword")
-    public ApiResponse<Boolean> mustSetMyPassword() {
-        return ApiResponse.success(service.mustSetMyPassword());
-    }
-
     @Operation(summary = "Whether the logged-in person could still set a first password")
     @GetMapping("/canSetMyFirstPassword")
     public ApiResponse<Boolean> canSetMyFirstPassword() {
