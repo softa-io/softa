@@ -72,6 +72,12 @@ public class RelationLookupResolver {
      */
     @Autowired(required = false)
     private CompanyCountryResolver companyCountryResolver;
+    /**
+     * Optional: rewrites the cells of the related models an application widens the matching of; see
+     * {@link RelationLookupValueAdapter}. Absent, every to-one lookup matches exactly as typed.
+     */
+    @Autowired(required = false)
+    private List<RelationLookupValueAdapter> valueAdapters;
 
     /**
      * Describes a group of dotted-path lookup fields sharing the same root FK field.
@@ -516,6 +522,9 @@ public class RelationLookupResolver {
             handleEmptyAndCleanup(rows, group);
             return;
         }
+        RelationLookupValueAdapter adapter = adapterFor(group);
+        Map<Map<String, Object>, List<Object>> typedKeys = adapter == null ? Map.of()
+                : canonicalize(rows, group, adapter, distinctKeys);
 
         // Step 2: Batch query related model to get businessKey -> id mapping, per row country when the
         // target is partitioned by country (see the class comment).
@@ -560,11 +569,57 @@ public class RelationLookupResolver {
                 } else if (outsideGrant.contains(keyValues)) {
                     markFailure(row, buildOutsideGrantMessage(subject, keyValues), skipException);
                 } else {
-                    markFailure(row, buildNotFoundMessage(subject, group, keyValues), skipException);
+                    List<Object> typed = typedKeys.getOrDefault(row, keyValues);
+                    String message = adapter == null ? null : adapter.notFoundMessage(subject, typed);
+                    markFailure(row, message != null ? message : buildNotFoundMessage(subject, group, typed), skipException);
                 }
             }
             removeDottedPaths(row, group);
         }
+    }
+
+    /** The first adapter that widens the matching of this group's related model, or null. */
+    private RelationLookupValueAdapter adapterFor(LookupGroup group) {
+        if (valueAdapters == null) {
+            return null;
+        }
+        for (RelationLookupValueAdapter adapter : valueAdapters) {
+            if (adapter.supports(group.relatedModel(), group.lookupFields())) {
+                return adapter;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Writes the adapter's stored values over the cells it can map, before the lookup reads them.
+     *
+     * @return each rewritten row's tuple as typed, so a miss is still reported in the file's own words
+     */
+    private Map<Map<String, Object>, List<Object>> canonicalize(List<Map<String, Object>> rows, LookupGroup group,
+                                                              RelationLookupValueAdapter adapter,
+                                                              Set<List<Object>> distinctKeys) {
+        Map<List<Object>, List<Object>> canonical = adapter.canonicalKeys(group.relatedModel(), group.lookupFields(),
+                Collections.unmodifiableSet(distinctKeys));
+        Map<Map<String, Object>, List<Object>> typedKeys = new IdentityHashMap<>();
+        if (canonical == null || canonical.isEmpty()) {
+            return typedKeys;
+        }
+        for (Map<String, Object> row : rows) {
+            if (row.containsKey(FileConstant.FAILED_REASON)) {
+                continue;
+            }
+            List<Object> keyValues = extractKeyValues(row, group);
+            List<Object> mapped = keyValues == null ? null : canonical.get(keyValues);
+            if (mapped == null || mapped.size() != group.dottedPaths().size()) {
+                continue;
+            }
+            typedKeys.put(row, keyValues);
+            for (int i = 0; i < group.dottedPaths().size(); i++) {
+                row.put(group.dottedPaths().get(i), mapped.get(i));
+            }
+        }
+        return typedKeys;
     }
 
     /**

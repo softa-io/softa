@@ -1002,6 +1002,82 @@ class RelationLookupResolverTest {
         verify(models, Mockito.never()).searchList(any(), any());
     }
 
+    /** An adapter that knows a group by its number as well as its name, in any case; and refuses "Retired". */
+    private static RelationLookupValueAdapter groupAdapter() {
+        return new RelationLookupValueAdapter() {
+            @Override
+            public boolean supports(String relatedModel, List<String> lookupFields) {
+                return "Group".equals(relatedModel) && List.of("name").equals(lookupFields);
+            }
+
+            @Override
+            public Map<List<Object>, List<Object>> canonicalKeys(String relatedModel, List<String> lookupFields,
+                                                                 Collection<List<Object>> keys) {
+                Map<List<Object>, List<Object>> out = new HashMap<>();
+                for (List<Object> key : keys) {
+                    String typed = String.valueOf(key.getFirst()).toLowerCase(Locale.ROOT);
+                    if (typed.equals("2") || typed.equals("professionals")) {
+                        out.put(key, List.of("Professionals"));
+                    }
+                }
+                return out;
+            }
+
+            @Override
+            public String notFoundMessage(String subject, List<Object> keyValues) {
+                return subject + " not found.";
+            }
+        };
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAdapterRewritesTheCellsItCanMapBeforeTheLookup() {
+        RelationLookupResolver resolver = createResolver();
+        ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(groupAdapter()));
+        var group = new RelationLookupResolver.LookupGroup(
+                "groupId", "Group", List.of("name"), List.of("groupId.name"), true, false, false, null);
+        Map<String, Object> byNumber = new LinkedHashMap<>(Map.of("groupId.name", " 2 "));
+        Map<String, Object> byCase = new LinkedHashMap<>(Map.of("groupId.name", "PROFESSIONALS"));
+        Map<String, Object> unknown = new LinkedHashMap<>(Map.of("groupId.name", "Retired"));
+
+        ModelService<String> typedService = (ModelService<String>) getModelService(resolver);
+        ArgumentCaptor<Collection<List<Object>>> asked = ArgumentCaptor.forClass(Collection.class);
+        when(typedService.getIdsByBusinessKeys(eq("Group"), eq(List.of("name")), asked.capture(), any()))
+                .thenReturn(Map.of(List.of("Professionals"), "G2"));
+
+        resolver.resolveRows(new ArrayList<>(List.of(byNumber, byCase, unknown)), List.of(group), true);
+
+        assertEquals("G2", byNumber.get("groupId"));
+        assertEquals("G2", byCase.get("groupId"));
+        assertNull(byNumber.get(FileConstant.FAILED_REASON));
+        // Only stored values and the unmapped spelling reach the lookup.
+        assertTrue(asked.getAllValues().stream().flatMap(Collection::stream)
+                .allMatch(key -> key.equals(List.of("Professionals")) || key.equals(List.of("Retired"))));
+        // A spelling the adapter leaves alone fails, in the adapter's words.
+        assertEquals("Group not found.", unknown.get(FileConstant.FAILED_REASON));
+        assertFalse(unknown.containsKey("groupId"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAdapterForAnotherModelLeavesTheLookupAsItWas() {
+        RelationLookupResolver resolver = createResolver();
+        ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(groupAdapter()));
+        var group = new RelationLookupResolver.LookupGroup(
+                "deptId", "Department", List.of("code"), List.of("deptId.code"), true, false, false, null);
+        Map<String, Object> row = new LinkedHashMap<>(Map.of("deptId.code", "d001"));
+
+        ModelService<Long> typedService = (ModelService<Long>) getModelService(resolver);
+        when(typedService.getIdsByBusinessKeys(eq("Department"), eq(List.of("code")), anyCollection(), any()))
+                .thenReturn(Map.of(List.of("D001"), 100L));
+
+        resolver.resolveRows(new ArrayList<>(List.of(row)), List.of(group), true);
+
+        assertFalse(row.containsKey("deptId"));
+        assertTrue(String.valueOf(row.get(FileConstant.FAILED_REASON)).contains("not found: d001"));
+    }
+
     private RelationLookupResolver createResolver() {
         RelationLookupResolver resolver = new RelationLookupResolver();
         ReflectionTestUtils.setField(resolver, "modelService", mock(ModelService.class));
