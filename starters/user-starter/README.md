@@ -198,6 +198,31 @@ app is not invited, or is frozen.
   code sent or none to match — changes nothing and can be repeated without end, so it is
   kept once, for the platform, never multiplied into every company's history.
 
+### Administrator accounts
+
+An account holding the Tenant Admin role, and every account of the platform tenant, signs in with a
+verification code only (`AdministratorAccounts`): password sign-in is refused
+(`PASSWORD_LOGIN_NOT_ALLOWED`), it is given no initial password, and forgot-password does nothing
+for it. Decided by the role held when asked — granting the role deletes no password, and taking it
+back makes the old one work again. The platform's first super-administrator keeps the password the
+bootstrap sets, for the day mail and SMS are what is broken.
+
+Codes being the only way in, three rules keep such an account reachable and its codes its own:
+
+- **The role needs somewhere to send a code.** Granting Tenant Admin to an account with no mobile
+  and no email is refused, and so is clearing the last of the two on an account that holds the role
+  (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and `UserAccount`, so the
+  role wizard, a bulk grant, a dynamic role rule, an import and the account form are all covered).
+  Closing an account is not that: off-boarding moves both aside and takes the roles with them.
+- **Only an administrator moves an administrator's codes.** Reset User (`resetWorkContacts`) and
+  Unbind & Re-invite on an account holding Tenant Admin are refused unless the caller holds Tenant
+  Admin too, or is the platform's super-administrator — whatever the caller's permissions say
+  (`AdministratorAccounts.requireAdministratorFor`). Both take the new mobile from the employee
+  record, which HR edits; without this, HR writes their own number there, resets the administrator,
+  and signs in as them with a code.
+- An application that clears an account's email from its own records (`syncEnterpriseEmail`) meets
+  the first rule too: the write is refused with the validator's sentence.
+
 ## REST API
 
 **There is no self-registration.** An account is created by an administrator and
@@ -211,7 +236,7 @@ then choose which membership to enter.
 | `loginByPassword` | Identifier + password → authenticated, not yet in a tenant |
 | `sendEmailCode` / `loginByEmailCode` | Email verification-code login |
 | `sendMobileCode` / `loginByMobileCode` | Mobile verification-code login |
-| `loginByApple` / `loginByOAuth` | Social login (Apple; Google / TikTok / X / LinkedIn) |
+| `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): enters the one account the identity is linked to; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
 | `listTenants` / `selectTenant` | The company step — spends the single-use pre-auth token for a session |
 | `myTenants` / `switchTenant` | The same choice from inside a session |
 | `leaveTenant` | Drop this tenant's session and return to the company step, **still authenticated** — what the client calls on a 414 instead of signing the person out |
@@ -505,7 +530,8 @@ Inject the service interfaces:
   availability), `grantStands(accountId)` (the grant alone), `save(form)`, `setActive(...)`,
   `applyAuthorizations(...)`, `adoptMobile` / `adoptEmail` (a consultant account's own change,
   taken onto the profile and the consultant's other accounts).
-- `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`.
+- `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`: the `UserInfo` of the
+  account the verified identity is linked to. The caller opens the session.
 
 Listen for `LoginMobileChangedEvent(tenantId, accountId, mobile)` and
 `LoginEmailChangedEvent(tenantId, accountId, email)` to keep the application's own copies of an
@@ -535,7 +561,21 @@ social-oauth:
   tiktok:   { enable: true,  client-id: ..., client-secret: ... }
   x:        { enable: true,  client-id: ..., client-secret: ... }
   linkedin: { enable: false, client-id: ..., client-secret: ... }
+  auto-register: false
 ```
+
+A third-party identity is linked to **one account** (`UserAuthProvider`), so signing in through it
+enters that account and no other. The session carries no proven mobile or email: moving to another
+tenant from it asks for a verification code first (`/login/sendSwitchCode`), as after a password
+sign-in. An identity linked to no account is refused with `SOCIAL_NOT_LINKED`.
+
+`auto-register` (off by default) makes an account for an unlinked identity instead — Active, with a
+generated user name (`google_<name>`), no mobile, no email and no password — and links it. It does so
+only where multi-tenancy is off: in a multi-tenant deployment nothing says which tenant the account
+would belong to, and the sign-in is refused whatever the switch says.
+
+**Upgrade (4.0.0).** Before, a first sign-in through a third party always made an account where
+multi-tenancy was off. A deployment that relies on that sets `social-oauth.auto-register: true`.
 
 ### Sign-in protection
 

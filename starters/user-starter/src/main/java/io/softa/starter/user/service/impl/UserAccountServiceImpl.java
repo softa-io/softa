@@ -39,10 +39,8 @@ import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.UserAccountDTO;
-import io.softa.starter.user.dto.UserProfileDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserProfile;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginEvent;
@@ -79,9 +77,6 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     private static final String ARCHIVE_PROFILE_FIELD = "employeeProfileId";
     private static final String ARCHIVE_PROFILE_MODEL = "EmployeeProfile";
     private static final String ARCHIVE_PERSONAL_MOBILE_FIELD = "personalPhone";
-
-    @Autowired
-    private UserProfileService profileService;
 
     @Autowired
     @Lazy
@@ -331,40 +326,24 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         userAccount.setMobile(workContact(accountInfo.getMobile()));
         userAccount.setUsername(accountInfo.getUsername());
         userAccount.setNickname(accountInfo.getNickname());
+        userAccount.setPhotoId(accountInfo.getPhotoId());
         userAccount.setStatus(AccountStatus.ACTIVE);
         // tenant_id is stamped by the framework on insert (UserAccount is multiTenant); a manual
         // set here would write null under the anonymous/cross-tenant context of self-registration.
         return userAccount;
     }
 
-    /**
-     * Register new user
-     * Create user account and user profile, return UserInfo
-     *
-     * @param accountInfo User account information
-     * @param profileInfo User profile information
-     * @return UserInfo
-     */
-    // @SkipPermissionCheck: provisioning writes rows this call mints — the account, and through
-    // registerUserProfile the person and their credentials. Row scope has no answer for ids that do
-    // not exist yet, and fails closed on the anchorless ones. See registerUserProfile for the full
-    // argument; the waiver covers provisioning only, never the business entity that asked for it.
+    // @SkipPermissionCheck: provisioning writes a row this call makes. Row scope has no answer for
+    // an id that does not exist yet, and fails closed on the anchorless ones; the waiver covers
+    // provisioning only, never the business entity that asked for it.
     @SkipPermissionCheck
     @Override
     @Transactional
-    public UserInfo registerNewUser(@NotNull UserAccountDTO accountInfo, @NotNull UserProfileDTO profileInfo) {
+    public UserInfo registerNewUser(@NotNull UserAccountDTO accountInfo) {
         assertSelfRegistrationAllowed();
         Assert.notBlank(accountInfo.getUsername(), "Username cannot be blank");
-        try {
-            // Create user account
-            UserAccount userAccount = this.buildUserAccount(accountInfo);
-            Long userId = this.createOne(userAccount);
-
-            // Create user profile and return UserInfo
-            return profileService.registerUserProfile(userId, profileInfo);
-        } catch (Exception e) {
-            throw new BusinessException("User registration failed: {0}", e.getMessage(), e);
-        }
+        Long userId = this.createOne(this.buildUserAccount(accountInfo));
+        return accountInfoService.getUserInfo(userId);
     }
 
     /**
@@ -694,6 +673,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         if (!JOINED_STATUSES.contains(account.getStatus())) {
             throw new BusinessException("Only an account the employee has joined can be reset.");
         }
+        administrators.requireAdministratorFor(account, "reset");
         // Read from the employee record, never from the caller: the value cannot be whatever a
         // client chose to post, and it is the record HR has just corrected.
         String newMobile = LoginIdentifiers.normalize(this.archivePersonalMobile(userId));

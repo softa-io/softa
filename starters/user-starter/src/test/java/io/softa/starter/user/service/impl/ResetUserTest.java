@@ -28,6 +28,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -82,6 +84,22 @@ class ResetUserTest {
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         verify(credentials(), never()).clearPassword(any());
         verify(credentials(), never()).setPassword(any(), any());
+    }
+
+    @Test
+    void anAdministratorsAccount_isResetOnlyByAnAdministrator_andARefusalChangesNothing() {
+        AdministratorAccounts administrators =
+                (AdministratorAccounts) ReflectionTestUtils.getField(accountService, "administrators");
+        doThrow(new BusinessException("Only a tenant administrator can reset a tenant administrator's account."))
+                .when(administrators).requireAdministratorFor(account, "reset");
+
+        assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified by passport"))
+                .hasMessageContaining("Only a tenant administrator");
+
+        // Not the mobile HR put on the record, no session ended, nobody told.
+        assertThat(account.getMobile()).isEqualTo(OLD);
+        verify(sessions(), never()).revokeAccount(any(), any());
+        verifyNoInteractions(messageService);
     }
 
     @Test

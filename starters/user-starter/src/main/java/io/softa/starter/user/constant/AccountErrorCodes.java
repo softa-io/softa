@@ -62,6 +62,8 @@ public final class AccountErrorCodes {
     public static final String MOBILE_NOT_SET = "MOBILE_NOT_SET";
     /** The account has no email, so no code can be sent to it. */
     public static final String EMAIL_NOT_SET = "EMAIL_NOT_SET";
+    /** A third party vouched for somebody no account here is linked to. */
+    public static final String SOCIAL_NOT_LINKED = "SOCIAL_NOT_LINKED";
     /** A consultant tried to sign in on the APP; consultant accounts sign in on the web only. */
     public static final String CONSULTANT_APP_UNSUPPORTED = "CONSULTANT_APP_UNSUPPORTED";
     /** A platform account tried to sign in on the APP; platform accounts sign in on the web only. */

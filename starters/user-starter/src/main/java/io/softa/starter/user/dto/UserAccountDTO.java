@@ -23,13 +23,17 @@ public class UserAccountDTO {
     @Schema(description = "Nickname")
     private String nickname;
 
+    @Schema(description = "Photo file ID")
+    private Long photoId;
+
     /**
      * Create social account registration DTO
      */
-    public static UserAccountDTO forSocialRegistration(String username, String nickname) {
+    public static UserAccountDTO forSocialRegistration(String username, String nickname, Long photoId) {
         UserAccountDTO dto = new UserAccountDTO();
         dto.setUsername(username);
         dto.setNickname(nickname);
+        dto.setPhotoId(photoId);
         return dto;
     }
 

@@ -9,7 +9,6 @@ import jakarta.validation.constraints.NotNull;
 import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.orm.service.EntityService;
 import io.softa.starter.user.dto.UserAccountDTO;
-import io.softa.starter.user.dto.UserProfileDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.dto.InitialPasswordResult;
@@ -95,13 +94,14 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     Optional<UserAccount> getUserByMobile(String mobile);
 
     /**
-     * Register a new user
+     * Make an account for somebody who registers themselves — today, a first sign-in through a
+     * third party where {@code social-oauth.auto-register} is on. Active at once, with a user name
+     * and no password. Refused in a multi-tenant deployment: nothing says which tenant the account
+     * would belong to, and accounts there are created or invited by an administrator.
      *
-     * @param accountInfo User account information
-     * @param profileInfo User profile information
-     * @return UserInfo
+     * @return the new account's user info
      */
-    UserInfo registerNewUser(@NotNull UserAccountDTO accountInfo, @NotNull UserProfileDTO profileInfo);
+    UserInfo registerNewUser(@NotNull UserAccountDTO accountInfo);
 
     /**
      * Create an account in the current tenant for somebody it is taking on: Pending, with no

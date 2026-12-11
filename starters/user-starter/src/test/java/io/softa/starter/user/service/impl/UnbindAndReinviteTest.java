@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -98,6 +99,23 @@ class UnbindAndReinviteTest {
         invitation.setMobile(mobile);
         invitation.setCreatedTime(LocalDateTime.now().minusMinutes(minutesAgo));
         return invitation;
+    }
+
+    @Test
+    void anAdministratorsAccount_isUnboundOnlyByAnAdministrator_andARefusalChangesNothing() {
+        UserAccount account = given(AccountStatus.ACTIVE);
+        AdministratorAccounts administrators =
+                (AdministratorAccounts) ReflectionTestUtils.getField(invitationService, "administrators");
+        doThrow(new BusinessException(
+                "Only a tenant administrator can unbind and re-invite a tenant administrator's account."))
+                .when(administrators).requireAdministratorFor(account, "unbind and re-invite");
+
+        assertThatThrownBy(() -> invitationService.unbindAndReinvite(ACCOUNT, "Wrong person joined", OPERATOR))
+                .hasMessageContaining("Only a tenant administrator");
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
+        verify(invitationService, never()).createOne(any(UserInvitation.class));
     }
 
     @Test
