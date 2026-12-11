@@ -2,6 +2,8 @@ package io.softa.starter.user.service;
 
 import java.util.Map;
 
+import org.springframework.web.multipart.MultipartFile;
+
 import io.softa.framework.base.context.UserInfo;
 import io.softa.starter.user.dto.MyProfileDTO;
 
@@ -33,4 +35,15 @@ public interface AccountInfoService {
 
     /** Save the part of the profile the person may change. */
     void saveMyProfile(MyProfileDTO profile);
+
+    /**
+     * Replace the signed-in account's photo with an uploaded picture.
+     *
+     * <p>The general upload ({@code /file/uploadFileToField}) asks for UPDATE on the account model,
+     * which an ordinary employee does not hold; this one needs no grant because it can only ever
+     * reach the caller's own row.
+     *
+     * @param file a JPG, PNG, WEBP or BMP picture
+     */
+    void changeMyPhoto(MultipartFile file);
 }

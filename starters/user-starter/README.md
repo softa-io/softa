@@ -300,6 +300,11 @@ link cannot (seven days at most), and signing one for 90 days made every sign-in
 with a photo fail once the entry was rebuilt. Entries cached before `photoId` existed carry a dead
 `photoUrl` and no `photoId`: delete the `user-info:*` keys once after upgrading.
 
+The holder changes the photo with `POST /me/photo` (multipart `file`; JPG, PNG, WEBP or BMP): the
+picture is stored against the account's own row and saved on it in one call. The general upload
+(`/file/uploadFileToField`) asks for UPDATE on `UserAccount`, which an ordinary employee does not
+hold, so it cannot serve here. `POST /me/profile` with `photoId: null` takes the photo away.
+
 Two consequences of caching `tenantName`:
 
 - Entries cached before `tenantName` existed carry none. Delete the `user-info:*` keys once after
@@ -582,7 +587,7 @@ minimum version (an older APP sends no tenant code with a password), and tell ea
 
 What clients change: `loginByPassword` takes `tenantCode` + `username` + `password`;
 `forgetPassword`, `checkResetCode` and `resetPasswordByCode` take `tenantCode`; `UserInfo` has no
-`profileId`; `/UserProfile/*` is gone (`/me/userInfo`, `/me/profile`); `/login/setJoinPassword` is
+`profileId`; `/UserProfile/*` is gone (`/me/userInfo`, `/me/profile`, `/me/photo`); `/login/setJoinPassword` is
 gone (joining asks for no password); a session opened with a password or through a third party
 proves a code before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).
 

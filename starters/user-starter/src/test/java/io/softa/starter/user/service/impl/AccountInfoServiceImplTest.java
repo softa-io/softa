@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.constant.RedisConstant;
@@ -13,7 +14,9 @@ import io.softa.framework.base.enums.Timezone;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.dto.FileInfo;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.framework.orm.service.FileService;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.starter.user.dto.MyProfileDTO;
@@ -22,6 +25,7 @@ import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserAccountService;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -46,6 +50,7 @@ class AccountInfoServiceImplTest {
     private final TenantInfoService tenants = mock(TenantInfoService.class);
     @SuppressWarnings("unchecked")
     private final ModelService<Long> modelService = mock(ModelService.class);
+    private final FileService fileService = mock(FileService.class);
     private final AccountInfoServiceImpl service = new AccountInfoServiceImpl();
     private final UserAccount account = new UserAccount();
     private final SystemConfig previousConfig = SystemConfig.env;
@@ -64,6 +69,7 @@ class AccountInfoServiceImplTest {
         ReflectionTestUtils.setField(service, "accountService", accountService);
         ReflectionTestUtils.setField(service, "tenantInfoService", tenants);
         ReflectionTestUtils.setField(service, "modelService", modelService);
+        ReflectionTestUtils.setField(service, "fileService", fileService);
         account.setId(ACCOUNT);
         account.setTenantId(1L);
         account.setNickname("Ada L");
@@ -162,4 +168,47 @@ class AccountInfoServiceImplTest {
                 .containsEntry("id", ACCOUNT).containsEntry("photoId", null).containsEntry("language", Language.EN_US);
         verify(cache).clear(RedisConstant.USER_INFO + ACCOUNT);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void changingMyPhoto_storesThePictureOnMyOwnRow_whateverMyRolesGrant() {
+        MockMultipartFile picture = new MockMultipartFile("file", "me.png", "image/png", PNG_BYTES);
+        FileInfo stored = new FileInfo();
+        stored.setFileId(77L);
+        when(fileService.uploadFile(eq("UserAccount"), eq(ACCOUNT), eq("photoId"), any())).thenReturn(stored);
+        when(modelService.updateOne(anyString(), any(Map.class))).thenAnswer(inv -> {
+            assertThat(ContextHolder.getContext().isSkipPermissionCheck()).isTrue();
+            return true;
+        });
+
+        signedIn(() -> {
+            service.changeMyPhoto(picture);
+            return null;
+        });
+
+        ArgumentCaptor<Map<String, Object>> row = ArgumentCaptor.forClass(Map.class);
+        verify(modelService).updateOne(eq("UserAccount"), row.capture());
+        // The photo and nothing else: language and timezone are not this call's to clear.
+        assertThat(row.getValue()).containsOnlyKeys("id", "photoId")
+                .containsEntry("id", ACCOUNT).containsEntry("photoId", 77L);
+        verify(cache).clear(RedisConstant.USER_INFO + ACCOUNT);
+    }
+
+    @Test
+    void changingMyPhoto_refusesAFileThatIsNotAPicture_beforeAnythingIsStored() {
+        MockMultipartFile document = new MockMultipartFile("file", "cv.pdf", "application/pdf",
+                "%PDF-1.4\n%%EOF".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+
+        assertThatThrownBy(() -> signedIn(() -> {
+            service.changeMyPhoto(document);
+            return null;
+        })).hasMessageContaining("A photo must be a JPG, PNG, WEBP or BMP picture.");
+
+        verify(fileService, never()).uploadFile(anyString(), any(), anyString(), any());
+        verify(modelService, never()).updateOne(anyString(), any());
+    }
+
+    /** The smallest PNG: a signature and one transparent pixel, enough for content sniffing. */
+    private static final byte[] PNG_BYTES = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
 }

@@ -11,7 +11,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import lombok.RequiredArgsConstructor;
 
 import io.softa.framework.base.context.Context;
@@ -101,6 +103,13 @@ public class MeController {
     @Operation(summary = "Save the photo, language, timezone and density of the signed-in account")
     public ApiResponse<Void> saveProfile(@RequestBody MyProfileDTO body) {
         accountInfoService.saveMyProfile(body);
+        return ApiResponse.success();
+    }
+
+    @PostMapping("/photo")
+    @Operation(summary = "Replace the signed-in account's photo with an uploaded picture")
+    public ApiResponse<Void> changePhoto(@RequestParam MultipartFile file) {
+        accountInfoService.changeMyPhoto(file);
         return ApiResponse.success();
     }
 

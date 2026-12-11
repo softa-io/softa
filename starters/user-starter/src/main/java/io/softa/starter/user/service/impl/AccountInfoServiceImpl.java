@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 import io.softa.framework.base.constant.RedisConstant;
 import io.softa.framework.base.context.Context;
@@ -19,13 +20,17 @@ import io.softa.framework.base.exception.SystemException;
 import io.softa.framework.base.utils.Assert;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.dto.FileInfo;
 import io.softa.framework.orm.enums.ConvertType;
+import io.softa.framework.orm.enums.FileType;
 import io.softa.framework.orm.file.FileOpenKeys;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.framework.orm.service.FileService;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.framework.orm.service.UserInfoService;
+import io.softa.framework.orm.utils.FileUtils;
 import io.softa.framework.base.utils.LambdaUtils;
 import io.softa.starter.user.dto.MyProfileDTO;
 import io.softa.starter.user.entity.UserAccount;
@@ -69,6 +74,9 @@ public class AccountInfoServiceImpl implements AccountInfoService, UserInfoServi
 
     @Autowired
     private ModelService<Long> modelService;
+
+    @Autowired
+    private FileService fileService;
 
     @Override
     public UserInfo getUserInfo(Long accountId) {
@@ -180,6 +188,24 @@ public class AccountInfoServiceImpl implements AccountInfoService, UserInfoServi
             row.put(LambdaUtils.getAttributeName(UserAccount::getLanguage), profile.language());
             row.put(LambdaUtils.getAttributeName(UserAccount::getTimezone), profile.timezone());
             row.put(LambdaUtils.getAttributeName(UserAccount::getDensity), profile.density());
+            modelService.updateOne(MODEL, row);
+            this.evictUserInfo(accountId);
+            return null;
+        });
+    }
+
+    @Override
+    public void changeMyPhoto(MultipartFile file) {
+        Assert.notTrue(file == null || file.isEmpty(), "The photo to upload cannot be empty.");
+        Assert.isTrue(FileType.COMPATIBLE_IMAGE_TYPE.contains(FileUtils.getActualFileType(file)),
+                "A photo must be a JPG, PNG, WEBP or BMP picture.");
+        asSelf(() -> {
+            Long accountId = ContextHolder.getContext().getUserId();
+            String photoField = LambdaUtils.getAttributeName(UserAccount::getPhotoId);
+            FileInfo uploaded = fileService.uploadFile(MODEL, accountId, photoField, file);
+            Map<String, Object> row = new HashMap<>();
+            row.put(LambdaUtils.getAttributeName(UserAccount::getId), accountId);
+            row.put(photoField, uploaded.getFileId());
             modelService.updateOne(MODEL, row);
             this.evictUserInfo(accountId);
             return null;
