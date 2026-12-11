@@ -72,6 +72,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
     /** {@link UserAccount#getConsultant()} — set when the platform mints the membership, never by a
      *  write that arrives here. See {@link #dropConsultantFlag}. */
     private static final String CONSULTANT_FIELD = "consultant";
+    /** {@link UserAccount#getConsultantId()} — the platform's, like the flag. */
+    private static final String CONSULTANT_ID_FIELD = "consultantId";
 
     @Autowired
     private SessionStore sessionStore;
@@ -689,6 +691,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private static void dropConsultantFlag(Map<String, Object> row) {
         row.remove(CONSULTANT_FIELD);
+        row.remove(CONSULTANT_ID_FIELD);
     }
 
     /**

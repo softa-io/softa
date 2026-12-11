@@ -88,18 +88,28 @@ public class UserAccount extends AuditableModel {
     private Long formerProfileId;
 
     /**
-     * Denormalised from {@code ConsultantAuthorization} on purpose.
+     * Whether this is a consultant's account rather than an employee's.
      *
-     * <p>The tenant's account list has to hide these rows on <i>every</i> read, and a join back to
-     * the platform's consultant records on each of those reads would be both slower and easy to
-     * forget in a query written next year.
-     *
-     * <p>It also outlives what the grant does not: a revoked grant is deleted while the account is
-     * kept, and the tenant's audit log still has to be able to name its actor as a consultant.
+     * <p>A column of its own, beside {@link #consultantId}, because every roster read filters on it
+     * and the permission snapshot reads it per request: a flag says so without a join.
      */
-    @Field(description = "Whether this membership is a consultant's rather than an employment. "
-            + "Set when the account is minted; never edited by a tenant")
+    @Field(description = "Whether this account is a consultant's rather than an employee's. "
+            + "Set when the platform authorizes the consultant; never edited by a tenant")
     private Boolean consultant;
+
+    /**
+     * The consultant this account belongs to; null on an employee's account.
+     *
+     * <p>Kept on the account and not only on the grant, because it outlives the grant: revoking
+     * deletes the grant and closes the account, and authorizing the same consultant again must
+     * reopen this row rather than make a second one — the tenant's audit log names its actor by
+     * this account. It is also how a change to the consultant's name, mobile or email finds every
+     * account to rewrite.
+     */
+    @Field(label = "Consultant", fieldType = FieldType.MANY_TO_ONE, relatedModel = ConsultantProfile.class,
+            copyable = false, description = "The consultant profile behind a consultant's account. "
+            + "Set by the platform; never edited by a tenant")
+    private Long consultantId;
 
     /**
      * The person's name as the account shows it. An account minted for a member of the business —

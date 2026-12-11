@@ -109,6 +109,6 @@ public class ConsultantAccessCheckerImpl implements ConsultantAccessChecker {
         if (membership.getStatus() != AccountStatus.ACTIVE) {
             return false;
         }
-        return consultantService.canEnter(membership.getProfileId(), membership.getTenantId());
+        return consultantService.canEnter(membership.getId(), membership.getTenantId());
     }
 }

@@ -25,7 +25,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import io.softa.framework.base.exception.BusinessException;
-import io.softa.starter.user.service.ConsultantService;
 import io.softa.starter.user.service.UserAccountService;
 
 /**
@@ -156,7 +155,6 @@ class LoginIdentifiersTest {
 
         UserAccountService accounts = mock(UserAccountService.class);
         ReflectionTestUtils.setField(identityService, "accountService", accounts);
-        ReflectionTestUtils.setField(identityService, "consultantService", mock(ConsultantService.class));
         when(accounts.findJoinedProfilesByEmail(any())).thenReturn(java.util.Set.of());
 
         identityService.findByLoginIdentifier(" ALICE@acme.com");

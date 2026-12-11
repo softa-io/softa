@@ -81,8 +81,8 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * The joined accounts in OTHER tenants registered with this mobile or email — the ones a holder
-     * may ask to have changed along with their own. A consultant's account is never among them: a
-     * consultant's accounts follow the consultant record, not this.
+     * may ask to have changed along with their own. Asked from a consultant's account, their other
+     * consultant accounts are left out: those are one identity and change together without asking.
      */
     List<UserAccount> listJoinedElsewhere(UserAccount account, String identifier);
 

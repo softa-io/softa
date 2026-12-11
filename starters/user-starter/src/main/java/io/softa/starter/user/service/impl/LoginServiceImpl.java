@@ -881,7 +881,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     /** Whether the authorization behind a consultant's account stands today. */
     private boolean consultantMayEnter(UserAccount account) {
-        return consultantService.grantStands(account.getProfileId(), account.getTenantId());
+        return consultantService.grantStands(account.getId());
     }
 
     /**

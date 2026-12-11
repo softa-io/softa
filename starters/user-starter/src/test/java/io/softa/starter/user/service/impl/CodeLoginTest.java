@@ -192,11 +192,11 @@ class CodeLoginTest {
     void aConsultantAccount_isOfferedOnlyWhileItsAuthorizationStands() {
         UserAccount seat = world.account(500L, 5L, null, "+6577770000", "c@advisers.com");
         seat.setConsultant(true);
-        seat.setProfileId(42L);
+        seat.setConsultantId(42L);
 
         assertThat(refused("+6577770000").getErrorCode()).isEqualTo(AccountErrorCodes.CONSULTANT_NO_ACCESS);
 
-        when(world.consultantService.grantStands(42L, 5L)).thenReturn(true);
+        when(world.consultantService.grantStands(500L)).thenReturn(true);
         AuthenticationResult result = world.service.authenticateByCode("+6577770000", "123456");
         assertThat(result.userInfo().getUserId()).isEqualTo(500L);
     }

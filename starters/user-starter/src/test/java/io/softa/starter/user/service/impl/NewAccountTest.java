@@ -188,6 +188,25 @@ class NewAccountTest {
     }
 
     @Test
+    void aClosedConsultantAccountThatLeftWithTheNumber_isThePlatforms_andAnEmployeeIsNotHiredIntoIt() {
+        UserAccount consultants = accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> {
+            other.setConsultant(true);
+            other.setConsultantId(9L);
+            other.setClosedMobile(MOBILE);
+        });
+
+        UserAccount created = createInAcme("E077", EMAIL, MOBILE, "Ada Lovelace");
+
+        // A second row: the consultant's stays closed, and still the consultant's.
+        assertThat(created).isNotSameAs(consultants);
+        assertThat(consultants.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
+        assertThat(consultants.getClosedMobile()).isEqualTo(MOBILE);
+        // Nor by the re-hire action on the row itself.
+        assertThatThrownBy(() -> accountService.rehire(50L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("consultant's account");
+    }
+
+    @Test
     void theClosedAccountOfAnotherTenant_isNotReopened() {
         accounts.add(50L, GLOBEX, AccountStatus.DEACTIVATED, other -> other.setClosedMobile(MOBILE));
 

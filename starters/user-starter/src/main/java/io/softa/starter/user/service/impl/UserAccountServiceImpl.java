@@ -430,6 +430,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         return acrossTenants(() -> this.searchList(contactFilter(UserAccount::getClosedMobile, spellings)
                         .eq(UserAccount::getTenantId, tenantId)
                         .eq(UserAccount::getStatus, AccountStatus.DEACTIVATED))).stream()
+                // Never a consultant's: that row is the platform's, reopened by authorizing the
+                // consultant again — and an employee is not hired into it.
+                .filter(closed -> !Boolean.TRUE.equals(closed.getConsultant()))
                 .max(Comparator.comparing(UserAccount::getUpdatedTime,
                         Comparator.nullsFirst(Comparator.naturalOrder())));
     }
@@ -659,8 +662,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         return this.listRegisteredWith(identifier).stream()
                 .filter(other -> !Objects.equals(other.getId(), account.getId())
                         && !Objects.equals(other.getTenantId(), account.getTenantId()))
-                .filter(other -> JOINED_STATUSES.contains(other.getStatus())
-                        && !Boolean.TRUE.equals(other.getConsultant()))
+                .filter(other -> JOINED_STATUSES.contains(other.getStatus()))
+                // A consultant's other consultant accounts are not asked about: they are one
+                // identity and always change together (ConsultantService.adoptMobile / adoptEmail).
+                .filter(other -> account.getConsultantId() == null
+                        || !Objects.equals(other.getConsultantId(), account.getConsultantId()))
                 .toList();
     }
 
@@ -1213,6 +1219,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     private UserAccount revive(UserAccount account, String username, String email, String mobile, String fullName) {
         Long tenantId = account.getTenantId();
         Assert.notNull(tenantId, "An account must belong to a tenant to be reopened.");
+        if (Boolean.TRUE.equals(account.getConsultant())) {
+            throw new BusinessException("This is a consultant's account, managed by the platform. "
+                    + "It is reopened by authorizing the consultant again.");
+        }
         String name = StringUtils.defaultIfBlank(StringUtils.trimToNull(username), account.getUsername());
         String refusal = this.accountRefusal(tenantId, account.getId(), name, email, mobile);
         if (refusal != null) {

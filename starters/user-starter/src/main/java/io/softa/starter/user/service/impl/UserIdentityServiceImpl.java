@@ -30,7 +30,6 @@ import io.softa.framework.orm.service.impl.EntityServiceImpl;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.constant.AccountErrorCodes;
-import io.softa.starter.user.service.ConsultantService;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.util.LoginIdentifiers;
@@ -71,11 +70,6 @@ public class UserIdentityServiceImpl extends EntityServiceImpl<UserIdentity, Lon
     @Autowired
     @Lazy
     private UserAccountService accountService;
-
-    /** @Lazy for the same reason; only asked whether a person is a consultant. */
-    @Autowired
-    @Lazy
-    private ConsultantService consultantService;
 
     private static String failureKey(Long identityId) {
         return "login:pwd-failures:" + identityId;
@@ -130,9 +124,6 @@ public class UserIdentityServiceImpl extends EntityServiceImpl<UserIdentity, Lon
      * email that went stale the moment the account's email changed, and off-boarding had to release
      * it by hand. Reading the account instead makes a closed account's email stop signing anyone in
      * by itself.
-     *
-     * <p>Consultants keep the old route: a consultant's address is their own, not a company's, and
-     * until a grant mints an account there is no account to carry it.
      */
     private Optional<UserIdentity> findByEnterpriseEmail(String email) {
         Set<Long> people = accountService.findJoinedProfilesByEmail(email);
@@ -144,8 +135,7 @@ public class UserIdentityServiceImpl extends EntityServiceImpl<UserIdentity, Lon
         if (people.size() == 1) {
             return this.findByProfile(people.iterator().next());
         }
-        return this.searchOneIdentifier(new Filters().eq(UserIdentity::getLoginEmail, email), email)
-                .filter(identity -> consultantService.isConsultant(identity.getProfileId()));
+        return Optional.empty();
     }
 
     private Optional<UserIdentity> searchOneIdentifier(Filters filters, String identifier) {

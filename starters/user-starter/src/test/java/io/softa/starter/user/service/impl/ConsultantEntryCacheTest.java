@@ -9,6 +9,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.starter.user.entity.ConsultantAuthorization;
 import io.softa.starter.user.entity.ConsultantProfile;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,7 +45,6 @@ import static org.mockito.Mockito.when;
 class ConsultantEntryCacheTest {
 
     private static final Long ACCOUNT = 100L;
-    private static final Long PROFILE = 7L;
     private static final Long TENANT = 3L;
 
     private ConsultantAccessCheckerImpl checker;
@@ -63,13 +64,12 @@ class ConsultantEntryCacheTest {
 
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
-        account.setProfileId(PROFILE);
         account.setTenantId(TENANT);
         account.setConsultant(Boolean.TRUE);
         // Entry needs both sides: the customer's account active AND the platform's grant standing.
         account.setStatus(AccountStatus.ACTIVE);
         when(accountService.getById(ACCOUNT)).thenReturn(Optional.of(account));
-        when(consultantService.canEnter(PROFILE, TENANT)).thenReturn(true);
+        when(consultantService.canEnter(ACCOUNT, TENANT)).thenReturn(true);
     }
 
     @Test
@@ -79,7 +79,6 @@ class ConsultantEntryCacheTest {
         // platform cannot un-suspend from its own console by extending the grant.
         UserAccount frozen = new UserAccount();
         frozen.setId(ACCOUNT);
-        frozen.setProfileId(PROFILE);
         frozen.setTenantId(TENANT);
         frozen.setConsultant(Boolean.TRUE);
         frozen.setStatus(AccountStatus.FROZEN);
@@ -93,7 +92,7 @@ class ConsultantEntryCacheTest {
     void aGrantThatNoLongerStandsIsRefusedEvenOnAnActiveAccount() {
         // The other half of the same pair: the platform's own no, on an account the customer is
         // perfectly happy with. Either side alone closes it.
-        when(consultantService.canEnter(PROFILE, TENANT)).thenReturn(false);
+        when(consultantService.canEnter(ACCOUNT, TENANT)).thenReturn(false);
 
         assertThat(checker.stillAuthorized(ACCOUNT)).isFalse();
     }
@@ -102,7 +101,7 @@ class ConsultantEntryCacheTest {
     void aFreshAnswerIsResolvedAndThenRemembered() {
         assertThat(checker.stillAuthorized(ACCOUNT)).isTrue();
 
-        verify(consultantService).canEnter(PROFILE, TENANT);
+        verify(consultantService).canEnter(ACCOUNT, TENANT);
         verify(cacheService).save(eq(ConsultantAccessCheckerImpl.cacheKey(ACCOUNT)), eq(true),
                 eq(ConsultantAccessCheckerImpl.TTL_SECONDS));
     }
@@ -131,21 +130,36 @@ class ConsultantEntryCacheTest {
     }
 
     @Test
-    void disablingAConsultantForgetsEveryMembershipsAnswer() {
-        ConsultantServiceImpl service = consultantServiceWith(cacheService);
+    void disablingAConsultantForgetsEveryAccountsAnswer() {
+        ConsultantWorld world = new ConsultantWorld();
+        ConsultantProfile ada = world.consultant("Ada", "ada@advisers.com", "+6591234567");
+        world.authorize(ada, ConsultantWorld.ACME, null);
+        world.authorize(ada, ConsultantWorld.BETA, null);
+        clearInvocations(world.cache);
 
-        service.setActive(PROFILE, false);
+        world.consultants.setActive(ada.getId(), false);
 
-        verify(cacheService).clear(ConsultantAccessCheckerImpl.cacheKey(ACCOUNT));
+        verify(world.cache).clear(ConsultantAccessCheckerImpl.cacheKey(world.accountOf(ada, ConsultantWorld.ACME).getId()));
+        verify(world.cache).clear(ConsultantAccessCheckerImpl.cacheKey(world.accountOf(ada, ConsultantWorld.BETA).getId()));
     }
 
     @Test
-    void rewritingTheGrantsForgetsEveryMembershipsAnswer() {
-        ConsultantServiceImpl service = consultantServiceWith(cacheService);
+    void changingAGrantForgetsEveryAccountsAnswer() {
+        ConsultantWorld world = new ConsultantWorld();
+        ConsultantProfile ada = world.consultant("Ada", "ada@advisers.com", "+6591234567");
+        ConsultantAuthorization acme = world.authorize(ada, ConsultantWorld.ACME, null);
+        world.authorize(ada, ConsultantWorld.BETA, null);
+        clearInvocations(world.cache);
 
-        service.applyAuthorizations(PROFILE, ConsultantService.AuthorizationChanges.none());
+        // Cut short to yesterday: she must be out on her next request, not when a minute is up.
+        ConsultantAuthorization moved = new ConsultantAuthorization();
+        moved.setId(acme.getId());
+        moved.setEndDate(world.today.minusDays(1));
+        world.consultants.applyAuthorizations(ada.getId(),
+                new ConsultantService.AuthorizationChanges(List.of(), List.of(moved), List.of()));
 
-        verify(cacheService).clear(ConsultantAccessCheckerImpl.cacheKey(ACCOUNT));
+        verify(world.cache).clear(ConsultantAccessCheckerImpl.cacheKey(world.accountOf(ada, ConsultantWorld.ACME).getId()));
+        verify(world.cache).clear(ConsultantAccessCheckerImpl.cacheKey(world.accountOf(ada, ConsultantWorld.BETA).getId()));
     }
 
     @Test
@@ -153,33 +167,19 @@ class ConsultantEntryCacheTest {
         // The one way this pairing fails silently: two spellings of the key. Pinned by asserting the
         // stored key and the cleared key against each other rather than against a literal, so a
         // change to the format cannot pass by being made twice.
-        checker.stillAuthorized(ACCOUNT);
-        consultantServiceWith(cacheService).setActive(PROFILE, false);
+        ConsultantWorld world = new ConsultantWorld();
+        ConsultantProfile ada = world.consultant("Ada", "ada@advisers.com", "+6591234567");
+        world.authorize(ada, ConsultantWorld.ACME, null);
+        Long account = world.accountOf(ada, ConsultantWorld.ACME).getId();
+        ReflectionTestUtils.setField(checker, "accountService", world.accountService);
+        ReflectionTestUtils.setField(checker, "consultantService", world.consultants);
+        ReflectionTestUtils.setField(checker, "cacheService", world.cache);
+        clearInvocations(world.cache);
 
-        verify(cacheService).save(eq(ConsultantAccessCheckerImpl.cacheKey(ACCOUNT)), any(), anyInt());
-        verify(cacheService).clear(ConsultantAccessCheckerImpl.cacheKey(ACCOUNT));
-        verify(cacheService, times(1)).clear(anyString());
-    }
+        assertThat(checker.stillAuthorized(account)).isTrue();
+        world.consultants.setActive(ada.getId(), false);
 
-    /** A consultant service over the same cache, with just enough wired to reach the eviction. */
-    private ConsultantServiceImpl consultantServiceWith(CacheService cache) {
-        ConsultantServiceImpl service = spy(new ConsultantServiceImpl());
-        ConsultantAuthorizationService authorizations = mock(ConsultantAuthorizationService.class);
-        ReflectionTestUtils.setField(service, "cacheService", cache);
-        ReflectionTestUtils.setField(service, "accountService", accountService);
-        ReflectionTestUtils.setField(service, "authorizationService", authorizations);
-
-        ConsultantProfile profile = new ConsultantProfile();
-        profile.setId(1L);
-        profile.setProfileId(PROFILE);
-        profile.setActive(Boolean.TRUE);
-        doReturn(Optional.of(profile)).when(service).searchOne(any(Filters.class));
-        doReturn(true).when(service).updateOne(any(ConsultantProfile.class));
-        when(authorizations.searchList(any(Filters.class))).thenReturn(List.of());
-
-        UserAccount membership = new UserAccount();
-        membership.setId(ACCOUNT);
-        when(accountService.listMembershipsOf(PROFILE)).thenReturn(List.of(membership));
-        return service;
+        verify(world.cache).save(eq(ConsultantAccessCheckerImpl.cacheKey(account)), eq(true), anyInt());
+        verify(world.cache).clear(ConsultantAccessCheckerImpl.cacheKey(account));
     }
 }

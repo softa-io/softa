@@ -59,8 +59,8 @@ hops through `profileId` first.
 | `UserIdentity` | The person's credentials — global, unique | `profileId`, `loginEmail`, `loginMobile`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
 | `UserAccount` | One membership (person × tenant) | `tenantId`, `profileId`, `consultant`, `nickname`, `username`, `email`, `mobile`, `policyId`, `status`, `activationTime`, `locked` (derived) |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy`, `sentAt`, `expiresAt`, `acceptedAt` |
-| `ConsultantProfile` | Marks a person as platform consultant staff | `profileId`, `active` |
-| `ConsultantAuthorization` | One consultant's dated access to one tenant | `profileId`, `tenantId`, `startDate`, `endDate` |
+| `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
+| `ConsultantAuthorization` | One consultant's dated access to one tenant | `consultantId`, `tenantId`, `accountId`, `endDate` |
 | `UserSecurityPolicy` | Per-account policy | `loginMethods`, `activeDeviceLimit`, `sessionDuration`, `sessionIdleDuration`, `passwordValidDays`, `passwordRetryLimit`, `minLength`, `minLowercase`, `minUppercase`, `minDigits`, `minSpecialChars` |
 | `UserAuthProvider` | Social identity link | `userId`, `provider` (`APPLE`/`GOOGLE`/`TIKTOK`/`X`/`LINKEDIN`), `providerUserId` |
 | `UserLoginHistory` | Login audit | `userId`, `loginMethod`, `ipAddress`, `userAgent`, `location`, `status` |
@@ -260,9 +260,9 @@ Two consequences of caching `tenantName`:
 Keys sit under `spring.data.redis.root-key` when one is set.
 
 `ConsultantController` (`/consultant/*`) — platform-side, not reachable from a
-tenant. `list`, `save` (person + consultant record + the whole grant table in one
+tenant. `list`, `save` (the consultant and the changes to their grants in one
 transaction), `authorizations`, `setActive`, and `actors` (which of these acting
-account ids are consultants, for a tenant's audit trail).
+account ids are consultants, for a tenant's audit trail). See *Consultants*.
 
 `MeController` (`/me/*`) — `uiContext` returns what the frontend's permission hook reads: role
 codes, visible navigations, granted permission ids, the granted sensitive-field-set ids per model
@@ -307,7 +307,9 @@ only the next step accepts. Every step acts on that one account, in the tenant s
   `verifyOld` first, and the tenants are named only then), `Unavailable` (the current mobile is in a
   country no SMS route serves, so it cannot take that code). `confirm` with `sync: true` and the old
   value unverified is refused with `SYNC_NEEDS_VERIFICATION`, the code for the new value unspent.
-  Consultant accounts never follow.
+  A consultant's accounts are one identity: changing the mobile or the email of one changes the
+  consultant profile and every other consultant account of theirs, asked or not (*Consultants*);
+  `sync` then only decides whether their accounts as an employee elsewhere follow.
 - **Confirming.** The signed-in account changes first, in a transaction of its own; if it cannot
   take the value nothing changes anywhere. Then each other tenant's account changes in that tenant,
   in a transaction of its own — one where the value is taken, or whose records refuse it, is skipped
@@ -331,25 +333,65 @@ reset (`unregisterPerson`), an account frozen or closed (`unregisterAccount`); a
 
 ## Consultants
 
-Platform implementation staff, authorized into a client company for a bounded
+Platform implementation staff, authorized into a customer tenant for a bounded
 period. A **third principal**, not a third admin — the permission engine's
 [README](../permission-starter/README.md#principals) has the gate's half; this
 starter owns the data:
 
-- `ConsultantProfile` marks a person as consultant staff and carries the one
-  Enabled/Disabled switch covering all of their access at once.
-- `ConsultantAuthorization` is one grant: `(profileId, tenantId, startDate,
-  endDate)`, unique per pair, **inclusive on both ends**. Saving a grant mints the
-  matching `UserAccount` inside the target tenant; revoking one deletes the grant
-  and **keeps** the membership, because the tenant's audit log names it as the actor
-  of what was done while the access lasted.
+- `ConsultantProfile` is the consultant: `fullName`, `email`, `mobile` (each of the last two unique
+  among consultants) and the one Enabled/Disabled switch covering all of their access at once. It is
+  the master copy; there is no account in the platform's own tenant.
+- `ConsultantAuthorization` is one grant: `(consultantId, tenantId, accountId, endDate)`, unique per
+  consultant and tenant, admitting from the moment it is saved through `endDate` inclusive (empty =
+  open-ended). Saving a grant makes the consultant's `UserAccount` in that tenant — `consultant = true`,
+  `consultantId`, Active, the profile's name, mobile and email, **no user name and no password** — and
+  the grant names it (`accountId`).
+- **A consultant signs in like anyone else**: a code to the mobile or the email finds their accounts
+  — consultant accounts and, if they are also an employee somewhere, that account too — and they pick
+  one. A consultant account is offered while its own grant stands (`grantStands(accountId)`: the
+  grant naming the account covers today and the consultant is enabled), on the web only.
+- Within a tenant a mobile names one account, so nobody is both employee and consultant of the same
+  tenant: a grant is refused where another account of the tenant has the consultant's mobile, and an
+  employee's account is refused the mobile of that tenant's consultant. The email is softer: where
+  another account of the tenant has the address, the consultant's account simply goes without one.
+- **The profile changes in two ways, and either reaches every account.** The platform edits it on the
+  consultant form (`/consultant/save`); or the consultant changes the mobile or the email of one of
+  their accounts themselves (`/me/{contact}/…`, the same flow as anyone — without a password it is
+  proved with a code to the current value), and `ConsultantContactListener` takes the new value onto
+  the profile and the consultant's other accounts. Accounts whose mobile or email changed have their
+  sessions ended. A change no account of an authorized tenant can take (the mobile is another
+  account's there) is refused as a whole.
+- Revoking a grant deletes it and closes the account the way off-boarding closes an employee's —
+  mobile and email moved to `closedMobile` / `closedEmail`, sessions ended — keeping the row, because
+  the tenant's audit log names it as the actor of what was done. Authorizing the same tenant again
+  reopens that row with the profile's current values. An account the tenant itself froze is left
+  frozen by both.
 - Access expires **by the calendar**, with nobody pressing anything, which is why
   `ConsultantAccessCheckerImpl` answers the engine's per-request question rather
-  than letting the permission snapshot's TTL decide.
-- Consultant memberships are **hidden from every tenant roster read**
-  (`UserRosterScope`): a tenant does not administer them, and an admin who could see
-  one could freeze it, leaving the platform's grant saying yes while the membership
-  said no.
+  than letting the permission snapshot's TTL decide. Disable, revoke and a moved end date take effect
+  on the next request.
+- A consultant's account **is on the tenant's account roster**, so the customer can freeze it without
+  calling the platform; that is all a tenant may do to it — its details, roles and existence are the
+  platform's (`UserAccountController` refuses the rest), and `consultant` / `consultantId` in a
+  tenant-side write are dropped.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /consultant/list?search=` | The consultants (`id`, `fullName`, `email`, `mobile`, `active`) with the tenants whose grant covers today |
+| `POST /consultant/save` | Create (`id` empty) or edit a consultant: `fullName`, `email`, `mobile`, `active`, and `authorizations` as changes — `create` / `update` (`id`, `endDate`) / `delete` |
+| `POST /consultant/authorizations?consultantId=` | A consultant's grants, lapsed ones included, each with its tenant's name and its account's status |
+| `POST /consultant/setActive?consultantId=&active=` | Enable or disable across every authorized tenant |
+| `POST /consultant/actors` | Which of a page's acting accounts are consultants, with the consultant's email, for a tenant's audit log |
+
+**Transition (4.0.0).** The consultant used to be a person (`UserProfile` + `UserIdentity`) that
+`ConsultantProfile.profileId` and `ConsultantAuthorization.profileId` pointed at. Before the new jar
+starts, the deploying application's release SQL must: add `full_name`, `email`, `mobile` to
+`consultant_profile` and fill them from that person; rewrite `consultant_authorization.profile_id` to
+the consultant profile's id (the jar then renames the column to `consultant_id`); add
+`user_account.consultant_id` and fill it on consultant accounts; put the consultant's mobile (and the
+email, where free in that tenant) on each consultant account and clear its `username`; move the
+contacts of closed consultant accounts to the closed columns; and make sure every grant has its
+`account_id`.
 
 ## Role data scopes
 
@@ -459,9 +501,10 @@ Inject the service interfaces:
   its holder replaces it at the next sign-in).
 - `LoginService` — `generateSessionId(userId)` (creates the Redis session),
   `leaveTenant(currentAccountId)`.
-- `ConsultantService` — `isConsultant(profileId)`, `canEnter(profileId, tenantId)`
-  (grant **and** the company's own availability), `grantStands(...)` (the grant
-  alone), `save(form)`, `setActive(...)`, `replaceAuthorizations(...)`.
+- `ConsultantService` — `canEnter(accountId, tenantId)` (grant **and** the tenant's own
+  availability), `grantStands(accountId)` (the grant alone), `save(form)`, `setActive(...)`,
+  `applyAuthorizations(...)`, `adoptMobile` / `adoptEmail` (a consultant account's own change,
+  taken onto the profile and the consultant's other accounts).
 - `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`.
 
 Listen for `LoginMobileChangedEvent(tenantId, accountId, mobile)` and

@@ -15,12 +15,11 @@ import io.softa.framework.orm.enums.OnDelete;
 import io.softa.starter.user.enums.AccountStatus;
 
 /**
- * One consultant's permission to work inside one company, for a bounded period.
+ * One consultant's permission to work inside one tenant, for a bounded period.
  *
- * <p>A consultant is platform staff (implementation / support), not anybody's employee. They are an
- * ordinary {@link UserProfile} — the same global person every employee is — and the platform grants
- * them access to a tenant by adding a row here. Saving the grant is what mints the matching
- * {@link UserAccount}; this row is what decides whether that account may be entered.
+ * <p>The platform grants a {@link ConsultantProfile consultant} access to a tenant by adding a row
+ * here. Saving the grant is what makes — or reopens — the consultant's {@link UserAccount} in that
+ * tenant; this row is what decides whether that account may be entered.
  *
  * <p><b>Deliberately NOT multi-tenant.</b> The row is written and read by the platform, and it names
  * the tenant it grants — a tenant-scoped model would make the platform's own list invisible to
@@ -28,13 +27,10 @@ import io.softa.starter.user.enums.AccountStatus;
  *
  * <p><b>Why a date and not a status column.</b> The grant expires by the calendar, with nobody
  * pressing anything: {@code today <= end} is evaluated when access is used, so expiry needs no job
- * and no flip, and extending it is one date edit. An empty end date is an open-ended grant. Reusing {@link io.softa.starter.user.enums.AccountStatus}
- * for "authorization ended" would collide head-on with off-boarding, which owns DEACTIVATED and whose
- * {@code rehire} refuses anything else — a consultant whose grant lapsed would look like a leaver.
+ * and no flip, and extending it is one date edit. An empty end date is an open-ended grant.
  *
- * <p>Revoking a grant deletes the row; the {@code UserAccount} it minted stays. That is on purpose:
- * the account is what the tenant's audit log points at, so deleting it would blank the record of what
- * the consultant did while they had access.
+ * <p>Revoking a grant deletes the row and closes the account, as off-boarding closes an employee's;
+ * the account row stays, because the tenant's audit log points at it.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -45,8 +41,8 @@ import io.softa.starter.user.enums.AccountStatus;
 // One grant per (consultant, tenant). A second row for the same pair would make "is this grant live
 // today?" ambiguous — two rows could disagree — so the question has exactly one answer by
 // construction. Extending access is editing the dates on the row, never adding another.
-@Index(indexName = "uk_consultant_auth_profile_tenant", fields = {"profileId", "tenantId"},
-        unique = true, message = "This consultant is already authorized for that company.")
+@Index(indexName = "uk_consultant_auth_consultant_tenant", fields = {"consultantId", "tenantId"},
+        unique = true, message = "This consultant is already authorized for that tenant.")
 public class ConsultantAuthorization extends AuditableModel {
 
     @Serial
@@ -56,37 +52,31 @@ public class ConsultantAuthorization extends AuditableModel {
     private Long id;
 
     /**
-     * The consultant. {@code CASCADE}: the grants exist only to say where this person may work, so
-     * deleting the person takes them with it rather than leaving grants pointing at nobody.
+     * The consultant. {@code CASCADE}: the grants exist only to say where this consultant may work,
+     * so deleting the consultant takes them with it rather than leaving grants pointing at nobody.
      */
-    @Field(fieldType = FieldType.MANY_TO_ONE, relatedModel = UserProfile.class, required = true,
-            onDelete = OnDelete.CASCADE,
-            description = "The consultant's person record — the same UserProfile every employee has")
-    private Long profileId;
+    @Field(label = "Consultant", fieldType = FieldType.MANY_TO_ONE, relatedModel = ConsultantProfile.class,
+            required = true, onDelete = OnDelete.CASCADE, renamedFrom = "profileId")
+    private Long consultantId;
 
     @Field(required = true,
-            description = "The company this grant admits the consultant to. A plain id, not a "
+            description = "The tenant this grant admits the consultant to. A plain id, not a "
                     + "relation: tenant directory rows live outside this starter, and a consultant "
                     + "grant must survive being read without one")
     private Long tenantId;
 
     /**
-     * The membership this grant minted, which is what the consultant actually signs in as.
-     *
-     * <p>The pair is also derivable from {@code (profileId, tenantId)} — both models are unique on
-     * it — and it used to be resolved that way, by reading the memberships and matching them up in
-     * memory. The relation says the same thing to the database, so a grant can be read together with
-     * the state of its account instead of beside it.
+     * The consultant's account in that tenant, which is what they sign in to. Whether an account
+     * may be entered is asked by this column: the grant naming the account.
      *
      * <p><b>No {@code onDelete}.</b> Revoking deletes the grant and deliberately keeps the account —
      * the tenant's audit log points at it — so a cascade here would destroy exactly what the revoke
      * rules were written to preserve. Re-authorizing points a new grant back at the same row.
      *
-     * <p>Null is a real state: a grant whose membership was never minted. The form shows it, because
-     * an authorization that created nothing is the one row worth looking at.
+     * <p>Always set: the account is made, or reopened, before the grant is written.
      */
     @Field(fieldType = FieldType.ONE_TO_ONE, relatedModel = UserAccount.class,
-            description = "The membership this grant minted — the account the consultant signs in as")
+            description = "The consultant's account in that tenant — the account they sign in to")
     private Long accountId;
 
     /**

@@ -81,8 +81,8 @@ public class ConsultantController {
     @Operation(summary = "List a consultant's authorizations, including lapsed ones")
     @PostMapping("/authorizations")
     public ApiResponse<List<ConsultantGrantDTO>> authorizations(
-            @RequestParam @NotNull Long profileId) {
-        return ApiResponse.success(consultantService.grantsOf(profileId));
+            @RequestParam @NotNull Long consultantId) {
+        return ApiResponse.success(consultantService.grantsOf(consultantId));
     }
 
     /**
@@ -113,9 +113,9 @@ public class ConsultantController {
      */
     @Operation(summary = "Enable or disable a consultant across every authorized tenant")
     @PostMapping("/setActive")
-    public ApiResponse<Void> setActive(@RequestParam @NotNull Long profileId,
+    public ApiResponse<Void> setActive(@RequestParam @NotNull Long consultantId,
                                        @RequestParam @NotNull Boolean active) {
-        consultantService.setActive(profileId, active);
+        consultantService.setActive(consultantId, active);
         return ApiResponse.success();
     }
 }

@@ -83,7 +83,8 @@ final class AccountRows {
         return rows.stream().filter(account -> matches(filters, account)).toList();
     }
 
-    private static boolean matches(Filters filters, UserAccount account) {
+    /** Whether a row of any model passes the filter, read through its getters. */
+    static boolean matches(Filters filters, Object account) {
         if (filters == null || FilterType.EMPTY.equals(filters.getType())) {
             return true;
         }
@@ -118,12 +119,12 @@ final class AccountRows {
         return Objects.equals(held, asked);
     }
 
-    private static Object read(UserAccount account, String field) {
+    private static Object read(Object row, String field) {
         try {
-            Method getter = UserAccount.class.getMethod("get" + Character.toUpperCase(field.charAt(0)) + field.substring(1));
-            return getter.invoke(account);
+            Method getter = row.getClass().getMethod("get" + Character.toUpperCase(field.charAt(0)) + field.substring(1));
+            return getter.invoke(row);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("UserAccount has no readable field " + field, e);
+            throw new IllegalStateException(row.getClass().getSimpleName() + " has no readable field " + field, e);
         }
     }
 }
