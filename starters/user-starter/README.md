@@ -176,6 +176,17 @@ finds it in a search (`searchName`).
   administrator's decision about a membership; the password lockout is automatic,
   lives on the credential and expires by itself. They are two mechanisms for two
   different things and are deliberately not one field.
+- **Off-boarding keeps the roles** (`offBoard`): a `DEACTIVATED` membership grants
+  nothing — nobody signs into it and its sessions end — so its roles stay on it, as on
+  a `FROZEN` one, and a termination undone (`reinstate`) hands them back as they were,
+  with the status off-boarding closed (read from the security log) and the enterprise
+  email it released unless another account took it meanwhile. Held there, a role makes
+  nobody an approver, an administrator or the last holder of a role someone must hold:
+  those read the holders through `RoleHolders.inForce`. The role pages list them as
+  they list a frozen account's. A dynamic role is the exception: the sync takes it off
+  a closed account as off a frozen one, and gives it back on the next sync after the
+  account reopens. A re-hire (`reviveAccount`) reopens the row for whoever joins and
+  clears them.
 - **Password/session policy is entity-driven**, not property-driven: create
   `UserSecurityPolicy` rows and assign them to accounts via `policyId`
   (complexity rules, expiry, device limits, allowed login methods).

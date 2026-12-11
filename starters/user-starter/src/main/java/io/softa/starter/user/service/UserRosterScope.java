@@ -130,7 +130,7 @@ public class UserRosterScope {
         List<Long> adminRoleIds = roleService.searchList(new Filters().in(Role::getCode, ADMIN_ROLE_CODES))
                 .stream().map(Role::getId).toList();
         List<Long> userIds = adminRoleIds.isEmpty() ? List.of()
-                : userRoleRelService.searchList(new Filters().in(UserRoleRel::getRoleId, adminRoleIds))
+                : userRoleRelService.searchList(RoleHolders.inForce(new Filters().in(UserRoleRel::getRoleId, adminRoleIds)))
                         .stream().map(UserRoleRel::getUserId).distinct().toList();
         // Accounts holding an admin role (empty → sentinel -1L, avoids an ill-defined empty IN)...
         Filters roster = new Filters().in(ModelConstant.ID, userIds.isEmpty() ? List.of(-1L) : userIds);

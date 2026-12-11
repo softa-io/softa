@@ -26,6 +26,7 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserRoleRel;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.UserRoleSource;
+import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserIdentityService;
@@ -208,9 +209,9 @@ public class PlatformAdminBootstrap {
         return superAdminRole().map(role -> hasHolder(role.getId())).orElse(false);
     }
 
-    /** Whether any account in the current (platform) tenant holds this role. */
+    /** Whether any account in the current (platform) tenant that can act holds this role. */
     private boolean hasHolder(Long roleId) {
-        return userRoleRelService.exist(new Filters().eq(UserRoleRel::getRoleId, roleId));
+        return userRoleRelService.exist(RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, roleId)));
     }
 
     /**

@@ -45,8 +45,9 @@ import static org.mockito.Mockito.when;
  * <ul>
  *   <li>off-boarding releases the WORK EMAIL from the person's login identifiers, otherwise a
  *       recycled address lets a new hire verify by code into the previous holder's account;</li>
- *   <li>off-boarding and reviving both clear role grants, because re-hire REUSES the row — grants
- *       left behind would be inherited silently by the returning employee;</li>
+ *   <li>reviving clears role grants, because re-hire REUSES the row — grants left behind would be
+ *       inherited silently by whoever joins. Off-boarding keeps them, closed and granting nothing,
+ *       for a termination undone ({@code reinstate});</li>
  *   <li>off-boarding clears the person's password lock, for the same reuse reason: a lock left
  *       behind refuses the returning employee's password with nothing explaining it.</li>
  * </ul>
@@ -192,15 +193,78 @@ class OffBoardAndReviveTest {
     }
 
     @Test
-    void offBoarding_clearsRoleGrants_andClosesTheMembership() {
+    void offBoarding_closesTheMembership_andKeepsItsRoles() {
         UserAccount membership = account(AccountStatus.ACTIVE, "alice@acme.com", null);
+        membership.setRoles(List.of(7L));
         workContacts(null, null);
         when(identityService.findByProfile(PROFILE)).thenReturn(Optional.empty());
 
         accountService.offBoardWith(membership);
 
+        // Closed, it grants nothing; kept, a termination undone hands the roles back as they were.
         assertThat(membership.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
-        verify(roleRelService).deleteByFilters(any(Filters.class));
+        assertThat(membership.getRoles()).containsExactly(7L);
+        verify(roleRelService, never()).deleteByFilters(any(Filters.class));
+    }
+
+    // ── reinstate: a termination undone ──
+
+    private UserSecurityLog closing(String from) {
+        UserSecurityLog row = new UserSecurityLog();
+        row.setAction(SecurityAction.STATUS_CHANGED);
+        row.setOldValue(from);
+        row.setNewValue(AccountStatus.DEACTIVATED.name());
+        return row;
+    }
+
+    private UserAccount closed(String closedEmail) {
+        UserAccount account = account(AccountStatus.DEACTIVATED, null, null);
+        account.setTenantId(1L);
+        account.setClosedEmail(closedEmail);
+        account.setRoles(List.of(7L));
+        doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
+        doReturn(true).when(accountService).updateOne(any(UserAccount.class), eq(false));
+        return account;
+    }
+
+    @Test
+    void reinstating_reopensAsItWas_withItsEmailAndRoles() {
+        UserAccount account = closed("alice@acme.com");
+        when(securityLog.searchList(any(io.softa.framework.orm.domain.FlexQuery.class))).thenReturn(List.of(closing("FROZEN")));
+        doReturn(Optional.empty()).when(accountService).contactHolderInTenant(1L, "alice@acme.com", ACCOUNT);
+        doReturn(false).when(accountService).isEmailHeldByAnotherPerson("alice@acme.com", PROFILE, ACCOUNT);
+
+        assertThat(accountService.reinstate(ACCOUNT)).isTrue();
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.FROZEN);
+        assertThat(account.getEmail()).isEqualTo("alice@acme.com");
+        assertThat(account.getClosedEmail()).isNull();
+        assertThat(account.getRoles()).containsExactly(7L);
+        verify(roleRelService, never()).deleteByFilters(any(Filters.class));
+        assertThat(logged(SecurityAction.STATUS_CHANGED).getNewValue()).isEqualTo(AccountStatus.FROZEN.name());
+    }
+
+    @Test
+    void reinstating_leavesAnEmailAnotherAccountTook() {
+        UserAccount account = closed("alice@acme.com");
+        when(securityLog.searchList(any(io.softa.framework.orm.domain.FlexQuery.class))).thenReturn(List.of());
+        doReturn(Optional.of(new UserAccount())).when(accountService).contactHolderInTenant(1L, "alice@acme.com", ACCOUNT);
+
+        assertThat(accountService.reinstate(ACCOUNT)).isTrue();
+
+        // Closed before the log kept it: a joined account comes back Active.
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(account.getEmail()).isNull();
+        assertThat(account.getClosedEmail()).isEqualTo("alice@acme.com");
+    }
+
+    @Test
+    void reinstating_anAccountThatIsNotClosed_changesNothing() {
+        UserAccount open = account(AccountStatus.ACTIVE, "alice@acme.com", null);
+        doReturn(Optional.of(open)).when(accountService).getById(ACCOUNT);
+
+        assertThat(accountService.reinstate(ACCOUNT)).isFalse();
+        verify(accountService, never()).updateOne(any(UserAccount.class), eq(false));
     }
 
     @Test

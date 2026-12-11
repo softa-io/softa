@@ -138,13 +138,13 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     /**
      * Off-board a membership: close it and strip what must not outlive it.
      *
-     * <p>Three things happen together because leaving any one of them out is a real defect:
+     * <p>Two things happen together because leaving either out is a real defect:
      *
      * <ol>
-     *   <li><b>status → DEACTIVATED</b> — the membership is over;</li>
-     *   <li><b>role grants cleared</b> — a closed membership carrying live grants is a standing
-     *       hole, and because a re-hire REVIVES this same row, grants left behind would be
-     *       silently inherited by the returning employee;</li>
+     *   <li><b>status → DEACTIVATED</b> — the membership is over: nobody signs into it, its sessions
+     *       end, and it grants nothing. Its roles stay on it, as on a frozen one, so a termination
+     *       undone ({@link #reinstate}) gives them back as they were; a re-hire, which REVIVES this
+     *       same row for whoever joins, clears them;</li>
      *   <li><b>the work email released from the person's login identifiers</b> — otherwise, once
      *       the address is recycled, a new hire holding it could verify by code straight into the
      *       previous holder's personal account.</li>
@@ -155,6 +155,21 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * @param accountId the membership to close
      */
     void offBoard(Long accountId);
+
+    /**
+     * Undo an off-boarding: the membership the person was leaving is theirs again, as it was.
+     *
+     * <p>For a termination withdrawn or moved ahead before it took effect — not a re-hire, which
+     * {@link #reviveAccount} reopens for whoever joins. The status goes back to what off-boarding
+     * closed (read from the security log; {@code ACTIVE} for a joined account, {@code PENDING}
+     * otherwise, when it cannot be told), and the enterprise email it released comes back unless
+     * another account took it meanwhile. The roles never left. The sessions off-boarding ended, and
+     * a login mobile it released, stay ended: the person signs in again.
+     *
+     * @param accountId the membership to reopen
+     * @return whether it was closed and is reopened
+     */
+    boolean reinstate(Long accountId);
 
     /**
      * Re-hire: reopen a closed membership as {@code PENDING}, for its own person and with the work

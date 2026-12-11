@@ -18,6 +18,7 @@ import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.UserRoleRel;
 import io.softa.starter.user.event.UserRoleRelChangedEvent;
+import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserRoleRelService;
 
@@ -188,11 +189,15 @@ public class UserRoleRelServiceImpl extends EntityServiceImpl<UserRoleRel, Long>
 
         for (Role role : systemRoles) {
             if (!RoleConstant.requiresAtLeastOneHolder(role)) continue;
-            long toRemove = rels.stream()
+            // Counted among the accounts that can act: a closed account keeps its roles until it is
+            // reinstated or re-hired, but administers nothing. Taking a role off one never strands it.
+            List<Long> ofRole = rels.stream()
                     .filter(r -> role.getId().equals(r.getRoleId()))
-                    .count();
-            long currentHolders = count(new Filters().eq(UserRoleRel::getRoleId, role.getId()));
-            if (currentHolders - toRemove <= 0) {
+                    .map(UserRoleRel::getId)
+                    .toList();
+            long toRemove = count(RoleHolders.inForce(new Filters().in(UserRoleRel::getId, ofRole)));
+            long currentHolders = count(RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, role.getId())));
+            if (toRemove > 0 && currentHolders - toRemove <= 0) {
                 throw new BusinessException(
                         "Cannot revoke the last holder of system role '" + role.getName()
                                 + "' (code=" + role.getCode() + ")");

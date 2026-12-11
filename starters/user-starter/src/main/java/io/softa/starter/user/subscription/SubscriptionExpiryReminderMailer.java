@@ -16,6 +16,7 @@ import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserRoleRel;
+import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserRoleRelService;
@@ -80,7 +81,7 @@ public class SubscriptionExpiryReminderMailer {
             return;
         }
         List<Long> adminUserIds = userRoleRelService.getDistinctFieldValue(
-                UserRoleRel::getUserId, new Filters().eq(UserRoleRel::getRoleId, adminRole.getId()));
+                UserRoleRel::getUserId, RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, adminRole.getId())));
         if (adminUserIds.isEmpty()) {
             log.warn("No TENANT_ADMIN users for tenant {}; skipping expiry reminder", message.tenantId());
             return;
