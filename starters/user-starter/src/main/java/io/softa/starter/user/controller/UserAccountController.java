@@ -61,6 +61,11 @@ public class UserAccountController extends EntityController<UserAccountService, 
 
     private static final String MODEL = "UserAccount";
     private static final String ROLES_FIELD = "roles";
+    private static final String STATUS_FIELD = "status";
+    private static final String STATUS_BY_ACTION =
+            "An account's status changes only through its actions: invite, revoke, freeze, unfreeze, unbind and re-hire.";
+    private static final String NOT_DELETED =
+            "Accounts are not deleted. Do not invite the person, or freeze the account, to keep them out.";
     private static final String PROFILE_FIELD = "profileId";
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
@@ -195,6 +200,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
         dropConsultantFlag(row);
+        refuseStatus(row);
         boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateCarryingLoginIdentifiers(
                 List.of(row), () -> modelService.updateOne(MODEL, row)));
         evictIfRolesTouched(row);
@@ -210,6 +216,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
         dropConsultantFlag(row);
+        refuseStatus(row);
         Map<String, Object> result = onRosterAccounts(List.of(idOf(row)),
                 () -> service.updateCarryingLoginIdentifiers(List.of(row),
                         () -> modelService.updateOneAndFetch(MODEL, row, ConvertType.REFERENCE)));
@@ -381,6 +388,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         rows.forEach(row -> {
             dropDerivedLock(row);
             dropConsultantFlag(row);
+            refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
         boolean ok = onRosterAccounts(ids, () -> service.updateCarryingLoginIdentifiers(
@@ -399,6 +407,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         rows.forEach(row -> {
             dropDerivedLock(row);
             dropConsultantFlag(row);
+            refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
         List<Map<String, Object>> result = onRosterAccounts(ids,
@@ -425,6 +434,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         // updateCarryingLoginIdentifiers) — and one value written to many rows could only collide.
         Assert.notTrue(values.containsKey("email") || values.containsKey("mobile"),
                 "Work email and mobile are changed per account, not by filter.");
+        refuseStatus(values);
         dropDerivedLock(values);
         dropConsultantFlag(values);
         // Emptiness is judged on what SURVIVES the derived-field drops, not on what arrived. A
@@ -445,22 +455,24 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 values)));
     }
 
-    @Operation(summary = "Delete one UserAccount — roster-scoped")
+    /**
+     * Refused: an account is never deleted. One is created with each employee record and closes when the
+     * employee leaves; someone who should not use the app is simply not invited, or is frozen. Deleting
+     * one would also blank the authorship of every change it made, which the audit log points at.
+     *
+     * <p>Shadowed and refused rather than left out: the generic {@code /{modelName}/deleteById} would
+     * otherwise take the call, and a tenant administrator passes the endpoint gate for every model.
+     */
+    @Operation(summary = "Refused — accounts are not deleted")
     @PostMapping("/deleteById")
     public ApiResponse<Boolean> deleteById(@RequestParam Long id) {
-        Long rowId = IdUtils.formatId(MODEL, id);
-        return ApiResponse.success(onRosterAccounts(List.of(rowId),
-                () -> modelService.deleteById(MODEL, rowId)));
+        throw new BusinessException(NOT_DELETED);
     }
 
-    @Operation(summary = "Delete several UserAccounts — roster-scoped")
+    @Operation(summary = "Refused — accounts are not deleted")
     @PostMapping("/deleteByIds")
     public ApiResponse<Boolean> deleteByIds(@RequestParam List<Long> ids) {
-        Assert.notEmpty(ids, "The IDs of the data to be deleted cannot be empty!");
-        validateIdList(ids);
-        List<Long> rowIds = IdUtils.formatIds(MODEL, ids);
-        return ApiResponse.success(onRosterAccounts(rowIds,
-                () -> modelService.deleteByIds(MODEL, rowIds)));
+        throw new BusinessException(NOT_DELETED);
     }
 
     @Operation(summary = "Search UserAccount display names — roster-scoped")
@@ -737,6 +749,20 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private static void dropConsultantFlag(Map<String, Object> row) {
         row.remove(CONSULTANT_FIELD);
+    }
+
+    /**
+     * Refuse a write that sets the account's status.
+     *
+     * <p>Each status is reached by one operation, which also does what the status promises: an invitation
+     * sends the link, a freeze signs the person out, a join records the activation time. A status written
+     * directly skipped all of that — a Pending account set to Active had nobody behind it and no activation
+     * time, and a bulk edit could do it to a whole list at once. Refused rather than dropped, unlike the
+     * derived fields: the caller asked for something this endpoint will never do, and a silent success
+     * would read as done.
+     */
+    private static void refuseStatus(Map<String, Object> row) {
+        Assert.notTrue(row.containsKey(STATUS_FIELD), STATUS_BY_ACTION);
     }
 
     /**
