@@ -26,6 +26,7 @@ import io.softa.framework.web.response.ApiResponse;
 import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.UserRoleRel;
+import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserRoleRelService;
 import io.softa.framework.base.enums.BuiltinRole;
@@ -146,7 +147,7 @@ public class UserInvitationController {
         List<Long> adminRoleIds = roleService.searchList(new Filters().in(Role::getCode, ADMIN_ROLE_CODES))
                 .stream().map(Role::getId).toList();
         List<Long> adminUserIds = adminRoleIds.isEmpty() ? List.of()
-                : userRoleRelService.searchList(new Filters().in(UserRoleRel::getRoleId, adminRoleIds))
+                : userRoleRelService.searchList(RoleHolders.inForce(new Filters().in(UserRoleRel::getRoleId, adminRoleIds)))
                         .stream().map(UserRoleRel::getUserId).distinct().toList();
         // Empty → sentinel -1L rather than an empty IN, which is ill-defined.
         Filters roster = new Filters()

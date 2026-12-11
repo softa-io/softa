@@ -156,6 +156,15 @@ class FlowOrgServiceTest {
     }
 
     @Test
+    void aClosedAccountKeepsItsRolesButApprovesNothingThroughThem() {
+        // 1004 left: its HR_ADMIN grant waits for a termination undone. A frozen holder still approves.
+        accounts(Map.of(1004L, "Deactivated", 1099L, "Frozen"));
+
+        withAccounts(() -> assertEquals(List.of(1099L),
+                org.getUsersByRoleCodes(List.of("HR_ADMIN")).stream().map(ApproverInfo::getUserId).toList()));
+    }
+
+    @Test
     void aDepartmentsOrAPositionsPeopleAreItsEmployeesInService() {
         // Frank left and Gwen has yet to start: both still hold department 10 and position 70, as Alice does.
         employee(6L, 1006L, "Frank", 10L, 2L).put("status", "Inactive");
@@ -258,13 +267,25 @@ class FlowOrgServiceTest {
         tables.computeIfAbsent(model, k -> new ArrayList<>()).add(row);
     }
 
-    /** The rows of {@code model} matching EQUAL or IN conditions, joined by AND — all FlowOrgService issues. */
+    /**
+     * The rows of {@code model} matching EQUAL, NOT_EQUAL or IN conditions, joined by AND — all FlowOrgService
+     * issues. A field {@code userId.status} reads the status of the account the row's {@code userId} names.
+     */
     private List<Map<String, Object>> rows(String model, Filters filters) {
         permissionChecksSkipped.add(ContextHolder.existContext() && ContextHolder.getContext().isSkipPermissionCheck());
         return tables.getOrDefault(model, List.of()).stream().filter(row -> matches(row, filters)).toList();
     }
 
-    private static boolean matches(Map<String, Object> row, Filters filters) {
+    private Object valueOf(Map<String, Object> row, String field) {
+        if (!field.equals("userId.status")) {
+            return row.get(field);
+        }
+        return tables.getOrDefault("UserAccount", List.of()).stream()
+                .filter(account -> account.get("id").equals(row.get("userId")))
+                .map(account -> account.get("status")).findFirst().orElse(null);
+    }
+
+    private boolean matches(Map<String, Object> row, Filters filters) {
         if (filters.getFilterUnit() == null) {
             if (filters.getLogicOperator() != LogicOperator.AND) {
                 throw new IllegalArgumentException("Unexpected logic " + filters.getLogicOperator());
@@ -272,10 +293,12 @@ class FlowOrgServiceTest {
             return filters.getChildren().stream().allMatch(child -> matches(row, child));
         }
         FilterUnit unit = filters.getFilterUnit();
+        Object value = valueOf(row, unit.getField());
         return switch (unit.getOperator()) {
-            case EQUAL -> Objects.equals(row.get(unit.getField()), unit.getValue());
-            case IN -> row.get(unit.getField()) != null
-                    && ((Collection<?>) unit.getValue()).contains(row.get(unit.getField()));
+            case EQUAL -> Objects.equals(value, unit.getValue());
+            // As SQL compares: a missing value is neither equal nor unequal.
+            case NOT_EQUAL -> value != null && !Objects.equals(value, unit.getValue());
+            case IN -> value != null && ((Collection<?>) unit.getValue()).contains(value);
             default -> throw new IllegalArgumentException("Unexpected operator " + unit.getOperator());
         };
     }

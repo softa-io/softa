@@ -27,8 +27,10 @@ import io.softa.framework.base.utils.Assert;
 import io.softa.framework.base.utils.SFunction;
 import io.softa.framework.orm.annotation.CrossTenant;
 import io.softa.framework.orm.annotation.SkipPermissionCheck;
+import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.domain.Orders;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.CompanyClock;
 import io.softa.framework.orm.service.TenantInfoService;
@@ -721,9 +723,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 securityLog.record(released);
             }
         });
-        // ② Clear role grants. A closed membership holding live grants is a standing hole by
-        // itself, and since a re-hire REVIVES this row, anything left here is silently inherited.
-        clearRoleGrants(account);
+        // ② The roles stay, as on a frozen account: a closed membership grants nothing — nobody
+        // signs into it and its sessions end below — and a termination undone hands them back as
+        // they were (reinstate). A re-hire REVIVES this row for whoever joins and clears them there.
         // ③ Links not yet used die with the membership.
         invitationService.revokeOutstandingLinks(account.getId());
         // ④ The enterprise email goes with the job: the mailbox is the company's to give to the next
@@ -747,6 +749,72 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         this.logStatusChange(account, previous, AccountStatus.DEACTIVATED, SecurityLogSource.SYSTEM, null);
         sessionService.revokeAccount(account.getId(), SessionRevokeReason.ORG_UNAVAILABLE);
         return true;
+    }
+
+    // @SkipPermissionCheck for offBoard's reason: it is reached from HR undoing a termination, by
+    // whoever may edit or cancel it, and nothing on the user models.
+    @SkipPermissionCheck
+    @Override
+    @CrossTenant
+    @Transactional
+    public boolean reinstate(Long accountId) {
+        UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
+        if (account == null || account.getStatus() != AccountStatus.DEACTIVATED) {
+            return false;
+        }
+        AccountStatus reopened = statusBeforeClosing(account);
+        String email = workContact(account.getClosedEmail());
+        if (email != null) {
+            // Checked as the account it is becoming again: closed, it would be refused nothing.
+            boolean taken = this.contactHolderInTenant(account.getTenantId(), email, account.getId()).isPresent()
+                    || JOINED_STATUSES.contains(reopened)
+                    && this.isEmailHeldByAnotherPerson(email, account.getProfileId(), account.getId());
+            if (taken) {
+                log.warn("Account {} reopened without its enterprise email {}: another account took it",
+                        account.getId(), ContactMasking.email(email));
+            } else {
+                account.setEmail(email);
+                account.setClosedEmail(null);
+                UserSecurityLog restored = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
+                        SecurityLogSource.SYSTEM, account, null);
+                restored.setNewValue(ContactMasking.email(email));
+                restored.setReason(REINSTATED);
+                securityLog.record(restored);
+            }
+        }
+        account.setStatus(reopened);
+        // A status change, whatever it returns to: back to Frozen is the freeze standing, not a new one.
+        UserSecurityLog back = securityLog.entry(SecurityAction.STATUS_CHANGED, SecurityLogSource.SYSTEM, account, null);
+        back.setOldValue(AccountStatus.DEACTIVATED.name());
+        back.setNewValue(reopened.name());
+        back.setReason(REINSTATED);
+        securityLog.record(back);
+        this.updateOne(account, false);
+        return true;
+    }
+
+    /** Why the security log says an account came back. */
+    static final String REINSTATED = "Reinstated";
+
+    /**
+     * The status off-boarding closed: the one the last move to {@code DEACTIVATED} left. When the log
+     * cannot tell — closed before it was kept, or by hand — a joined account is {@code ACTIVE} and one
+     * nobody has joined {@code PENDING}.
+     */
+    private AccountStatus statusBeforeClosing(UserAccount account) {
+        AccountStatus fallback = account.getProfileId() != null ? AccountStatus.ACTIVE : AccountStatus.PENDING;
+        FlexQuery lastClosing = new FlexQuery(new Filters()
+                .eq(UserSecurityLog::getAccountId, account.getId())
+                .eq(UserSecurityLog::getAction, SecurityAction.STATUS_CHANGED)
+                .eq(UserSecurityLog::getNewValue, AccountStatus.DEACTIVATED.name()),
+                Orders.ofDesc(ModelConstant.ID));
+        lastClosing.setLimitSize(1);
+        return securityLog.searchList(lastClosing).stream().findFirst()
+                .map(UserSecurityLog::getOldValue)
+                .flatMap(name -> java.util.Arrays.stream(AccountStatus.values())
+                        .filter(status -> status.name().equals(name)).findFirst())
+                .filter(status -> status != AccountStatus.DEACTIVATED)
+                .orElse(fallback);
     }
 
     @Override
@@ -1201,7 +1269,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * whose tenant is not the ambient one (re-hire from a roster spanning tenants). Same question,
      * asked of the company the ROW belongs to rather than the company the operator is working in.
      */
-    private Optional<UserAccount> contactHolderInTenant(Long tenantId, String contact, Long exceptAccountId) {
+    Optional<UserAccount> contactHolderInTenant(Long tenantId, String contact, Long exceptAccountId) {
         // Trimmed to the form the columns hold (workContact). Not lowercased: case-insensitivity of
         // this equality is the MySQL *_ci collation of the email / mobile columns — a known,
         // accepted dependency, the same one every other equality on these columns already has.

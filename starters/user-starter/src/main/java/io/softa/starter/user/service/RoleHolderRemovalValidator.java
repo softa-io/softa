@@ -26,6 +26,9 @@ import io.softa.starter.user.entity.Role;
  * service did: a link removed through {@code UserAccount.roles}, or a membership moved to another role in
  * place, went around it and could leave a tenant with no administrator. A validator runs on every write
  * root, so every path now meets the same check.
+ *
+ * <p>Holders are counted as {@link RoleHolders#inForce} counts them: a closed account keeps its roles and holds
+ * none of them. Its row leaving takes no holder away, and it is no holder to fall back on.
  */
 @Component
 @Order(25)
@@ -50,7 +53,7 @@ public class RoleHolderRemovalValidator implements ModelWriteValidator {
         if (ids == null || ids.isEmpty()) return;
         Map<Object, Long> removedByRole = new HashMap<>();
         inSystemContext(() -> modelService.searchList(MEMBERSHIP,
-                new FlexQuery(List.of("id", ROLE_ID), new Filters().in("id", ids))))
+                new FlexQuery(List.of("id", ROLE_ID), RoleHolders.inForce(new Filters().in("id", ids)))))
                 .forEach(rel -> {
                     Object role = idOf(rel.get(ROLE_ID));
                     if (role != null) removedByRole.merge(role, 1L, Long::sum);
@@ -62,7 +65,8 @@ public class RoleHolderRemovalValidator implements ModelWriteValidator {
     public void validateUpdate(WriteContext ctx) {
         if (!ctx.patch().containsKey(ROLE_ID) || ctx.originalRow() == null) return;
         Object before = idOf(ctx.originalRow().get(ROLE_ID));
-        if (before != null && !Objects.equals(String.valueOf(before), String.valueOf(idOf(ctx.patch().get(ROLE_ID))))) {
+        if (before != null && !Objects.equals(String.valueOf(before), String.valueOf(idOf(ctx.patch().get(ROLE_ID))))
+                && inForce(ctx.originalRow().get("id"))) {
             assertKeepsAHolder(before, 1L);
         }
     }
@@ -76,11 +80,19 @@ public class RoleHolderRemovalValidator implements ModelWriteValidator {
         Object code = roles.getFirst().get("code");
         role.setCode(code == null ? null : code.toString());
         if (!RoleConstant.requiresAtLeastOneHolder(role)) return;
-        long holders = inSystemContext(() -> modelService.count(MEMBERSHIP, new Filters().eq(ROLE_ID, roleId)));
+        long holders = inSystemContext(() -> modelService.count(MEMBERSHIP,
+                RoleHolders.inForce(new Filters().eq(ROLE_ID, roleId))));
         if (holders - removed <= 0) {
             throw new BusinessException("Cannot revoke the last holder of system role ''{0}'' (code={1})",
                     role.getName(), role.getCode());
         }
+    }
+
+    /** Whether the membership row grants an account that is not closed; a row not yet known counts. */
+    private boolean inForce(Object membershipId) {
+        if (membershipId == null) return true;
+        return inSystemContext(() -> modelService.count(MEMBERSHIP,
+                RoleHolders.inForce(new Filters().eq("id", membershipId)))) > 0;
     }
 
     private static Object idOf(Object value) {
