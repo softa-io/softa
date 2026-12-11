@@ -739,6 +739,35 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         this.updateOne(account, false);
     }
 
+    @SkipPermissionCheck
+    @CrossTenant
+    @Override
+    @Transactional
+    public void syncNames(Long accountId, String username, String fullName) {
+        UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
+        if (account == null || Boolean.TRUE.equals(account.getConsultant())) {
+            return;
+        }
+        String name = StringUtils.trimToNull(username);
+        String shown = StringUtils.trimToNull(fullName);
+        boolean renamed = name != null && !name.equals(account.getUsername());
+        boolean reshown = shown != null && !shown.equals(account.getNickname());
+        if (!renamed && !reshown) {
+            return;
+        }
+        if (renamed) {
+            if (this.usernameHolder(account.getTenantId(), name, accountId).isPresent()) {
+                throw new BusinessException("User name already exists: " + name);
+            }
+            log.info("Account {}: user name {} becomes {}.", accountId, account.getUsername(), name);
+            account.setUsername(name);
+        }
+        if (reshown) {
+            account.setNickname(shown);
+        }
+        this.updateOne(account, false);
+    }
+
     /**
      * Drop the push registrations of an account that can no longer be entered: a device that never
      * asks again would otherwise go on receiving the company's notifications. Once the freeze or

@@ -201,6 +201,17 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void syncInviteMobile(Long accountId, String mobile);
 
     /**
+     * The employee record's number or name changed: the account's user name and the name shown for
+     * it follow. A blank one leaves what the account has. In every status — a closed account keeps
+     * its user name, and the record it belongs to is still what names it. A consultant's account is
+     * the platform's and is left alone.
+     *
+     * <p>Refused when the user name is another account's in the tenant. Whoever is signed in stays
+     * signed in; the next password sign-in types the new user name.
+     */
+    void syncNames(Long accountId, String username, String fullName);
+
+    /**
      * Reopen a closed account for somebody taken on again: Pending, with the contacts given, no
      * roles and no password — they accept a new invitation, or an administrator sets an initial
      * password. The account keeps its id, so the records that point at it still do.

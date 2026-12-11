@@ -593,7 +593,8 @@ Inject the service interfaces:
   same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
   `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
   moved to `closedEmail` / `closedMobile`), `syncEnterpriseEmail` / `syncInviteMobile` (the employee
-  record's contacts onto the account), `changeMobile` / `changeEmail`,
+  record's contacts onto the account), `syncNames(accountId, username, fullName)` (its number and
+  name onto the account's user name and name), `changeMobile` / `changeEmail`,
   `setInitialPassword(accountId)` (an administrator sets a generated password, returned once;
   its holder replaces it at the next sign-in).
 - `LoginService` — `generateSessionId(userId)` (creates the Redis session),
