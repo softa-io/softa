@@ -94,9 +94,10 @@ public class AdminProvisioningService {
         // account. registerInvitedUser refuses a duplicate WITHIN this tenant.
 
         return inTenantContext(request.getTenantId(), () -> {
-            // An account with no user name and no password: a tenant administrator signs in with a
-            // verification code. No display name captured at admin-provisioning time → null falls
-            // back to the email.
+            // An account with no user name and no password: the tenant's first administrator signs in
+            // with a verification code, and may set a password once the application gives the account
+            // a user name. No display name captured at admin-provisioning time → null falls back to
+            // the email.
             Long userId = accountService.registerInvitedUser(null, request.getEmail(), request.getMobile(), null).getId();
 
             // Belt and braces behind the READY gate above, which already implies this: READY means every

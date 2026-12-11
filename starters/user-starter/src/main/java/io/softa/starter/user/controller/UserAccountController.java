@@ -927,8 +927,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
 
     /**
      * Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with every other
-     * tenant-side write; the service refuses the caller's own account and the accounts that sign
-     * in with verification codes only.
+     * tenant-side write; the service refuses the caller's own account, the accounts that sign in
+     * with verification codes only, and a tenant administrator's.
      */
     @Operation(summary = "Set an initial password for an account — generated here and returned this once; "
             + "its holder must replace it at the next sign-in")

@@ -100,6 +100,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             "No accessible tenant. Please contact the platform administrator.";
     private static final String CODE_ONLY_MESSAGE =
             "This account signs in with a verification code, not a password.";
+    private static final String ADMIN_INITIAL_PASSWORD_MESSAGE =
+            "This initial password no longer works for your account. Sign in with a verification "
+                    + "code, then set your own password.";
 
     /** From this failure on, the refusal says how many tries are left before the lock. */
     private static final int WARN_FROM_FAILURE = 7;
@@ -521,9 +524,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * may be entered; an administrator-set password is replaced first.
      */
     private AuthenticationResult afterPassword(UserAccount account, UserCredential credential) {
-        // Said only to someone who has the password, so it tells an outsider nothing.
-        if (administrators.isTenantAdmin(account.getId())) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED, CODE_ONLY_MESSAGE);
+        // An initial password is one somebody else has seen. On an account that has since been made
+        // a tenant administrator's it opens nothing: its holder signs in with a code and sets their
+        // own. Said only to someone who has the password, so it tells an outsider nothing.
+        if (Boolean.TRUE.equals(credential.getInitialPassword()) && administrators.isTenantAdmin(account.getId())) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
+                    ADMIN_INITIAL_PASSWORD_MESSAGE);
         }
         BusinessException webOnly = ClientInfo.current().isApp() ? webOnlyRefusal(account) : null;
         if (webOnly != null) {

@@ -1301,6 +1301,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
                     "This account signs in with a verification code, so it has no password to set.");
         }
+        // Whoever sets an initial password has seen it, and could sign in as the administrator.
+        if (administrators.isTenantAdmin(account.getId())) {
+            throw new BusinessException("A tenant administrator sets their own password, so an initial "
+                    + "password cannot be set for this account.");
+        }
         if (StringUtils.isBlank(account.getUsername())) {
             throw new BusinessException("This account has no user name to sign in with a password.");
         }

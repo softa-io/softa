@@ -150,14 +150,28 @@ class PasswordLoginTest {
     }
 
     @Test
-    void aTenantAdministrator_isToldToUseACode_onlyAfterThePasswordWasRight() {
+    void aTenantAdministrator_signsInWithTheirOwnPassword_likeAnyoneElse() {
+        when(world.administrators.isTenantAdmin(100L)).thenReturn(true);
+
+        assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").isResolved()).isTrue();
+    }
+
+    /**
+     * Whoever set an initial password has seen it. An employee given one and then made an
+     * administrator must not be an account HR can walk into: the initial password opens nothing,
+     * and its holder signs in with a code and sets their own.
+     */
+    @Test
+    void anInitialPassword_opensNothingOnATenantAdministratorsAccount() {
         when(world.administrators.isTenantAdmin(100L)).thenReturn(true);
         when(world.credentialService.recordPasswordFailure(adasPassword)).thenReturn(1L);
+        adasPassword.setInitialPassword(true);
 
         // Someone guessing learns nothing: a wrong password is a wrong password.
         assertThat(refused("ACME", "E0042", "wrong").getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-        assertThat(refused("ACME", "E0042", "Right-Passw0rd").getErrorCode())
-                .isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED);
+        BusinessException refusal = refused("ACME", "E0042", "Right-Passw0rd");
+        assertThat(refusal.getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED);
+        assertThat(refusal).hasMessageContaining("verification code").hasMessageContaining("set your own password");
     }
 
     @Test

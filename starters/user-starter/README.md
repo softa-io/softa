@@ -118,8 +118,8 @@ app is not invited, or is frozen.
     filter on it (`["initialPassword", "=", true]`, `=` or `!=` only): the mark is on the
     credential, so `/UserAccount/searchPage`, `searchList` and `count` turn the condition into the
     account ids it selects.
-  - **Who has none**: an account with no user name cannot be given or set a password, and an
-    administrator's account does not use one (*Administrator accounts*).
+  - **Who has none**: an account with no user name cannot be given or set a password, and neither
+    can a consultant's or a platform account (*Administrator accounts*).
 - **Mobiles and emails are matched in one spelling.** `LoginIdentifiers` is the rule — an email
   trimmed and compared case aside, a mobile in its canonical E.164 form — and it is applied wherever
   one is typed at sign-in, looked up or hashed for the attempt counters. `UserAccount.email` keeps
@@ -219,15 +219,15 @@ app is not invited, or is frozen.
 
 ### Administrator accounts
 
-An account holding the Tenant Admin role, and every account of the platform tenant, signs in with a
-verification code only (`AdministratorAccounts`): password sign-in is refused
-(`PASSWORD_LOGIN_NOT_ALLOWED`), it is given no initial password, and forgot-password does nothing
-for it. Decided by the role held when asked — granting the role deletes no password, and taking it
-back makes the old one work again. The platform's first super-administrator keeps the password the
-bootstrap sets, for the day mail and SMS are what is broken.
+An account holding the Tenant Admin role opens everything in its tenant. It signs in like any other
+account of the tenant — a verification code, or a password its holder set — and three rules keep
+both in the holder's own hands (`AdministratorAccounts`). Decided by the role held when asked.
 
-Codes being the only way in, three rules keep such an account reachable and its codes its own:
-
+- **Its password is never one somebody else chose.** `setInitialPassword` is refused for it: whoever
+  sets an initial password has seen it. And an initial password set before the role was granted
+  signs in to nothing (`PASSWORD_LOGIN_NOT_ALLOWED`, said only after the password was right): the
+  holder signs in with a code and sets their own under `/me/password`. A forgotten password is reset
+  with a code or a link to the account's own mobile or email, as for anyone.
 - **The role needs somewhere to send a code.** Granting Tenant Admin to an account with no mobile
   and no email is refused, and so is clearing the last of the two on an account that holds the role
   (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and `UserAccount`, so the
@@ -240,7 +240,12 @@ Codes being the only way in, three rules keep such an account reachable and its 
   record, which HR edits; without this, HR writes their own number there, resets the administrator,
   and signs in as them with a code.
 - An application that clears an account's email from its own records (`syncEnterpriseEmail`) meets
-  the first rule too: the write is refused with the validator's sentence.
+  the second rule too: the write is refused with the validator's sentence.
+
+Every account of the platform tenant, and a consultant's, signs in with a verification code only
+(`AdministratorAccounts.codeOnly`): it is given no initial password, and forgot-password does
+nothing for it. The platform's first super-administrator keeps the password the bootstrap sets, for
+the day mail and SMS are what is broken.
 
 ## REST API
 
@@ -253,7 +258,7 @@ to choose from, or an initial password to replace, each with a single-use sign-i
 
 | Endpoint | Purpose |
 |---|---|
-| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an administrator's account; `passwordChangePending` when the password is an initial one |
+| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account; `passwordChangePending` when the password is an initial one |
 | `setFirstPassword` | Replace an initial password with the sign-in token, then enter the account |
 | `sendEmailCode` / `loginByEmailCode` | Email verification-code sign-in |
 | `sendMobileCode` / `loginByMobileCode` | Mobile verification-code sign-in |

@@ -156,6 +156,32 @@ class AdministratorAccountsTest {
                 .doesNotThrowAnyException());
     }
 
+    /** A tenant administrator uses a password like anyone in the tenant; codes only is for the platform's and a consultant's. */
+    @Test
+    void aTenantAdministratorMayHaveAPassword_aPlatformOrConsultantAccountSignsInByCodeOnly() {
+        UserAccount admin = account(ADMIN);
+        admin.setUsername("E0001");
+        assertThat(administrators.codeOnly(admin)).isFalse();
+        assertThat(administrators.ownPasswordAllowed(admin, false)).isTrue();
+
+        UserAccount consultant = account(EMPLOYEE);
+        consultant.setUsername("C0001");
+        consultant.setConsultant(true);
+        assertThat(administrators.codeOnly(consultant)).isTrue();
+        assertThat(administrators.ownPasswordAllowed(consultant, false)).isFalse();
+
+        UserAccount platform = account(PLATFORM_OPS);
+        platform.setTenantId(-1L);
+        platform.setUsername("ops@example.com");
+        assertThat(administrators.codeOnly(platform)).isTrue();
+        // The first super-administrator: it holds a password already, and keeps it.
+        assertThat(administrators.ownPasswordAllowed(platform, true)).isTrue();
+        assertThat(administrators.ownPasswordAllowed(platform, false)).isFalse();
+
+        // No user name, nothing to sign in with a password as.
+        assertThat(administrators.ownPasswordAllowed(account(HR), true)).isFalse();
+    }
+
     @Test
     void theRoleHeldNowDecides_notTheOneHeldOnce() {
         // HR was an administrator until the role was taken back.

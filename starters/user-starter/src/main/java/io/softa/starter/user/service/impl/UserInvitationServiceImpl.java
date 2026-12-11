@@ -605,8 +605,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         UserAccount account = accountService.getById(invitation.getUserId())
                 .orElseThrow(() -> new BusinessException("Account not found."));
         // The link proves the mailbox it was sent to, and only while that mailbox is still the
-        // account's: an address changed since — or an account frozen, closed or made an
-        // administrator's since — leaves the link worth nothing.
+        // account's: an address changed since — or an account frozen or closed since, or one that
+        // signs in with codes only — leaves the link worth nothing.
         if (account.getStatus() != AccountStatus.ACTIVE
                 || !this.addressedToIt(invitation, account)
                 || administrators.codeOnly(account)) {

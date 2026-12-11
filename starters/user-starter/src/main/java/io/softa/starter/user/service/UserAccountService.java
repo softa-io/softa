@@ -276,9 +276,9 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * <p>Setting one again is how an administrator resets a password — the earlier one stops working.
      *
      * <p>Refused for the caller's own account, for an account that is invited (withdraw the
-     * invitation first), frozen (unfreeze it first) or closed, for one without a user name, and
-     * for the accounts that sign in with verification codes only: the platform tenant's, a
-     * consultant's, a tenant administrator's.
+     * invitation first), frozen (unfreeze it first) or closed, for one without a user name, for
+     * the accounts that sign in with verification codes only (the platform tenant's, a
+     * consultant's), and for a tenant administrator's, whose holder sets their own.
      */
     InitialPasswordResult setInitialPassword(Long accountId);
 

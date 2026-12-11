@@ -23,21 +23,24 @@ import io.softa.starter.user.service.UserRoleRelService;
 import org.apache.commons.lang3.StringUtils;
 
 /**
- * Which accounts are administrators' — the ones that do not use a password.
+ * What an administrator's account is held to.
  *
- * <p>An administrator's account opens everything in its tenant, so it signs in only with a
- * verification code sent to its own mobile or email: no password to guess, to share, or to be set
- * by somebody else. That covers an account holding the tenant administrator role, and every
- * account of the platform tenant. (The platform's first super administrator keeps a password — it
- * is how the platform is entered when mail and SMS are down — and is told apart where it is created,
- * not here.)
+ * <p>An account holding the tenant administrator role opens everything in its tenant. It signs in
+ * like any other account of the tenant — with a verification code, or with a password its holder
+ * set — and three rules keep both in the holder's own hands:
+ * <ul>
+ *   <li>its password is never one somebody else chose: no initial password is set for it, and one
+ *       set before the role was granted signs in to nothing (the holder sets their own);</li>
+ *   <li>it always has somewhere to send a code ({@link TenantAdminContactValidator}), which is also
+ *       how a forgotten password is reset;</li>
+ *   <li>only another administrator may move where its codes go ({@link #requireAdministratorFor}).</li>
+ * </ul>
  *
- * <p>Decided by the role held at the moment of asking. Granting the role does not delete a
- * password, and taking the role back makes the old password work again.
+ * <p>An account of the platform tenant, and a consultant's, signs in with a verification code only
+ * ({@link #codeOnly}). The platform's first super administrator keeps a password — it is how the
+ * platform is entered when mail and SMS are down — and is told apart where it is created, not here.
  *
- * <p>Codes are then the only way in, which is why such an account always has somewhere to send
- * one ({@link TenantAdminContactValidator}) and why only another administrator may move where its
- * codes go ({@link #requireAdministratorFor}).
+ * <p>Decided by the role held at the moment of asking.
  */
 @Component
 @RequiredArgsConstructor
@@ -112,29 +115,26 @@ public class AdministratorAccounts {
     }
 
     /**
-     * Whether the account signs in with verification codes only: a consultant's, the platform
-     * tenant's, or a tenant administrator's. Such an account is never given a password — no
-     * initial password, no reset by code or by link.
+     * Whether the account signs in with verification codes only: a consultant's or the platform
+     * tenant's. Such an account is never given a password — no initial password, no reset by code
+     * or by link.
      *
      * <p>The first platform super-administrator is the one exception, and it is one by already
      * holding a password: the bootstrap sets it, so that the platform can still be entered when
-     * mail and SMS are what is broken. Nothing here takes a password away, and password sign-in
-     * asks only whether the account is a tenant administrator's ({@link #isTenantAdmin}) — a
-     * consultant's or platform account has no password to sign in with in the first place.
+     * mail and SMS are what is broken. Nothing here takes a password away — a consultant's or
+     * platform account has no password to sign in with in the first place.
      */
     public boolean codeOnly(UserAccount account) {
-        return account != null && (Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account)
-                || this.isTenantAdmin(account.getId()));
+        return account != null && (Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account));
     }
 
     /**
-     * Whether the account's holder may set or change its password themselves. Not a tenant
-     * administrator's; not a consultant's or a platform account's unless it holds one already,
-     * which is the platform's first super-administrator; and not an account with no user name,
-     * which could never sign in with it.
+     * Whether the account's holder may set or change its password themselves. Not a consultant's
+     * or a platform account's unless it holds one already, which is the platform's first
+     * super-administrator; and not an account with no user name, which could never sign in with it.
      */
     public boolean ownPasswordAllowed(UserAccount account, boolean hasPassword) {
-        if (account == null || StringUtils.isBlank(account.getUsername()) || this.isTenantAdmin(account.getId())) {
+        if (account == null || StringUtils.isBlank(account.getUsername())) {
             return false;
         }
         return hasPassword || !(Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account));

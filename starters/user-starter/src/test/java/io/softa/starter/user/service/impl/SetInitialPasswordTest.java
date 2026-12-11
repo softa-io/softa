@@ -211,4 +211,13 @@ class SetInitialPasswordTest {
 
         verify(credentials(), never()).setInitialPassword(any(), any());
     }
+
+    /** Whoever sets an initial password has seen it: on an administrator's account that is a way in. */
+    @Test
+    void notForATenantAdministratorsAccount_whichSetsItsOwn() {
+        when(wired("administrators", AdministratorAccounts.class).isTenantAdmin(account.getId())).thenReturn(true);
+
+        assertThat(refused()).hasMessageContaining("tenant administrator sets their own password");
+        verify(credentials(), never()).setInitialPassword(any(), any());
+    }
 }
