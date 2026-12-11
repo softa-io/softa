@@ -93,6 +93,16 @@ class PhoneUtilsTest {
         Assertions.assertTrue(PhoneUtils.hasDigitsOfItsCountry(number));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"+15551234", "+442079460", "+60312345"})
+    void aNumberShortOfItsAreaCodeHasNotTheDigitsOfItsCountry(String number) {
+        Assertions.assertFalse(PhoneUtils.hasDigitsOfItsCountry(number));
+        BusinessException e = Assertions.assertThrows(BusinessException.class, () -> PhoneUtils.toE164(number));
+        Assertions.assertTrue(e.getMessage().contains("number of digits"), e.getMessage());
+        // Spelled as it is all the same: a stored one still finds its row.
+        Assertions.assertEquals(number, PhoneUtils.canonical(number));
+    }
+
     @Test
     void aCallingCodeTypedTwiceIsTooLong_thoughTollFreeNumbersHaveAsManyDigits() {
         Assertions.assertFalse(PhoneUtils.hasDigitsOfItsCountry("+656580117034"));
