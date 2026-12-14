@@ -83,7 +83,8 @@ public final class LoginIdentifiers {
 
     /**
      * The same set for a work contact ({@code UserAccount.email} / {@code mobile}): collapsed and
-     * trimmed-as-typed, case kept, because those columns keep HR's case and rely on the collation.
+     * trimmed-as-typed, case kept. An email is matched case aside by its callers: rows written before
+     * {@link #workContact} lowercased it keep the case HR typed.
      */
     public static List<String> workContactSpellings(String contact) {
         String trimmed = StringUtils.trimToNull(contact);
@@ -99,6 +100,16 @@ public final class LoginIdentifiers {
 
     private static List<String> spellings(String... forms) {
         return Stream.of(forms).filter(StringUtils::isNotBlank).distinct().toList();
+    }
+
+    /**
+     * A work contact as an account column stores it: trimmed, an email in lowercase, a mobile without
+     * the separators it was typed with. One spelling per mailbox, so the tenant's unique index on the
+     * column sees "Ada@acme.com" and "ada@acme.com" as the one address they are.
+     */
+    public static String workContact(String contact) {
+        String value = StringUtils.trimToNull(contact);
+        return value != null && value.contains("@") ? value.toLowerCase(Locale.ROOT) : collapseMobile(value);
     }
 
     /**

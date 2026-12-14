@@ -60,9 +60,9 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * Create an account in the current tenant for somebody it is taking on: Pending, with no
      * password, and nobody contacted — inviting is a separate, visible step.
      *
-     * <p>When a closed account of the tenant had this mobile when it closed, that account is
-     * reopened instead (as {@link #reviveAccount} does), so a leaver who returns with their number
-     * keeps one account.
+     * <p>Always a new account, whatever number it is given: a closed account is reopened only by
+     * {@link #rehire} or {@link #reviveAccount}, which name it. A number a leaver closed with may be
+     * someone else's by now.
      *
      * <p>Refused, with the reason {@link #newAccountRefusal} gives, when the user name, the email or
      * the mobile already names another account of the tenant.
@@ -72,7 +72,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * @param email    may be blank
      * @param mobile   may be blank; one of the three is needed
      * @param fullName the name shown for the account; may be blank
-     * @return the account created or reopened
+     * @return the account created
      */
     UserAccount registerInvitedUser(String username, String email, String mobile, String fullName);
 
@@ -110,9 +110,6 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * Re-hire: reopen a closed account as {@code PENDING}, with the contacts on its employee record
      * (else the ones it closed with), keeping its user name and name. Sends nothing — HR follows
      * with the ordinary Send Invitation, or sets an initial password.
-     *
-     * <p>The explicit form of what {@link #registerInvitedUser} does when a create names a number a
-     * closed account left with: here the row is named by id.
      *
      * @throws io.softa.framework.base.exception.BusinessException unless the row is DEACTIVATED
      */

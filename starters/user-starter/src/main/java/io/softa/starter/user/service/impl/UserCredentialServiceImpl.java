@@ -142,7 +142,9 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
     /** {@code initialExpiresAt} is null for a password its owner chose, and set for an initial one. */
     private void store(UserAccount account, String rawPassword, LocalDateTime initialExpiresAt) {
         boolean initial = initialExpiresAt != null;
-        if (account == null || account.getId() == null || account.getTenantId() == null) {
+        // No tenant is no error: a deployment without tenants has none, and the model layer adds no
+        // tenant condition there.
+        if (account == null || account.getId() == null) {
             throw new BusinessException("Account not found.");
         }
         // Enforced HERE rather than at each call site: every way a person sets a password lands in

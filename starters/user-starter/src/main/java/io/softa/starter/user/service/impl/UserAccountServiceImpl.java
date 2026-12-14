@@ -242,9 +242,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * ({@link #accountsWithEmail}).
      */
     private static String workContact(String contact) {
-        // Trimmed, case kept; a mobile also loses its typed separators, so the equality queries on
-        // these columns see "+65 9123-4567" and "+6591234567" as the one number they are.
-        return LoginIdentifiers.collapseMobile(StringUtils.trimToNull(contact));
+        return LoginIdentifiers.workContact(contact);
     }
 
     private UserAccount buildUserAccount(UserAccountDTO accountInfo) {
@@ -274,7 +272,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     }
 
     /**
-     * Create an account for somebody the tenant is taking on, or reopen the closed one they left.
+     * Create an account for somebody the tenant is taking on.
      */
     // @SkipPermissionCheck: the path that pairs an employee with a login. Without it, a role granted
     // "create employee" — and nothing on the user models, which the role wizard does not require it
@@ -284,13 +282,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @Override
     @Transactional
     public UserAccount registerInvitedUser(String username, String email, String mobile, String fullName) {
-        // A leaver coming back with the number they left with: their closed account is reopened
-        // rather than a second one made beside it. Reset to PENDING with the new contacts, so from
-        // here it is treated exactly like a fresh create: invite, /join.
-        UserAccount closed = this.closedAccountHolding(currentTenantId(), mobile).orElse(null);
-        if (closed != null) {
-            return this.revive(closed, username, email, mobile, fullName);
-        }
+        // Always a new account. A closed one is reopened only by a re-hire, which names it through the
+        // employee it belonged to: matched by number, it would go to whoever has that number now — a
+        // recycled or shared one — with the leaver's documents, notifications and requests behind it.
         String refusal = this.accountRefusal(currentTenantId(), null, username, email, mobile);
         if (refusal != null) {
             throw new BusinessException(refusal);
@@ -324,26 +318,6 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     }
 
     /**
-     * The closed account of this tenant that had this number when it closed — the one a create with
-     * the same number reopens. The most recently closed when several had it: a number the tenant
-     * gave to one leaver after another belongs, if to any of them, to the last.
-     */
-    private Optional<UserAccount> closedAccountHolding(Long tenantId, String mobile) {
-        List<String> spellings = LoginIdentifiers.workContactSpellings(mobile);
-        if (tenantId == null || spellings.isEmpty()) {
-            return Optional.empty();
-        }
-        return acrossTenants(() -> this.searchList(contactFilter(UserAccount::getClosedMobile, spellings)
-                        .eq(UserAccount::getTenantId, tenantId)
-                        .eq(UserAccount::getStatus, AccountStatus.DEACTIVATED))).stream()
-                // Never a consultant's: that row is the platform's, reopened by authorizing the
-                // consultant again — and an employee is not hired into it.
-                .filter(closed -> closed.getConsultantId() == null)
-                .max(Comparator.comparing(UserAccount::getUpdatedTime,
-                        Comparator.nullsFirst(Comparator.naturalOrder())));
-    }
-
-    /**
      * The one place that decides whether an account with these names may be created here.
      *
      * <p>Within one tenant a user name, an email and a mobile each name one account — that is what
@@ -363,10 +337,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @CrossTenant
     @Override
     public String newAccountRefusal(String username, String email, String mobile) {
-        Long tenantId = currentTenantId();
-        // The closed account a create with this number would reopen never counts against it.
-        Long reopened = this.closedAccountHolding(tenantId, mobile).map(UserAccount::getId).orElse(null);
-        return this.accountRefusal(tenantId, reopened, username, email, mobile);
+        return this.accountRefusal(currentTenantId(), null, username, email, mobile);
     }
 
     /**
@@ -387,12 +358,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
 
     /** Another account of the tenant with this user name — closed ones too: the index covers them. */
     private Optional<UserAccount> usernameHolder(Long tenantId, String username, Long exceptAccountId) {
-        if (tenantId == null || StringUtils.isBlank(username)) {
+        if (StringUtils.isBlank(username)) {
             return Optional.empty();
         }
-        return acrossTenants(() -> this.searchList(new Filters()
-                        .eq(UserAccount::getTenantId, tenantId)
-                        .eq(UserAccount::getUsername, username.trim()))).stream()
+        return acrossTenants(() -> this.searchList(
+                        inTenant(new Filters().eq(UserAccount::getUsername, username.trim()), tenantId))).stream()
                 .filter(other -> !Objects.equals(other.getId(), exceptAccountId))
                 .findFirst();
     }
@@ -520,7 +490,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             account.setMobile(null);
         }
         // ⑤ Close the account, stop its devices receiving the tenant's notifications, and end
-        // every session signed into it: a closed account may be reopened for someone else, and a
+        // every session signed into it: a closed account may be reopened by a re-hire, and a
         // session left alive would be theirs the moment they join.
         account.setStatus(AccountStatus.DEACTIVATED);
         this.unregisterDevices(account.getId());
@@ -550,7 +520,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @SkipPermissionCheck
     @Transactional
     public void changeEmail(Long accountId, String email) {
-        String wanted = StringUtils.lowerCase(workContact(email));
+        String wanted = workContact(email);
         Assert.notNull(wanted, "An email is required.");
         UserAccount account = this.getById(accountId).orElseThrow(() -> new BusinessException("User not found."));
         account.setEmail(wanted);
@@ -895,8 +865,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // Trimmed to the form the columns hold (workContact); an email is matched case aside in
         // contactHolder.
         List<String> spellings = LoginIdentifiers.workContactSpellings(contact);
-        if (spellings.isEmpty() || tenantId == null) {
-            // No tenant means no scope to be unique within, so nothing is taken.
+        if (spellings.isEmpty()) {
             return Optional.empty();
         }
         return Stream.of(
@@ -1056,16 +1025,23 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     }
 
     private Optional<UserAccount> contactHolder(Long tenantId, SFunction<UserAccount, String> field, List<String> spellings) {
-        Filters inTenant = new Filters().eq(UserAccount::getTenantId, tenantId);
         if (spellings.size() == 1 && spellings.getFirst().contains("@")) {
             // An email, compared case aside: a plain equality is case-sensitive on PostgreSQL, and
             // "Ada@acme.com" and "ada@acme.com" are one mailbox.
             String email = spellings.getFirst();
-            return this.searchList(inTenant.startWith(field, likeLiteral(email))).stream()
+            return this.searchList(inTenant(new Filters().startWith(field, likeLiteral(email)), tenantId)).stream()
                     .filter(account -> email.equalsIgnoreCase(StringUtils.trim(field.apply(account))))
                     .findFirst();
         }
-        return this.searchList(contactFilter(field, spellings).and(inTenant)).stream().findFirst();
+        return this.searchList(inTenant(contactFilter(field, spellings), tenantId)).stream().findFirst();
+    }
+
+    /**
+     * The filter narrowed to one tenant's accounts. A deployment without tenants is one scope and its
+     * accounts carry no tenant, so there it is left as it is — as the model layer leaves every query.
+     */
+    private static Filters inTenant(Filters filters, Long tenantId) {
+        return tenantId == null ? filters : filters.and(new Filters().eq(UserAccount::getTenantId, tenantId));
     }
 
     /**
@@ -1099,6 +1075,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         for (Map<String, Object> row : rows) {
             if (row.containsKey(EMAIL_FIELD) || row.containsKey(MOBILE_FIELD)) {
                 this.refuseJoinedContactEdit(row);
+            }
+            // Stored as every other write stores it, so the unique index catches the same mailbox in
+            // another case.
+            if (row.get(EMAIL_FIELD) instanceof String email) {
+                row.put(EMAIL_FIELD, workContact(email));
             }
         }
         return write.get();
@@ -1471,8 +1452,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         }
         Filters base = tenantId == null ? new Filters() : new Filters().eq(UserAccount::getTenantId, tenantId);
         List<UserAccount> found = acrossTenants(() -> typed.contains("@")
-                // Case aside: the column keeps an address as it was typed, and "Ada@acme.com" and
-                // "ada@acme.com" are one mailbox.
+                // Case aside: rows written before emails were stored in lowercase keep the case they
+                // were typed in, and "Ada@acme.com" and "ada@acme.com" are one mailbox.
                 ? this.accountsWithEmail(base, typed)
                 : this.searchList(base.in(UserAccount::getMobile, LoginIdentifiers.loginSpellings(typed))));
         // A closed account holds no email or mobile; the filter is for the status alone.

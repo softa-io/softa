@@ -170,6 +170,21 @@ class UserCredentialServiceTest {
     }
 
     @Test
+    void aDeploymentWithoutTenants_storesAPasswordForAnAccountWithNone() {
+        // Its accounts carry no tenant, and the model layer adds no tenant condition there: no tenant is no error.
+        rowIs(null);
+        ArgumentCaptor<UserCredential> created = ArgumentCaptor.forClass(UserCredential.class);
+        doReturn(ROW).when(service).createOne(created.capture());
+        UserAccount withoutTenant = account();
+        withoutTenant.setTenantId(null);
+
+        service.setPassword(withoutTenant, PASSWORD);
+
+        assertThat(created.getValue().getTenantId()).isNull();
+        assertThat(created.getValue().getAccountId()).isEqualTo(ACCOUNT);
+    }
+
+    @Test
     void aNewPassword_replacesTheHash_endsTheLock_andIsNoLongerInitial() {
         UserCredential locked = stored(PasswordUtils.hash("0ldPassword"), null);
         locked.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(10));

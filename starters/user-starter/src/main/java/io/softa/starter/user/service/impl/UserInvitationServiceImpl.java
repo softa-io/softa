@@ -195,7 +195,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // it lives rather than retyped here, so the two cannot end up disagreeing.
         // The enterprise email is the record's Work Email; the invitation goes to the record's
         // personal mobile, which is the account's mobile from then on.
-        String email = StringUtils.trimToNull(accountService.archiveWorkContacts(userId).email());
+        String email = LoginIdentifiers.workContact(accountService.archiveWorkContacts(userId).email());
         String mobile = LoginIdentifiers.collapseMobile(StringUtils.trimToNull(
                 accountService.archivePersonalMobile(userId)));
         if (mobile == null) {
@@ -338,7 +338,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         }
         return accountService.findRegisteredInTenant(tenantId, email)
                 .filter(account -> account.getStatus() == AccountStatus.ACTIVE)
-                .filter(account -> !administrators.codeOnly(account));
+                .filter(account -> !administrators.codeOnly(account))
+                // No user name, nothing to sign in with: a password set here could never be used.
+                .filter(account -> StringUtils.isNotBlank(account.getUsername()));
     }
 
     /**

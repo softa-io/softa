@@ -6,7 +6,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.exception.BusinessException;
-import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.UserCredentialService;
@@ -67,8 +66,8 @@ class NewAccountTest {
         assertThat(created.getTenantId()).isEqualTo(ACME);
         assertThat(created.getStatus()).isEqualTo(AccountStatus.PENDING);
         assertThat(created.getUsername()).isEqualTo("E001");
-        // Trimmed, shown as HR typed it; matched case aside.
-        assertThat(created.getEmail()).isEqualTo("Ada@Acme.com");
+        // Trimmed and lowercased: the unique index then sees one mailbox whatever case HR typed.
+        assertThat(created.getEmail()).isEqualTo("ada@acme.com");
         assertThat(created.getMobile()).isEqualTo(MOBILE);
         assertThat(created.getPreferredName()).isEqualTo("Ada Lovelace");
         // No password is set for it: it gets one from its holder, or from an administrator.
@@ -162,29 +161,26 @@ class NewAccountTest {
     }
 
     @Test
-    void aLeaverComingBackWithTheirNumber_getsTheirClosedAccountReopened_notASecondOne() {
+    void aCreateWithTheNumberALeaverClosedWith_isANewAccount_andTheClosedOneStaysTheLeavers() {
+        // The number may be someone else's by now: recycled, or shared in a family. Reopening the row
+        // would hand them the leaver's documents, notifications and requests. Only a re-hire, naming
+        // the account through its employee, reopens it.
         UserAccount closed = accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> {
             other.setClosedMobile(MOBILE);
-            other.setClosedEmail("old@acme.com");
             other.setUsername("E001");
-            other.setPreferredName("Ada L");
         });
 
         assertThat(refusalInAcme("E077", EMAIL, MOBILE)).isNull();
         UserAccount created = createInAcme("E077", EMAIL, MOBILE, "Ada Lovelace");
 
-        assertThat(created).isSameAs(closed);
-        assertThat(accounts.all()).hasSize(1);
-        assertThat(closed.getStatus()).isEqualTo(AccountStatus.PENDING);
-        assertThat(closed.getUsername()).isEqualTo("E077");
-        assertThat(closed.getEmail()).isEqualTo(EMAIL);
-        assertThat(closed.getMobile()).isEqualTo(MOBILE);
-        assertThat(closed.getClosedMobile()).isNull();
-        assertThat(closed.getClosedEmail()).isNull();
-        assertThat(closed.getPreferredName()).isEqualTo("Ada Lovelace");
-        // Nothing of the previous stint signs anyone in or grants anything.
-        verify(credentialService).clearPassword(50L);
-        verify(roleRelService).deleteByFilters(any(Filters.class));
+        assertThat(created).isNotSameAs(closed);
+        assertThat(created.getStatus()).isEqualTo(AccountStatus.PENDING);
+        assertThat(created.getMobile()).isEqualTo(MOBILE);
+        assertThat(accounts.all()).hasSize(2);
+        assertThat(closed.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
+        assertThat(closed.getClosedMobile()).isEqualTo(MOBILE);
+        assertThat(closed.getUsername()).isEqualTo("E001");
+        verify(credentialService, never()).clearPassword(50L);
     }
 
     @Test
@@ -203,25 +199,5 @@ class NewAccountTest {
         // Nor by the re-hire action on the row itself.
         assertThatThrownBy(() -> accountService.rehire(50L))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("consultant's account");
-    }
-
-    @Test
-    void theClosedAccountOfAnotherTenant_isNotReopened() {
-        accounts.add(50L, GLOBEX, AccountStatus.DEACTIVATED, other -> other.setClosedMobile(MOBILE));
-
-        UserAccount created = createInAcme(null, null, MOBILE, "Ada");
-
-        assertThat(created.getId()).isNotEqualTo(50L);
-        assertThat(created.getTenantId()).isEqualTo(ACME);
-    }
-
-    @Test
-    void reopening_isRefused_whenTheNewEmailIsAnotherAccounts() {
-        accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> other.setClosedMobile(MOBILE));
-        accounts.add(51L, ACME, AccountStatus.ACTIVE, other -> other.setEmail(EMAIL));
-
-        assertThat(refusalInAcme(null, EMAIL, MOBILE)).isEqualTo(UserAccountServiceImpl.EMAIL_USED);
-        assertThatThrownBy(() -> createInAcme(null, EMAIL, MOBILE, "Ada"))
-                .isInstanceOf(BusinessException.class).hasMessage(UserAccountServiceImpl.EMAIL_USED);
     }
 }

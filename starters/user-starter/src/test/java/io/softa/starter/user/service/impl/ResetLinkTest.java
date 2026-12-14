@@ -135,6 +135,11 @@ class ResetLinkTest {
         when(administrators().codeOnly(account)).thenReturn(true);
         service.forgotPassword("ACME", "ada@acme.com");
 
+        // No user name, nothing to sign in with: a password set by the link could never be used.
+        when(administrators().codeOnly(account)).thenReturn(false);
+        account.setUsername(null);
+        service.forgotPassword("ACME", "ada@acme.com");
+
         verify(messageService, never()).sendMail(any(SendMailDTO.class));
     }
 

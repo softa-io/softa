@@ -225,6 +225,11 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return AccountErrorCodes.refusal(AccountErrorCodes.CODE_INCORRECT, "Incorrect code. Please try again.");
     }
 
+    /** Whether a password set for this account could be used: it signs in with its user name, the Employee ID. */
+    private static boolean hasUserName(UserAccount account) {
+        return StringUtils.isNotBlank(account.getUsername());
+    }
+
     /**
      * The lock as the login screen says it. One sentence for every account, with or without a mobile
      * or email: a sentence that depended on it would tell anyone who typed an Employee ID ten times
@@ -597,6 +602,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_ALREADY_SET,
                         "Your password is already set. Please log in again.");
             }
+            // Typed back in, the initial password would stop being initial and stay known to whoever set it.
+            if (credentialService.matchesPassword(credential, newPassword)) {
+                throw new BusinessException("New password cannot be the same as the initial password.");
+            }
             credentialService.setPassword(account, newPassword);
             history.record(LoginEvent.PASSWORD_SET, account.getId(), account.getTenantId(), null, null, null);
             AccountOption option = this.optionOf(account, false, false);
@@ -624,6 +633,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         }
         UserAccount account = target
                 .filter(found -> found.getStatus() != null && RESETTABLE_STATUSES.contains(found.getStatus()))
+                .filter(LoginServiceImpl::hasUserName)
                 .orElseThrow(LoginServiceImpl::incorrectCode);
         // Said only after the code passed, to whoever holds the account's own mobile or email.
         if (administrators.codeOnly(account)) {
@@ -653,6 +663,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         List<UserAccount> resettable = registered.stream()
                 .filter(account -> account.getStatus() != null && RESETTABLE_STATUSES.contains(account.getStatus()))
                 .filter(account -> !administrators.codeOnly(account))
+                .filter(LoginServiceImpl::hasUserName)
                 .filter(account -> this.unavailableReason(account.getTenantId()) == null)
                 .sorted(Comparator.comparing(UserAccount::getLastEnteredTime,
                         Comparator.nullsLast(Comparator.reverseOrder())))

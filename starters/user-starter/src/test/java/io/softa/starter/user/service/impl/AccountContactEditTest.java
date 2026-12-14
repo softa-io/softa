@@ -72,6 +72,16 @@ class AccountContactEditTest {
     }
 
     @Test
+    void anEditedEmail_isWrittenInLowercase_soTheUniqueIndexSeesTheSameMailboxInAnyCase() {
+        given(AccountStatus.PENDING, "old@acme.com", null);
+        Map<String, Object> row = patch("email", "  Ada.Lovelace@ACME.com ");
+
+        assertThat(edit(row)).isTrue();
+
+        assertThat(row.get("email")).isEqualTo("ada.lovelace@acme.com");
+    }
+
+    @Test
     void aJoinedAccountsEmail_isNotTheFormsToChange() {
         for (AccountStatus joined : List.of(AccountStatus.ACTIVE, AccountStatus.LOCKED, AccountStatus.FROZEN)) {
             given(joined, "old@acme.com", null);

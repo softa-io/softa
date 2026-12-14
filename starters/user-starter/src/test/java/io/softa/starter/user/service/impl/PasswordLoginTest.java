@@ -257,6 +257,20 @@ class PasswordLoginTest {
     }
 
     @Test
+    void theInitialPasswordTypedBackIn_isRefused_andTheTokenStaysUsable() {
+        // Kept, it would stop being initial and stay known to whoever set it.
+        adasPassword.setInitialPassword(true);
+        String token = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").authToken();
+
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.setFirstPassword(token, "Right-Passw0rd")))
+                .hasMessage("New password cannot be the same as the initial password.");
+        verify(world.credentialService, org.mockito.Mockito.never()).setPassword(eq(ada), anyString());
+
+        assertThat(world.service.setFirstPassword(token, "N3w-Passw0rd!").isResolved()).isTrue();
+    }
+
+    @Test
     void theTokenDies_whenTheAdministratorSetsThePasswordAgain() {
         adasPassword.setInitialPassword(true);
         String token = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").authToken();

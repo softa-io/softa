@@ -23,14 +23,17 @@ import io.softa.framework.orm.enums.OnDelete;
  * <p>Its own model rather than columns on {@link UserAccount}, because the two have opposite exposure:
  * the account list is ordinary browsable data, a password hash is not. Nothing reads or writes this
  * model but {@code UserCredentialService}; every generic model endpoint for it is refused
- * ({@code UserCredentialController}).
+ * ({@code UserCredentialController}). For the same reason it keeps no change log: a log entry holds the
+ * row before and after, and the Audit Log would hand the hashes to whoever may read it. Who set or reset a
+ * password is in the security log.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Model(
         idStrategy = IdStrategy.DISTRIBUTED_LONG,
         multiTenant = true,
-        copyable = false
+        copyable = false,
+        enableAuditLog = false
 )
 @Index(indexName = "uk_user_credential_account", fields = {"accountId"}, unique = true)
 public class UserCredential extends AuditableModel {

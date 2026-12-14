@@ -153,6 +153,20 @@ class JoinAndResetLoginTest {
     }
 
     @Test
+    void anAccountWithoutAUserName_isNotListed_norReset_itsPasswordCouldNeverBeUsed() {
+        // No Employee ID to type at password sign-in; the reset would only sign it out everywhere.
+        atAcme.setUsername(null);
+
+        assertThat(world.service.checkResetCode(MOBILE, "123456"))
+                .containsExactly(new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7"));
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.resetPasswordByCode("ACME", MOBILE, "123456", "N3w-Passw0rd!")).getErrorCode())
+                .isEqualTo(AccountErrorCodes.CODE_INCORRECT);
+        verify(world.credentialService, never()).setPassword(any(), any());
+        verify(world.sessionService, never()).revokeAccount(eq(100L), any(), any());
+    }
+
+    @Test
     void nothingToReset_saysWhy_toTheHolderOfTheCode() {
         // Signs in by code only: the same refusal the reset itself gives.
         when(world.administrators.codeOnly(atAcme)).thenReturn(true);

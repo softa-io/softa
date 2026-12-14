@@ -115,7 +115,8 @@ app is not invited, or is frozen.
     are: signing in with it, signing in with a code, choosing the account from the tenant list, or
     switching to it from another tenant. Each answers `passwordChangePending` — with `accountName`
     and `accountUsername`, for the page that asks for the new password to greet its holder and
-    show what the password signs in with — and `/login/setFirstPassword` replaces it and enters
+    show what the password signs in with — and `/login/setFirstPassword` replaces it — with a different
+    password: the initial one typed back in is refused, or it would stay known to whoever set it — and enters
     the account the way the person signed in (a code's proof still switches tenant afterwards; a
     switch ends the session it came from). `LoginService.openSession` refuses such an account
     (`PASSWORD_REQUIRED`), which covers a third-party sign-in. An account never given an initial
@@ -133,8 +134,10 @@ app is not invited, or is frozen.
     can a consultant's or a platform account (*Administrator accounts*).
 - **Mobiles and emails are matched in one spelling.** `LoginIdentifiers` is the rule — an email
   trimmed and compared case aside, a mobile in its canonical E.164 form — and it is applied wherever
-  one is typed at sign-in, looked up or hashed for the attempt counters. `UserAccount.email` keeps
-  the case it was typed in.
+  one is typed at sign-in, looked up or hashed for the attempt counters. `UserAccount.email` is
+  stored in lowercase (`LoginIdentifiers.workContact`, on every write), so the tenant's unique index
+  catches the same mailbox typed in another case; rows written before keep their case, which is why
+  lookups still compare case aside.
 - **Mobiles are E.164** (`+6591234567`). `UserAccount.mobile` declares
   `pattern = PhoneUtils.E164` and the `PHONE` widget, so a form, an import and the API refuse a
   number without its country code, or a changed one with the wrong number of digits for its country
@@ -212,9 +215,10 @@ app is not invited, or is frozen.
   different things and are deliberately not one field.
 - **A closed account keeps its row and gives up its contacts.** Off-boarding moves `email` and
   `mobile` to `closedEmail` / `closedMobile`, clears the password, the roles and the sessions, and
-  leaves `username`. The number and the address are free for another account of the tenant at once;
-  re-hiring — by the action, or by creating an account with the mobile it closed with — reopens
-  the same row.
+  leaves `username`. The number and the address are free for another account of the tenant at once.
+  Only a re-hire reopens the row, naming it through the employee it belonged to; creating an account
+  is always a new row, even with the mobile a closed one left with — that number may be someone
+  else's by now, and the old row carries the leaver's history.
 - **Password/session policy is entity-driven**, not property-driven: create
   `UserSecurityPolicy` rows and assign them to accounts via `policyId`
   (complexity rules, expiry, device limits, allowed login methods).
@@ -281,7 +285,7 @@ to choose from, or an initial password to replace, each with a single-use sign-i
 | `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for |
 | `inviteInfo` | What the invitation landing page may show for a token |
 | `forgetPassword` / `resetPassword` | Mail a reset link for the account with this email in the tenant the code names; set the password with the link |
-| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts it can reset — one per organization (`tenantCode`, `tenantName`, `username`), most recently entered first: joined and not frozen, signing in with a password, in an open organization. The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID |
+| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts it can reset — one per organization (`tenantCode`, `tenantName`, `username`), most recently entered first: joined and not frozen, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID |
 
 `GET /me/account` carries `canSwitchTenant`, which tells the client whether to show the switcher:
 the session's proven mobile or email opens another account, or the session has proven neither and
@@ -622,8 +626,7 @@ proves a code before switching tenant (`/login/sendSwitchCode`, `/login/verifySw
 Inject the service interfaces:
 
 - `UserAccountService` — `registerInvitedUser(username, email, mobile, fullName)` (how an account
-  comes into existence: Pending, no password, nobody contacted; a closed account of the tenant that
-  left with the same mobile is reopened instead), `newAccountRefusal(username, email, mobile)` (the
+  comes into existence: Pending, no password, nobody contacted; always a new row), `newAccountRefusal(username, email, mobile)` (the
   same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
   `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
   moved to `closedEmail` / `closedMobile`), `syncInviteEmail` / `syncInviteMobile` (the employee

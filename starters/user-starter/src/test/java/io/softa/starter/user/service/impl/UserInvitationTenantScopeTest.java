@@ -95,6 +95,7 @@ class UserInvitationTenantScopeTest {
     private UserAccount account() {
         UserAccount account = new UserAccount();
         account.setId(USER_ID);
+        account.setUsername("E0042");
         account.setEmail("invitee@example.test");
         account.setTenantId(ACCOUNT_TENANT);
         return account;
