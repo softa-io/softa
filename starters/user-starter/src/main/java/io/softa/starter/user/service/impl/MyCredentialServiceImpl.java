@@ -649,12 +649,19 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         return LoginIdentifiers.normalize(contact == Contact.MOBILE ? account.getMobile() : account.getEmail());
     }
 
+    /**
+     * The account's current mobile or email, for a step that changes it. Missing, the person came
+     * through a change screen opened while there was one (or one HR has since cleared); the way on is
+     * the add screen, so the refusal says so.
+     */
     private String requireCurrent(UserAccount account, Contact contact) {
         String value = current(account, contact);
         if (value == null) {
             throw contact == Contact.MOBILE
-                    ? AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_NOT_SET, "This account has no mobile number yet.")
-                    : AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_NOT_SET, "This account has no email yet.");
+                    ? AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_NOT_SET,
+                            "Your account has no login mobile yet. Go back and add one instead.")
+                    : AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_NOT_SET,
+                            "Your account has no login email yet. Go back and add one instead.");
         }
         return value;
     }

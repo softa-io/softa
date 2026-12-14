@@ -95,7 +95,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     private static final String INVITATION_PENDING_MESSAGE =
             "Your invitation has not been accepted yet. Open the link we sent you.";
     private static final String NO_COMPANY_MESSAGE =
-            "Your account is not linked to any organization. Please contact your administrator.";
+            "Your account is not linked to any organization. Please contact your organization administrator.";
     private static final String CONSULTANT_NO_ACCESS_MESSAGE =
             "No accessible organization. Please contact the platform administrator.";
     private static final String CODE_ONLY_MESSAGE =
@@ -212,7 +212,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             case FROZEN -> "your account has been deactivated";
             case DEACTIVATED -> "your membership of this organization has ended";
             case LOCKED -> "your account is locked";
-            case PENDING -> "your account has not been invited yet — ask your administrator to send the invitation";
+            case PENDING -> "your account has not been invited yet — ask your organization administrator to send the invitation";
             case INVITED -> "your account invitation has not been accepted yet";
             case ACTIVE -> "your account is not active";
         };
@@ -225,7 +225,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     static String lockedMessage() {
         return "Too many failed attempts. Password login is locked for " + LOCK_MINUTES
-                + " minutes. You can still log in with a verification code, or ask your administrator"
+                + " minutes. You can still log in with a verification code, or ask your organization administrator"
                 + " to set an initial password.";
     }
 

@@ -610,7 +610,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (account.getStatus() != AccountStatus.ACTIVE
                 || !this.addressedToIt(invitation, account)
                 || administrators.codeOnly(account)) {
-            throw new BusinessException("This link is no longer valid. Please contact your administrator.");
+            throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
         }
         credentialService.setPassword(account, newPassword);
         invitation.setStatus(InvitationStatus.ACCEPTED);
@@ -645,7 +645,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
             if (entry.reason() == JoinEntry.Reason.ALREADY_JOINED || this.accepted(rawToken)) {
                 return;
             }
-            throw new BusinessException("This link is no longer valid. Please contact your administrator.");
+            throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
         }
         // The link alone is not enough — it lands in a mailbox. The caller must have passed the code
         // sent to the invitation's own mobile or email, for this invitation.
