@@ -94,7 +94,7 @@ public class ConsultantAccessCheckerImpl implements ConsultantAccessChecker {
 
     private boolean resolve(Long accountId) {
         Optional<UserAccount> account = accountService.getById(accountId);
-        if (account.isEmpty() || !Boolean.TRUE.equals(account.get().getConsultant())) {
+        if (account.isEmpty() || account.get().getConsultantId() == null) {
             return true;
         }
         UserAccount found = account.get();

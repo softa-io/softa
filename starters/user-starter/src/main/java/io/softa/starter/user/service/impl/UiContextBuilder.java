@@ -395,7 +395,7 @@ public class UiContextBuilder {
      * <p>The same question {@code DefaultPermissionSnapshotProvider} asks of the same column, and
      * deliberately not shared with it: the two starters are independent, so sharing would mean a type
      * in the framework, and "consultant" is not a concept every deployment of the framework has. The
-     * duplicated rule is "this column is true" — rename the column and both sides stop compiling.
+     * duplicated rule is "this column is set" — rename the column and both sides stop finding it.
      * What actually went wrong once was this build not asking at all, which no shared helper fixes.
      */
     private boolean isConsultantAccount(Long userId) {
@@ -403,13 +403,8 @@ public class UiContextBuilder {
             return false;
         }
         List<Map<String, Object>> rows = modelService.searchList("UserAccount",
-                new FlexQuery(List.of("consultant"), new Filters().eq("id", userId)));
-        if (rows.isEmpty()) {
-            return false;
-        }
-        Object flag = rows.get(0).get("consultant");
-        // Boolean or 1/0, depending on how the driver maps the column.
-        return Boolean.TRUE.equals(flag) || (flag instanceof Number n && n.intValue() == 1);
+                new FlexQuery(List.of("consultantId"), new Filters().eq("id", userId)));
+        return !rows.isEmpty() && rows.get(0).get("consultantId") != null;
     }
 
     private static UiContext emptyGrants(UiContext out) {

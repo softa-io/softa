@@ -334,7 +334,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                         .eq(UserAccount::getStatus, AccountStatus.DEACTIVATED))).stream()
                 // Never a consultant's: that row is the platform's, reopened by authorizing the
                 // consultant again — and an employee is not hired into it.
-                .filter(closed -> !Boolean.TRUE.equals(closed.getConsultant()))
+                .filter(closed -> closed.getConsultantId() == null)
                 .max(Comparator.comparing(UserAccount::getUpdatedTime,
                         Comparator.nullsFirst(Comparator.naturalOrder())));
     }
@@ -414,7 +414,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             return null;
         }
         return this.contactHolderInTenant(tenantId, contact, exceptAccountId)
-                .map(holder -> Boolean.TRUE.equals(holder.getConsultant()) ? CONSULTANT_HERE
+                .map(holder -> holder.getConsultantId() != null ? CONSULTANT_HERE
                         : "Email".equals(label) ? EMAIL_USED : label + " already exists: " + contact)
                 .orElse(null);
     }
@@ -569,17 +569,19 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 .toList();
     }
 
+    /** A joined account's mobile was reset. */
     static final String TEMPLATE_RESET_USER = "user.reset-user";
-    /** The enterprise email of a joined account changed. */
+    /** A joined account's email was reset. */
     static final String TEMPLATE_EMAIL_CHANGED = "user.enterprise-email-changed";
 
     /**
-     * Reset User: replace a joined account's mobile with the personal mobile on the employee
-     * record, for a holder whose number changed and who can no longer get a code.
+     * Reset User: replace a joined account's mobile and email with the personal mobile and the Work
+     * Email on the employee record, for a holder who can no longer get a code at what the account
+     * has.
      *
-     * <p>This account alone. It stays joined: the enterprise email, the password and the status are
-     * untouched. The employee record is not written: it already holds the number, it is where it
-     * came from.
+     * <p>This account alone. It stays joined: the password and the status are untouched. The
+     * employee record is not written: it already holds the values, it is where they came from. A
+     * value the record does not have leaves the account's as it is.
      */
     @SkipPermissionCheck
     @CrossTenant
@@ -594,72 +596,115 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             throw new BusinessException("Only an account the employee has joined can be reset.");
         }
         administrators.requireAdministratorFor(account, "reset");
-        // Read from the employee record, never from the caller: the value cannot be whatever a
+        // Read from the employee record, never from the caller: the values cannot be whatever a
         // client chose to post, and it is the record HR has just corrected.
         String newMobile = LoginIdentifiers.normalize(this.archivePersonalMobile(userId));
-        if (newMobile == null) {
-            throw new BusinessException("This employee's record has no personal mobile — add it there first, then reset.");
+        String newEmail = StringUtils.lowerCase(workContact(this.archiveWorkContacts(userId).email()));
+        if (newMobile == null && newEmail == null) {
+            throw new BusinessException("This employee's record has no personal mobile and no Work Email "
+                    + "— add them there first, then reset.");
         }
         String oldMobile = account.getMobile();
-        if (newMobile.equals(LoginIdentifiers.normalize(oldMobile))) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_UNCHANGED,
-                    "No change to the mobile number. Update the employee profile first.");
+        String oldEmail = account.getEmail();
+        boolean mobileChanges = newMobile != null && !newMobile.equals(LoginIdentifiers.normalize(oldMobile));
+        boolean emailChanges = newEmail != null && !newEmail.equalsIgnoreCase(StringUtils.trimToEmpty(oldEmail));
+        if (!mobileChanges && !emailChanges) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.CONTACTS_UNCHANGED,
+                    "No change to the login mobile or email. Update the employee profile first.");
         }
-        // Another account of this tenant signs in with it. The same number in another tenant is
+        // Another account of this tenant signs in with it. The same value in another tenant is
         // another account, and no obstacle.
-        if (this.contactHolderInTenant(account.getTenantId(), newMobile, userId).isPresent()) {
+        if (mobileChanges && this.contactHolderInTenant(account.getTenantId(), newMobile, userId).isPresent()) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_TAKEN,
                     "This mobile number is already linked to another account.");
         }
-        this.changeMobile(userId, newMobile);
-        // Every device signed into this account: whoever holds the old number may be among them.
-        // And no device keeps receiving its notifications.
+        if (emailChanges && this.contactHolderInTenant(account.getTenantId(), newEmail, userId).isPresent()) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN,
+                    "This email is already linked to another account.");
+        }
+        if (mobileChanges) {
+            this.changeMobile(userId, newMobile);
+        }
+        if (emailChanges) {
+            this.changeEmail(userId, newEmail);
+        }
+        // Every device signed into this account: whoever holds the old mobile or email may be among
+        // them. And no device keeps receiving its notifications.
         sessionService.revokeAccount(userId, null, SessionRevokeReason.RESET_USER);
         if (pushDeviceService != null) {
             pushDeviceService.unregisterAccount(account.getId());
         }
 
-        // Tell the OLD number (it may be lost, but if not, the person learns of it) and the
-        // enterprise email; a failed send does not undo the reset, it is recorded with it. A
-        // platform notice: the platform's template through the platform's servers, so a company
-        // can neither rewrite nor swallow the warning that its HR changed someone's login. Sent in
-        // the account's company all the same: filed under it and counted against its quota.
+        // Each OLD address is told (it may be lost, but if not, the person learns of it), never a
+        // new one: if this reset was not the holder's own doing, the message reaches where they can
+        // still read it. One notice per address — the one about that address when it changed,
+        // otherwise the one about the other — and a failed send does not undo the reset, it is
+        // recorded with it. A platform notice: the platform's template through the platform's
+        // servers, so a company can neither rewrite nor swallow the warning that its HR changed
+        // someone's login. Sent in the account's company all the same: filed under it and counted
+        // against its quota. The new values are masked, for the same reason.
         Long tenantId = account.getTenantId();
-        // The new number masked: the old one may be in a stranger's hands, and a notice sent there
-        // must not hand them the number that now signs the person in.
-        ResetUserVariables vars = new ResetUserVariables(this.noticeNameOf(account),
-                this.companyNameOf(tenantId), StringUtils.defaultString(mobileFormat.mask(newMobile)), this.noticeTimeOf(account));
+        ResetUserVariables mobileNotice = mobileChanges ? new ResetUserVariables(this.noticeNameOf(account),
+                this.companyNameOf(tenantId), StringUtils.defaultString(mobileFormat.mask(newMobile)),
+                this.noticeTimeOf(account)) : null;
+        EnterpriseEmailChangedVariables emailNotice = emailChanges ? new EnterpriseEmailChangedVariables(
+                this.noticeNameOf(account), this.companyNameOf(tenantId),
+                StringUtils.defaultString(ContactMasking.email(newEmail)), this.noticeTimeOf(account)) : null;
+        String smsResult = null;
+        if (StringUtils.isNotBlank(oldMobile)) {
+            smsResult = this.remind(tenantId, () -> messageService.sendSms(mobileNotice != null
+                    ? SendSmsDTO.ofTemplate(oldMobile, TEMPLATE_RESET_USER, mobileNotice, MessageScope.PLATFORM)
+                    : SendSmsDTO.ofTemplate(oldMobile, TEMPLATE_EMAIL_CHANGED, emailNotice, MessageScope.PLATFORM)));
+        }
+        String mailResult = null;
+        if (StringUtils.isNotBlank(oldEmail)) {
+            mailResult = this.remind(tenantId, () -> messageService.sendMail(emailNotice != null
+                    ? SendMailDTO.ofTemplate(List.of(oldEmail), TEMPLATE_EMAIL_CHANGED, emailNotice, MessageScope.PLATFORM)
+                    : SendMailDTO.ofTemplate(List.of(oldEmail), TEMPLATE_RESET_USER, mobileNotice, MessageScope.PLATFORM)));
+        }
+        // One row per value reset, each with its own old and new value and the reminders sent.
+        if (mobileChanges) {
+            this.logReset(account, reason, mobileFormat.mask(oldMobile), mobileFormat.mask(newMobile), smsResult,
+                    emailChanges ? null : mailResult);
+        }
+        if (emailChanges) {
+            this.logReset(account, reason, ContactMasking.email(oldEmail), ContactMasking.email(newEmail),
+                    mobileChanges ? null : smsResult, mailResult);
+        }
+        log.info("Contacts of account {} reset (mobile: {}, email: {}). Reason: {}", userId, mobileChanges,
+                emailChanges, reason);
+    }
+
+    private void logReset(UserAccount account, String reason, String oldValue, String newValue, String smsResult,
+                          String mailResult) {
         List<String> channels = new ArrayList<>();
         List<String> results = new ArrayList<>();
-        if (StringUtils.isNotBlank(oldMobile)) {
+        if (smsResult != null) {
             channels.add("sms");
-            results.add("sms:" + this.remind(tenantId, () -> messageService.sendSms(SendSmsDTO.ofTemplate(
-                    oldMobile, TEMPLATE_RESET_USER, vars, MessageScope.PLATFORM))));
+            results.add("sms:" + smsResult);
         }
-        if (StringUtils.isNotBlank(account.getEmail())) {
+        if (mailResult != null) {
             channels.add("email");
-            results.add("email:" + this.remind(tenantId, () -> messageService.sendMail(SendMailDTO.ofTemplate(
-                    List.of(account.getEmail()), TEMPLATE_RESET_USER, vars, MessageScope.PLATFORM))));
+            results.add("email:" + mailResult);
         }
         UserSecurityLog row = securityLog.entry(SecurityAction.RESET_USER, SecurityLogSource.USER_ACCOUNTS, account);
         row.setReason(reason.trim());
-        row.setOldValue(mobileFormat.mask(oldMobile));
-        row.setNewValue(mobileFormat.mask(newMobile));
+        row.setOldValue(oldValue);
+        row.setNewValue(newValue);
         row.setReminderChannels(String.join(",", channels));
         row.setReminderResult(String.join(",", results));
         securityLog.record(row);
-        log.info("Mobile of account {} reset. Reason: {}", userId, reason);
     }
 
     @SkipPermissionCheck
     @CrossTenant
     @Override
-    public String enterpriseEmailRefusal(Long accountId, String email) {
+    public String inviteEmailRefusal(Long accountId, String email) {
         String wanted = workContact(email);
         UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
-        // A closed account takes no enterprise email (syncEnterpriseEmail leaves it alone), so there
-        // is nothing to refuse until a re-hire reopens it — and that is checked then.
-        if (wanted == null || account == null || account.getStatus() == AccountStatus.DEACTIVATED) {
+        // Only an account nobody has joined takes the record's email (syncInviteEmail), so only there
+        // is there anything to refuse.
+        if (wanted == null || account == null || !CONTACTS_EDITABLE.contains(account.getStatus())) {
             return null;
         }
         // This tenant only: the same address in another tenant is another account.
@@ -670,54 +715,19 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @CrossTenant
     @Override
     @Transactional
-    public void syncEnterpriseEmail(Long accountId, String email) {
-        UserAccount account = this.getById(accountId).orElse(null);
+    public void syncInviteEmail(Long accountId, String email) {
+        UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
         String wanted = workContact(email);
-        // A closed account carries no enterprise email: closing released the address for the next
-        // hire, and writing it back would block them. A re-hire takes it again when the row reopens.
-        if (account == null || account.getStatus() == AccountStatus.DEACTIVATED
+        if (account == null || !CONTACTS_EDITABLE.contains(account.getStatus())
                 || Objects.equals(StringUtils.lowerCase(wanted), StringUtils.lowerCase(account.getEmail()))) {
             return;
         }
-        String refusal = this.enterpriseEmailRefusal(accountId, wanted);
+        String refusal = this.inviteEmailRefusal(accountId, wanted);
         if (refusal != null) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN, refusal);
         }
-        String previous = account.getEmail();
         account.setEmail(wanted);
         this.updateOne(account, false);
-        // Before the person has joined nobody signs in with it yet: nothing to warn about.
-        if (!JOINED_STATUSES.contains(account.getStatus())) {
-            return;
-        }
-        // The old address (whoever holds it should know it no longer signs in) and the account's
-        // mobile; a failed send is recorded, it does not undo the change. A platform notice,
-        // like the reset-user one: the company cannot rewrite or swallow it.
-        // The new address masked, for the reason Reset User masks the new number: the old address
-        // may no longer be the person's.
-        EnterpriseEmailChangedVariables vars = new EnterpriseEmailChangedVariables(this.noticeNameOf(account),
-                this.companyNameOf(account.getTenantId()), StringUtils.defaultString(ContactMasking.email(wanted)),
-                this.noticeTimeOf(account));
-        List<String> channels = new ArrayList<>();
-        List<String> results = new ArrayList<>();
-        if (StringUtils.isNotBlank(previous)) {
-            channels.add("email");
-            results.add("email:" + this.remind(account.getTenantId(), () -> messageService.sendMail(SendMailDTO.ofTemplate(
-                    List.of(previous), TEMPLATE_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
-        }
-        String loginMobile = account.getMobile();
-        if (StringUtils.isNotBlank(loginMobile)) {
-            channels.add("sms");
-            results.add("sms:" + this.remind(account.getTenantId(), () -> messageService.sendSms(SendSmsDTO.ofTemplate(
-                    loginMobile, TEMPLATE_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
-        }
-        UserSecurityLog row = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
-                SecurityLogSource.EMPLOYEE_PROFILE, account);
-        row.setOldValue(ContactMasking.email(previous));
-        row.setNewValue(ContactMasking.email(wanted));
-        row.setReminderChannels(String.join(",", channels));
-        row.setReminderResult(String.join(",", results));
-        securityLog.record(row);
     }
 
     @SkipPermissionCheck
@@ -741,7 +751,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @Transactional
     public void syncNames(Long accountId, String username, String fullName) {
         UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
-        if (account == null || Boolean.TRUE.equals(account.getConsultant())) {
+        if (account == null || account.getConsultantId() != null) {
             return;
         }
         String name = StringUtils.trimToNull(username);
@@ -935,10 +945,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @SkipPermissionCheck
     @Override
     public WorkContacts archiveContactsForAccount(Long userId) {
-        String loginMobile = userId == null ? null : this.getById(userId)
-                .map(UserAccount::getMobile)
-                .orElse(null);
-        return this.archiveWorkContacts(userId).withMobiles(this.archivePersonalMobile(userId), loginMobile);
+        UserAccount account = userId == null ? null : this.getById(userId).orElse(null);
+        return this.archiveWorkContacts(userId).withAccount(this.archivePersonalMobile(userId),
+                account == null ? null : account.getMobile(), account == null ? null : account.getEmail());
     }
 
     @SkipPermissionCheck
@@ -1077,8 +1086,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     /** Contacts an account form may still edit: nobody has accepted the account yet. */
     private static final Set<AccountStatus> CONTACTS_EDITABLE = EnumSet.of(AccountStatus.PENDING, AccountStatus.INVITED);
 
-    static final String RESET_INSTEAD = "This account is already in use. Its email follows the employee "
-            + "profile, and its mobile is its holder's to change — or use Reset User.";
+    static final String RESET_INSTEAD = "This account is already in use. Its mobile and email are its "
+            + "holder's to change — or use Reset User.";
 
     @Override
     @Transactional
@@ -1127,7 +1136,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     private UserAccount revive(UserAccount account, String username, String email, String mobile, String fullName) {
         Long tenantId = account.getTenantId();
         Assert.notNull(tenantId, "An account must belong to a tenant to be reopened.");
-        if (Boolean.TRUE.equals(account.getConsultant())) {
+        if (account.getConsultantId() != null) {
             throw new BusinessException("This is a consultant's account, managed by the platform. "
                     + "It is reopened by authorizing the consultant again.");
         }

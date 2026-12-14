@@ -141,7 +141,7 @@ class NewAccountTest {
         // row they cannot see.
         accounts.add(50L, ACME, AccountStatus.ACTIVE, other -> {
             other.setMobile(MOBILE);
-            other.setConsultant(true);
+            other.setConsultantId(9L);
         });
 
         assertThat(refusalInAcme(null, null, MOBILE)).isEqualTo(UserAccountServiceImpl.CONSULTANT_HERE);
@@ -190,7 +190,6 @@ class NewAccountTest {
     @Test
     void aClosedConsultantAccountThatLeftWithTheNumber_isThePlatforms_andAnEmployeeIsNotHiredIntoIt() {
         UserAccount consultants = accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> {
-            other.setConsultant(true);
             other.setConsultantId(9L);
             other.setClosedMobile(MOBILE);
         });

@@ -166,7 +166,7 @@ class AdministratorAccountsTest {
 
         UserAccount consultant = account(EMPLOYEE);
         consultant.setUsername("C0001");
-        consultant.setConsultant(true);
+        consultant.setConsultantId(9L);
         assertThat(administrators.codeOnly(consultant)).isTrue();
         assertThat(administrators.ownPasswordAllowed(consultant, false)).isFalse();
 

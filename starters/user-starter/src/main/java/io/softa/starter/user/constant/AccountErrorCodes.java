@@ -38,6 +38,8 @@ public final class AccountErrorCodes {
     public static final String EMAIL_TAKEN = "EMAIL_TAKEN";
     /** The new email is the current one. */
     public static final String EMAIL_UNCHANGED = "EMAIL_UNCHANGED";
+    /** Reset User: the account already has the mobile and the email the employee record holds. */
+    public static final String CONTACTS_UNCHANGED = "CONTACTS_UNCHANGED";
     /**
      * The change was asked to be carried to other tenants, and the old mobile or email has not been
      * verified with a code in this change: verify it, or confirm without the other tenants.

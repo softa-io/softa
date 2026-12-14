@@ -144,7 +144,7 @@ class AccountInfoServiceImplTest {
         verify(modelService).searchOne(eq("UserAccount"), query.capture());
         assertThat(query.getValue().getFields())
                 .contains("preferredName", "username", "mobile", "email", "language", "timezone", "photoId", "density")
-                .doesNotContain("status", "consultant", "tenantId");
+                .doesNotContain("status", "consultantId", "tenantId");
         assertThat(query.getValue().getFilters().toString()).contains("id").contains(String.valueOf(ACCOUNT));
     }
 

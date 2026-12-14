@@ -58,7 +58,6 @@ class ConsultantGrantTest {
 
         UserAccount account = world.accounts.all().getFirst();
         assertThat(account.getTenantId()).isEqualTo(ACME);
-        assertThat(account.getConsultant()).isTrue();
         assertThat(account.getConsultantId()).isEqualTo(ada.getId());
         // Nothing is pending: no invitation to accept, no password to set.
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);

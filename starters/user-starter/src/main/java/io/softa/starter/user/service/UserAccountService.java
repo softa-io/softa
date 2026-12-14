@@ -20,8 +20,8 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * Put a new mobile on one account. For a joined account whose holder changed the number, or
-     * whose number HR reset — an account nobody has joined yet takes its mobile from the invitation
-     * ({@link #syncInviteMobile}).
+     * whose number HR reset — an account nobody has joined yet takes its mobile from the employee
+     * record ({@link #syncInviteMobile}).
      *
      * <p>The account alone: the application's own copy of a number — the personal phone on an
      * employee record, say — is not written and nobody is told. A consultant's account is the one
@@ -33,9 +33,9 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void changeMobile(Long accountId, String mobile);
 
     /**
-     * Put a new email on one account, on its holder's own change. On the same terms as
-     * {@link #changeMobile}. A change that starts at the employee record goes through
-     * {@link #syncEnterpriseEmail} instead.
+     * Put a new email on one account. On the same terms as {@link #changeMobile}: for a joined
+     * account whose holder changed the address, or whose address HR reset — an account nobody has
+     * joined yet takes its email from the employee record ({@link #syncInviteEmail}).
      */
     void changeEmail(Long accountId, String email);
 
@@ -158,7 +158,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * {@link #archiveWorkContacts} with the personal mobile on the record and the account's
-     * current mobile: what the Reset User and Unbind &amp; Re-invite dialogs show.
+     * current mobile and email: what the Reset User and Unbind &amp; Re-invite dialogs show.
      */
     WorkContacts archiveContactsForAccount(Long userId);
 
@@ -179,25 +179,26 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     String noticeNameOf(UserAccount account);
 
     /**
-     * Why this enterprise email cannot go on this account, or null when it can: another account of
-     * the same tenant holds it. The same address in another tenant is another account, and no
-     * obstacle. Asked before the employee record is saved, so the record and the account cannot
-     * disagree.
+     * Why the employee record's new Work Email cannot go on this account, or null when it can: the
+     * account is not joined yet ({@link #syncInviteEmail}) and another account of the same tenant
+     * holds the address. The same address in another tenant is another account, and no obstacle.
+     * Asked before the employee record is saved, so the record and the account cannot disagree.
      */
-    String enterpriseEmailRefusal(Long accountId, String email);
+    String inviteEmailRefusal(Long accountId, String email);
 
     /**
-     * The employee record's Work Email changed: carry it onto the account, whatever its status.
-     * Refused with {@code EMAIL_TAKEN} on the same grounds as {@link #enterpriseEmailRefusal}. A
-     * joined account (Active / Locked / Frozen) also mails the OLD address and texts the account's
-     * mobile, and the change is written to the security log.
+     * The employee record's Work Email changed: before the account is joined (Pending / Invited)
+     * its email — where the invitation goes — follows the record; after that the email is its
+     * holder's to change, or HR's to reset ({@link #resetWorkContacts}), and this does nothing.
+     * Refused with {@code EMAIL_TAKEN} on the grounds of {@link #inviteEmailRefusal}.
      */
-    void syncEnterpriseEmail(Long accountId, String email);
+    void syncInviteEmail(Long accountId, String email);
 
     /**
      * The employee record's personal mobile changed: before the account is joined (Pending /
      * Invited) its mobile — where the invitation goes — follows the record; after that the mobile
-     * is its holder's to change, and this does nothing.
+     * is its holder's to change, or HR's to reset ({@link #resetWorkContacts}), and this does
+     * nothing.
      */
     void syncInviteMobile(Long accountId, String mobile);
 
@@ -311,19 +312,21 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void unfreezeAccounts(List<Long> userIds, String reason);
 
     /**
-     * Reset User: replace the mobile of a joined account with the personal mobile on the employee
-     * record, for a holder whose number changed and who can no longer get a code.
+     * Reset User: replace the mobile and the email of a joined account with the personal mobile and
+     * the Work Email on the employee record, for a holder whose number or address changed and who
+     * can no longer get a code. A value the record does not have leaves the account's as it is;
+     * refused with {@code CONTACTS_UNCHANGED} when neither would change.
      *
      * <p>The everyday case Unbind & Re-invite is too big a hammer for: the RIGHT person holds this
-     * account, their number simply changed. So the account stays joined, its email and password are
+     * account, their contacts simply changed. So the account stays joined, its password is
      * untouched, and no invitation is issued.
      *
      * <p>This account alone: its devices are signed out. An account the same person holds in
      * another tenant is that tenant's to reset.
      *
-     * <p>The OLD number and the account's email are notified, not the new number: if this reset was
-     * not the holder's own doing, the message reaches where they can still read it. Telling only the
-     * new number would inform whoever now holds it.
+     * <p>The OLD number and the OLD email are notified, not the new ones: if this reset was not the
+     * holder's own doing, the message reaches where they can still read it. Telling only the new
+     * values would inform whoever now holds them.
      */
     void resetWorkContacts(Long userId, String reason);
 

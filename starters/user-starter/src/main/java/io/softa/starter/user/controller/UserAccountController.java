@@ -71,10 +71,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
     private static final String INITIAL_PASSWORD_FIELD = "initialPassword";
-    /** {@link UserAccount#getConsultant()} — set when the platform mints the account, never by a
-     *  write that arrives here. See {@link #dropConsultantFlag}. */
-    private static final String CONSULTANT_FIELD = "consultant";
-    /** {@link UserAccount#getConsultantId()} — the platform's, like the flag. */
+    /** {@link UserAccount#getConsultantId()} — set when the platform mints a consultant's account,
+     *  never by a write that arrives here. See {@link #dropConsultantId}. */
     private static final String CONSULTANT_ID_FIELD = "consultantId";
 
     @Autowired
@@ -198,7 +196,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notNull(row.get("id"), "`id` cannot be null or missing when updating data!");
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
-        dropConsultantFlag(row);
+        dropConsultantId(row);
         refuseStatus(row);
         boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateKeepingJoinedContacts(
                 List.of(row), () -> modelService.updateOne(MODEL, row)));
@@ -214,7 +212,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notNull(row.get("id"), "`id` cannot be null or missing when updating data!");
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
-        dropConsultantFlag(row);
+        dropConsultantId(row);
         refuseStatus(row);
         Map<String, Object> result = onRosterAccounts(List.of(idOf(row)),
                 () -> service.updateKeepingJoinedContacts(List.of(row),
@@ -384,7 +382,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapIds(MODEL, rows);
         rows.forEach(row -> {
             dropDerivedLock(row);
-            dropConsultantFlag(row);
+            dropConsultantId(row);
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
@@ -403,7 +401,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapIds(MODEL, rows);
         rows.forEach(row -> {
             dropDerivedLock(row);
-            dropConsultantFlag(row);
+            dropConsultantId(row);
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
@@ -434,7 +432,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 "Work email and mobile are changed per account, not by filter.");
         refuseStatus(values);
         dropDerivedLock(values);
-        dropConsultantFlag(values);
+        dropConsultantId(values);
         // Emptiness is judged on what SURVIVES the derived-field drops, not on what arrived. A
         // payload of nothing but `consultant` or `locked` passed the old order and then reached the
         // ORM with an empty SET clause — an error about SQL, or a count implying rows had been
@@ -720,17 +718,16 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Strip the consultant flag from an inbound write.
+     * Strip the consultant from an inbound write.
      *
-     * <p>The flag is set exactly once, when the platform mints a consultant's account, and every
-     * roster read hides rows that carry it. Accepting it from a tenant-side write would let one call
+     * <p>{@code consultantId} is set exactly once, when the platform mints a consultant's account,
+     * and the screens that pick people to configure hide rows that carry it. Accepting it from a tenant-side write would let one call
      * turn an employee into a hidden row nobody in the tenant can find again, or — on a row the caller
      * should not have reached — turn a consultant's account into a visible employment they can
      * then freeze and re-role. Silently dropped rather than refused, like the derived lock: a form
      * that round-trips the row as it read it must not fail for carrying a field it never edited.
      */
-    private static void dropConsultantFlag(Map<String, Object> row) {
-        row.remove(CONSULTANT_FIELD);
+    private static void dropConsultantId(Map<String, Object> row) {
         row.remove(CONSULTANT_ID_FIELD);
     }
 
@@ -901,8 +898,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 () -> service.archiveContactsForAccount(id)));
     }
 
-    @Operation(summary = "Reset User: a joined account's mobile becomes the personal mobile on its "
-            + "employee record — signs out its devices and notifies the old number")
+    @Operation(summary = "Reset User: a joined account's mobile and email become the personal mobile "
+            + "and the Work Email on its employee record — signs out its devices and notifies the old ones")
     @PostMapping("/resetWorkContacts")
     public ApiResponse<Void> resetWorkContacts(@RequestParam @NotNull Long id,
             @RequestBody @Valid ResetWorkContactsDTO dto) {
@@ -1001,7 +998,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
             // queries the pair could disagree — a row visible to the first and not to the second —
             // and the failure that produces is a refusal nobody can reproduce.
             List<Map<String, Object>> visible = modelService.searchList(MODEL,
-                    new FlexQuery(List.of(ModelConstant.ID, CONSULTANT_FIELD),
+                    new FlexQuery(List.of(ModelConstant.ID, CONSULTANT_ID_FIELD),
                             rosterScope.scopeByTenant(new Filters().in(ModelConstant.ID, ids))));
             if (visible.size() != ids.stream().distinct().count()) {
                 throw new BusinessException("User not found.");
@@ -1022,7 +1019,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * (a consultant's reach comes from the subscription), re-addressing it changes the mobile and email the
      * platform keeps on the consultant's profile, and deleting it destroys the actor the tenant's own audit log points at.
      *
-     * <p>Refused rather than silently ignored, unlike the consultant FLAG on an inbound payload: a
+     * <p>Refused rather than silently ignored, unlike a consultantId on an inbound payload: a
      * form that round-trips a row it read must not fail for carrying a field it never edited, but an
      * operator who clicked Delete on a consultant has asked for something specific and deserves to
      * be told it is not theirs to do.
@@ -1037,11 +1034,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         // already refused it with "User not found." above. An exemption written here read as a
         // supported platform path and was never reachable; a future screen that needs one has to
         // widen the roster, not this.
-        boolean anyConsultant = rows.stream().anyMatch(row -> {
-            Object flag = row.get(CONSULTANT_FIELD);
-            // Boolean or 1/0, depending on how the driver maps the column.
-            return Boolean.TRUE.equals(flag) || (flag instanceof Number n && n.intValue() == 1);
-        });
+        boolean anyConsultant = rows.stream().anyMatch(row -> row.get(CONSULTANT_ID_FIELD) != null);
         if (anyConsultant) {
             throw new BusinessException("This is a consultant's account, managed by the platform. "
                     + "You can suspend it, but not change or remove it.");

@@ -65,7 +65,7 @@ class ConsultantEntryCacheTest {
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
         account.setTenantId(TENANT);
-        account.setConsultant(Boolean.TRUE);
+        account.setConsultantId(9L);
         // Entry needs both sides: the customer's account active AND the platform's grant standing.
         account.setStatus(AccountStatus.ACTIVE);
         when(accountService.getById(ACCOUNT)).thenReturn(Optional.of(account));
@@ -80,7 +80,7 @@ class ConsultantEntryCacheTest {
         UserAccount frozen = new UserAccount();
         frozen.setId(ACCOUNT);
         frozen.setTenantId(TENANT);
-        frozen.setConsultant(Boolean.TRUE);
+        frozen.setConsultantId(9L);
         frozen.setStatus(AccountStatus.FROZEN);
         when(accountService.getById(ACCOUNT)).thenReturn(Optional.of(frozen));
 

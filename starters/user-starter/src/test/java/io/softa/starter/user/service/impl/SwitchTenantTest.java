@@ -72,6 +72,37 @@ class SwitchTenantTest {
     }
 
     @Test
+    void onTheApp_aConsultantsAccountIsNotAmongTheOrganizationsToSwitchTo() {
+        UserAccount seat = world.account(500L, 5L, null, MOBILE, null);
+        seat.setConsultantId(42L);
+        when(world.consultantService.grantStands(500L)).thenReturn(true);
+        assertThat(world.service.myTenants(BY_CODE)).extracting(AccountOption::accountId).contains(500L);
+
+        ClientRequests.fromApp();
+
+        assertThat(world.service.myTenants(BY_CODE))
+                .extracting(AccountOption::accountId).containsExactlyInAnyOrder(100L, 200L);
+        assertThat(catchThrowableOfType(BusinessException.class, () -> world.service.switchTenant(BY_CODE, 500L))
+                .getErrorCode()).isEqualTo(AccountErrorCodes.CONSULTANT_APP_UNSUPPORTED);
+    }
+
+    @Test
+    void onTheApp_aConsultantsAccountAloneIsNothingToSwitchTo() {
+        String number = "+6577770000";
+        world.account(700L, ACME, "E0700", number, null);
+        UserAccount seat = world.account(500L, 5L, null, number, null);
+        seat.setConsultantId(42L);
+        when(world.consultantService.grantStands(500L)).thenReturn(true);
+        SessionRecord byCode = new SessionRecord(700L, ACME, "SMS_CODE", number, null, null, null, null,
+                LocalDateTime.now());
+        assertThat(world.service.canSwitchTenant(byCode)).isTrue();
+
+        ClientRequests.fromApp();
+
+        assertThat(world.service.canSwitchTenant(byCode)).isFalse();
+    }
+
+    @Test
     void aPasswordSession_isAskedToVerify_andShownItsOwnContactsUnmasked() {
         BusinessException e = catchThrowableOfType(BusinessException.class, () -> world.service.myTenants(BY_PASSWORD));
 

@@ -72,10 +72,7 @@ class UserRefsHideConsultantsTest {
         verify(modelService).searchList(eq("UserAccount"), sent.capture());
 
         String filters = String.valueOf(sent.getValue().getFilters());
-        assertThat(filters).contains("consultant");
-        // Both halves: the flag is null on every account that predates consultants, and a bare
-        // equals-false would empty the dialog of the entire existing roster.
-        assertThat(filters.toUpperCase()).contains("OR");
+        assertThat(filters).contains("consultantId");
     }
 
     @Test

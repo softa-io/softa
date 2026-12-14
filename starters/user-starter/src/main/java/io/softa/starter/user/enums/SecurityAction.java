@@ -27,12 +27,6 @@ public enum SecurityAction {
     PASSWORD_RESET("PasswordReset"),
     /** An administrator set an initial password for the account. */
     INITIAL_PASSWORD_SET("InitialPasswordSet"),
-    /** No longer written (4.0.0); kept so rows that hold it still read. */
-    JOIN_BLOCKED("JoinBlocked"),
-    /** No longer written (4.0.0); kept so rows that hold it still read. */
-    DORMANT_MOBILE_RELEASED("DormantMobileReleased"),
-    /** No longer written (4.0.0); kept so rows that hold it still read. */
-    WORK_MOBILE_RELEASED("WorkMobileReleased"),
     ;
 
     @JsonValue

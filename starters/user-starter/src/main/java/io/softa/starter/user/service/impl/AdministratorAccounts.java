@@ -125,7 +125,7 @@ public class AdministratorAccounts {
      * platform account has no password to sign in with in the first place.
      */
     public boolean codeOnly(UserAccount account) {
-        return account != null && (Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account));
+        return account != null && (account.getConsultantId() != null || isPlatform(account));
     }
 
     /**
@@ -137,6 +137,6 @@ public class AdministratorAccounts {
         if (account == null || StringUtils.isBlank(account.getUsername())) {
             return false;
         }
-        return hasPassword || !(Boolean.TRUE.equals(account.getConsultant()) || isPlatform(account));
+        return hasPassword || !(account.getConsultantId() != null || isPlatform(account));
     }
 }

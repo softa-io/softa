@@ -101,7 +101,7 @@ class SyncNamesTest {
     @Test
     void aConsultantsAccount_isLeftAlone() {
         UserAccount adviser = accounts.add(500L, ACME, AccountStatus.ACTIVE, a -> {
-            a.setConsultant(true);
+            a.setConsultantId(9L);
             a.setPreferredName("Grace");
         });
 

@@ -126,11 +126,11 @@ class UserAccountConsultantRowRulesTest {
     }
 
     private static Map<String, Object> ordinaryRow(long id) {
-        return Map.of("id", id, "consultant", false);
+        return Map.of("id", id);
     }
 
     private static Map<String, Object> consultantRow(long id) {
-        return Map.of("id", id, "consultant", true);
+        return Map.of("id", id, "consultantId", 9L);
     }
 
     private static FreezeAccountDTO reason() {
@@ -272,13 +272,13 @@ class UserAccountConsultantRowRulesTest {
         // would pass this for the wrong reason.
         rosterSees(ordinaryRow(ADMIN));
         when(modelService.updateOne(eq("UserAccount"), anyMap())).thenReturn(true);
-        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "consultant", true, "preferredName", "x"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "consultantId", 9L, "preferredName", "x"));
 
         withIds(() -> asTenantAdmin(() -> controller.updateOne(row)));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
         verify(modelService).updateOne(eq("UserAccount"), written.capture());
-        assertThat(written.getValue()).doesNotContainKey("consultant").containsKey("preferredName");
+        assertThat(written.getValue()).doesNotContainKey("consultantId").containsKey("preferredName");
     }
 }

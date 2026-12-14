@@ -176,7 +176,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (AdministratorAccounts.isPlatform(account)) {
             return platformOnApp();
         }
-        if (Boolean.TRUE.equals(account.getConsultant())) {
+        if (account.getConsultantId() != null) {
             return consultantOnApp();
         }
         return null;
@@ -405,7 +405,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             if (registered.stream().anyMatch(AdministratorAccounts::isPlatform)) {
                 throw platformOnApp();
             }
-            if (registered.stream().anyMatch(account -> Boolean.TRUE.equals(account.getConsultant()))) {
+            if (registered.stream().anyMatch(account -> account.getConsultantId() != null)) {
                 throw consultantOnApp();
             }
         }
@@ -424,7 +424,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     private static boolean onlyConsultantAccounts(List<UserAccount> registered) {
         return !registered.isEmpty()
-                && registered.stream().allMatch(account -> Boolean.TRUE.equals(account.getConsultant()));
+                && registered.stream().allMatch(account -> account.getConsultantId() != null);
     }
 
     // ── password ─────────────────────────────────────────────────────
@@ -867,7 +867,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         boolean app = ClientInfo.current().isApp();
         List<UserAccount> listed = registered.stream()
                 .filter(account -> !app || webOnlyRefusal(account) == null)
-                .filter(account -> Boolean.TRUE.equals(account.getConsultant())
+                .filter(account -> account.getConsultantId() != null
                         ? account.getStatus() == AccountStatus.ACTIVE && this.consultantMayEnter(account)
                         : account.getStatus() != null && LISTED_STATUSES.contains(account.getStatus()))
                 .toList();
@@ -901,7 +901,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(tenantId),
                 tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
                 displayStatus(account.getStatus(), locked), locked,
-                Boolean.TRUE.equals(account.getConsultant()), this.unavailableReason(tenantId), lastUsed);
+                account.getConsultantId() != null, this.unavailableReason(tenantId), lastUsed);
     }
 
     private static AccountOption asLastUsed(AccountOption option) {

@@ -95,7 +95,7 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
     private static final String M_NAV = "Navigation";
     private static final String M_PERMISSION = "Permission";
     private static final String M_USER_ACCOUNT = "UserAccount";
-    private static final String F_CONSULTANT = "consultant";
+    private static final String F_CONSULTANT_ID = "consultantId";
     /** The role's department grant — see {@link #readGrantedDepartmentPaths}. */
     static final String F_DEPARTMENT_GRANT = "departmentGrant";
 
@@ -690,8 +690,8 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
      *
      * <p>{@code UiContextBuilder} asks the same question of the same column, and the two are NOT
      * shared. They cannot be without a type in the framework, which would put a business concept
-     * there to save eight lines — and the rule being duplicated is "this column is true", which does
-     * not drift: rename the column and both sides stop compiling. What went wrong once was the
+     * there to save a few lines — and the rule being duplicated is "this column is set", which does
+     * not drift. What went wrong once was the
      * ui-context build not asking at all, and nothing shared prevents forgetting to call something.
      */
     private boolean isConsultantAccount(Long userId) {
@@ -699,13 +699,8 @@ public class DefaultPermissionSnapshotProvider implements PermissionSnapshotProv
             return false;
         }
         List<Map<String, Object>> rows = modelService.searchList(M_USER_ACCOUNT,
-                new FlexQuery(List.of(F_CONSULTANT), new Filters().eq(ModelConstant.ID, userId)));
-        if (rows.isEmpty()) {
-            return false;
-        }
-        Object flag = rows.get(0).get(F_CONSULTANT);
-        // Boolean or 1/0, depending on how the driver maps the column.
-        return Boolean.TRUE.equals(flag) || (flag instanceof Number n && n.intValue() == 1);
+                new FlexQuery(List.of(F_CONSULTANT_ID), new Filters().eq(ModelConstant.ID, userId)));
+        return !rows.isEmpty() && rows.get(0).get(F_CONSULTANT_ID) != null;
     }
 
     /** Roles for a user, filtered to active=true (inactive roles revoke their

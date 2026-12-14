@@ -494,7 +494,7 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
         Long tenantId = ContextHolder.getContext() == null ? null : ContextHolder.getContext().getTenantId();
         Filters filters = new Filters()
                 .in(UserAccount::getId, accountIds)
-                .eq(UserAccount::getConsultant, true);
+                .isSet(UserAccount::getConsultantId);
         if (tenantId != null) {
             filters = filters.eq(UserAccount::getTenantId, tenantId);
         }
@@ -634,7 +634,7 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
      */
     private void closeAccount(ConsultantAuthorization gone) {
         Optional.ofNullable(gone.getAccountId()).flatMap(accountService::getById)
-                .filter(account -> Boolean.TRUE.equals(account.getConsultant()))
+                .filter(account -> account.getConsultantId() != null)
                 // Only a LIVE account is closed. One the customer suspended keeps their state:
                 // revoking is the platform withdrawing its own yes, not an occasion to erase theirs.
                 // Were it closed, authorizing again would reopen it as Active — a platform operator
@@ -693,7 +693,6 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
         // context, not from the object.
         Long accountId = inTenantContext(tenantId, () -> {
             UserAccount account = new UserAccount();
-            account.setConsultant(Boolean.TRUE);
             account.setConsultantId(profile.getId());
             writeDetails(account, tenantId, profile);
             // ACTIVE because nothing about the account itself is pending — there is no invitation

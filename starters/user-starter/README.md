@@ -57,7 +57,7 @@ A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultant`, `consultantId`, `policyId`, `status`, `activationTime`, `closedEmail`, `closedMobile`, `locked` (derived) |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `closedEmail`, `closedMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil`, `initialPassword` (set by an administrator, to be replaced at the next sign-in) |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy`, `sentAt`, `expiresAt`, `acceptedAt` |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
@@ -241,11 +241,11 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
 - **Only an administrator moves an administrator's codes.** Reset User (`resetWorkContacts`) and
   Unbind & Re-invite on an account holding Tenant Admin are refused unless the caller holds Tenant
   Admin too, or is the platform's super-administrator — whatever the caller's permissions say
-  (`AdministratorAccounts.requireAdministratorFor`). Both take the new mobile from the employee
-  record, which HR edits; without this, HR writes their own number there, resets the administrator,
-  and signs in as them with a code.
-- An application that clears an account's email from its own records (`syncEnterpriseEmail`) meets
-  the second rule too: the write is refused with the validator's sentence.
+  (`AdministratorAccounts.requireAdministratorFor`). Both take the new mobile and email from the
+  employee record, which HR edits; without this, HR writes their own number there, resets the
+  administrator, and signs in as them with a code.
+- An application that clears an account's email from its own records (`syncInviteEmail`, before the
+  account is joined) meets the second rule too: the write is refused with the validator's sentence.
 
 Every account of the platform tenant, and a consultant's, signs in with a verification code only
 (`AdministratorAccounts.codeOnly`): it is given no initial password, and forgot-password does
@@ -294,7 +294,7 @@ to lists, plus:
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
-| `resetWorkContacts` | Reset User: a joined account's mobile becomes the personal mobile on its employee record — that account alone; the same person's account in another tenant is another account. Refused when another account of the tenant has the number. The tenant's records are told with a `LoginMobileChangedEvent` (*Programmatic API*); every device of the account is signed out, the old number and the account's email are told |
+| `resetWorkContacts` | Reset User: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
 | `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do |
 | `setInitialPassword` | Generate a password for an account with a user name and return it once; its holder replaces it at the next sign-in. Not for an administrator's account, a consultant's, or the caller's own |
 | `logout`, `getMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `canSetMyFirstPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
@@ -412,8 +412,8 @@ starter owns the data:
   the master copy; there is no account in the platform's own tenant.
 - `ConsultantAuthorization` is one grant: `(consultantId, tenantId, accountId, endDate)`, unique per
   consultant and tenant, admitting from the moment it is saved through `endDate` inclusive (empty =
-  open-ended). Saving a grant makes the consultant's `UserAccount` in that tenant — `consultant = true`,
-  `consultantId`, Active, the profile's name, mobile and email, **no user name and no password** — and
+  open-ended). Saving a grant makes the consultant's `UserAccount` in that tenant — its `consultantId`
+  set (which is what makes it a consultant's account), Active, the profile's name, mobile and email, **no user name and no password** — and
   the grant names it (`accountId`).
 - **A consultant signs in like anyone else**: a code to the mobile or the email finds their accounts
   — consultant accounts and, if they are also an employee somewhere, that account too — and they pick
@@ -441,8 +441,8 @@ starter owns the data:
   on the next request.
 - A consultant's account **is on the tenant's account roster**, so the customer can freeze it without
   calling the platform; that is all a tenant may do to it — its details, roles and existence are the
-  platform's (`UserAccountController` refuses the rest), and `consultant` / `consultantId` in a
-  tenant-side write are dropped.
+  platform's (`UserAccountController` refuses the rest), and `consultantId` in a tenant-side write is
+  dropped.
 
 | Endpoint | Purpose |
 |---|---|
@@ -585,10 +585,14 @@ know onto the accounts. Softa ships no script; the order matters because the fir
 6. **Duplicates.** Within a tenant, no two open accounts with the same `mobile`, and no two accounts
    with the same `username`: resolve them, or the new unique indexes cannot be built.
 7. **Consultants** — *Consultants*, Transition. **Tenant codes** — tenant-starter README.
+8. **Security log.** Delete the `user_security_log` rows whose `action` is `JoinBlocked`,
+   `DormantMobileReleased` or `WorkMobileReleased`: 4.0.0 has no such actions, and a row holding one
+   cannot be read.
 
 **At the first boot**, where the scanner manages `io.softa.starter.user.entity` and message-starter's
-entities, the columns the model no longer declares are dropped: `user_account.profile_id` and
-`former_profile_id` with the index `uk_user_account_tenant_profile`, and `profile_id` on
+entities, the columns the model no longer declares are dropped: `user_account.profile_id`,
+`former_profile_id` with the index `uk_user_account_tenant_profile`, and `consultant` (a consultant's
+account is the one whose `consultant_id` is set — step 7 fills it), and `profile_id` on
 `user_security_log`, `user_login_history` and `app_push_device`. The tables `user_profile` and
 `user_identity` stay, with their `sys_model` rows, as models without a class; dropping them is a
 later, manual cleanup. A deployment that wants the person-to-account links afterwards — to check the
@@ -614,8 +618,8 @@ Inject the service interfaces:
   left with the same mobile is reopened instead), `newAccountRefusal(username, email, mobile)` (the
   same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
   `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
-  moved to `closedEmail` / `closedMobile`), `syncEnterpriseEmail` / `syncInviteMobile` (the employee
-  record's contacts onto the account), `syncNames(accountId, username, fullName)` (its number and
+  moved to `closedEmail` / `closedMobile`), `syncInviteEmail` / `syncInviteMobile` (the employee
+  record's contacts onto an account nobody has joined yet), `syncNames(accountId, username, fullName)` (its number and
   name onto the account's user name and name), `changeMobile` / `changeEmail`,
   `setInitialPassword(accountId)` (an administrator sets a generated password, returned once;
   its holder replaces it at the next sign-in).
@@ -631,8 +635,10 @@ Inject the service interfaces:
 An account's own mobile and email are the account's. A change its holder makes
 (`/me/{contact}/confirm`) or HR's Reset User writes the account and nothing else — no event is
 published for the application to copy the value onto its records. The other direction is the
-application's to call: `syncEnterpriseEmail`, and `syncInviteMobile` for an account not joined yet,
-carry what HR wrote on the employee record onto the account.
+application's to call, and only until the account is joined: `syncInviteEmail` and
+`syncInviteMobile` carry what HR wrote on the employee record onto an account nobody has joined yet,
+where the invitation goes. After that a change on the record reaches the account only through Reset
+User.
 
 Within a tenant `username`, `email` and `mobile` each name one account (unique indexes
 `uk_user_account_tenant_username` / `_email` / `_mobile`); a closed account holds none of the last

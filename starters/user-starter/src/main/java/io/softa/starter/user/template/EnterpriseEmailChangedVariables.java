@@ -6,8 +6,8 @@ import io.softa.framework.base.annotation.TemplateVariableSet;
 
 /**
  * What the {@code user.enterprise-email-changed} mail and SMS are filled with: the notice sent when
- * someone's enterprise email is changed. The new address is masked — the old address, where the
- * mail goes, may no longer be the person's.
+ * an administrator resets someone's login email (Reset User). The new address is masked — the old
+ * address, where the mail goes, may no longer be the person's.
  */
 @TemplateVariableSet(name = "user.enterprise-email-changed", label = "Enterprise email changed")
 public record EnterpriseEmailChangedVariables(

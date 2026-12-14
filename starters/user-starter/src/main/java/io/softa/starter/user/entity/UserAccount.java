@@ -66,17 +66,8 @@ public class UserAccount extends AuditableModel {
     private Long tenantId;
 
     /**
-     * Whether this is a consultant's account rather than an employee's.
-     *
-     * <p>A column of its own, beside {@link #consultantId}, because every roster read filters on it
-     * and the permission snapshot reads it per request: a flag says so without a join.
-     */
-    @Field(description = "Whether this account is a consultant's rather than an employee's. "
-            + "Set when the platform authorizes the consultant; never edited by a tenant")
-    private Boolean consultant;
-
-    /**
-     * The consultant this account belongs to; null on an employee's account.
+     * The consultant this account belongs to; null on an employee's account. Set is what makes it a
+     * consultant's account — the roster, the permission snapshot and sign-in all ask this column.
      *
      * <p>Kept on the account and not only on the grant, because it outlives the grant: revoking
      * deletes the grant and closes the account, and authorizing the same consultant again must

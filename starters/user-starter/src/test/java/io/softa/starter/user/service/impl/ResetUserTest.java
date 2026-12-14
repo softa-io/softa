@@ -12,6 +12,7 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
+import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
@@ -35,8 +36,8 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.spy;
 
 /**
- * Reset User replaces a joined account's mobile with the personal mobile on the employee record —
- * that account's, in its own tenant — and nothing else.
+ * Reset User replaces a joined account's mobile and email with the personal mobile and the Work
+ * Email on the employee record — that account's, in its own tenant — and nothing else.
  */
 class ResetUserTest {
 
@@ -61,6 +62,12 @@ class ResetUserTest {
             row.setMobile(OLD);
         });
         doReturn(NEW).when(accountService).archivePersonalMobile(ACCOUNT);
+        // The record's Work Email is the account's: only the mobile changes unless a test says so.
+        recordEmail("ada@acme.com");
+    }
+
+    private void recordEmail(String email) {
+        doReturn(new WorkContacts(email, null)).when(accountService).archiveWorkContacts(ACCOUNT);
     }
 
     private UserCredentialService credentials() {
@@ -165,12 +172,99 @@ class ResetUserTest {
     }
 
     @Test
-    void theSameNumber_isNoChange() {
+    void theSameNumberAndTheSameEmail_isNoChange() {
         doReturn("+65 9111-1111").when(accountService).archivePersonalMobile(ACCOUNT);
+        recordEmail("Ada@Acme.com");
 
         assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo("MOBILE_UNCHANGED"));
+                        e -> assertThat(e.getErrorCode()).isEqualTo("CONTACTS_UNCHANGED"));
+        verifyNoInteractions(messageService);
+    }
+
+    @Test
+    void aRecordWithNeitherAPersonalMobileNorAWorkEmail_isRefused() {
+        doReturn(null).when(accountService).archivePersonalMobile(ACCOUNT);
+        recordEmail(null);
+
+        assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
+                .hasMessageContaining("no personal mobile and no Work Email");
+        assertThat(account.getMobile()).isEqualTo(OLD);
+        assertThat(account.getEmail()).isEqualTo("ada@acme.com");
+    }
+
+    @Test
+    void theEmailBecomesTheWorkEmail_andTheOldAddressAndTheMobileAreToldAboutIt() {
+        doReturn(OLD).when(accountService).archivePersonalMobile(ACCOUNT);
+        recordEmail("Ada.New@acme.com");
+
+        accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
+
+        assertThat(account.getEmail()).isEqualTo("ada.new@acme.com");
+        assertThat(account.getMobile()).isEqualTo(OLD);
+        verify(AccountServiceTestSupport.consultants(accountService)).adoptEmail(ACCOUNT, "ada.new@acme.com");
+        verify(sessions()).revokeAccount(ACCOUNT, null, SessionRevokeReason.RESET_USER);
+        ArgumentCaptor<SendMailDTO> mail = ArgumentCaptor.forClass(SendMailDTO.class);
+        ArgumentCaptor<SendSmsDTO> sms = ArgumentCaptor.forClass(SendSmsDTO.class);
+        verify(messageService).sendMail(mail.capture());
+        verify(messageService).sendSms(sms.capture());
+        assertThat(mail.getValue().getTo()).containsExactly("ada@acme.com");
+        assertThat(mail.getValue().getTemplateCode()).isEqualTo(UserAccountServiceImpl.TEMPLATE_EMAIL_CHANGED);
+        assertThat(mail.getValue().getTemplateVariables()).containsEntry("newEmail", "a***@acme.com");
+        assertThat(sms.getValue().getPhoneNumber()).isEqualTo(OLD);
+        assertThat(sms.getValue().getTemplateCode()).isEqualTo(UserAccountServiceImpl.TEMPLATE_EMAIL_CHANGED);
+        UserSecurityLog row = logged(SecurityAction.RESET_USER);
+        assertThat(row.getOldValue()).isEqualTo("a***@acme.com");
+        assertThat(row.getNewValue()).isEqualTo("a***@acme.com");
+        assertThat(row.getReminderChannels()).isEqualTo("sms,email");
+    }
+
+    @Test
+    void bothChange_eachOldAddressIsToldAboutItself_once_andEachIsLogged() {
+        recordEmail("grace@acme.com");
+
+        accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
+
+        assertThat(account.getMobile()).isEqualTo(NEW);
+        assertThat(account.getEmail()).isEqualTo("grace@acme.com");
+        ArgumentCaptor<SendMailDTO> mail = ArgumentCaptor.forClass(SendMailDTO.class);
+        ArgumentCaptor<SendSmsDTO> sms = ArgumentCaptor.forClass(SendSmsDTO.class);
+        verify(messageService).sendMail(mail.capture());
+        verify(messageService).sendSms(sms.capture());
+        assertThat(sms.getValue().getPhoneNumber()).isEqualTo(OLD);
+        assertThat(sms.getValue().getTemplateCode()).isEqualTo(UserAccountServiceImpl.TEMPLATE_RESET_USER);
+        assertThat(mail.getValue().getTo()).containsExactly("ada@acme.com");
+        assertThat(mail.getValue().getTemplateCode()).isEqualTo(UserAccountServiceImpl.TEMPLATE_EMAIL_CHANGED);
+        ArgumentCaptor<UserSecurityLog> rows = ArgumentCaptor.forClass(UserSecurityLog.class);
+        verify(securityLog, org.mockito.Mockito.times(2)).record(rows.capture());
+        assertThat(rows.getAllValues()).extracting(UserSecurityLog::getNewValue)
+                .containsExactly("+65 922****222", "g***@acme.com");
+        assertThat(rows.getAllValues()).extracting(UserSecurityLog::getReminderChannels)
+                .containsExactly("sms", "email");
+    }
+
+    @Test
+    void aRecordWithoutAPersonalMobile_resetsTheEmail_andLeavesTheMobile() {
+        doReturn(null).when(accountService).archivePersonalMobile(ACCOUNT);
+        recordEmail("grace@acme.com");
+
+        accountService.resetWorkContacts(ACCOUNT, "Verified");
+
+        assertThat(account.getMobile()).isEqualTo(OLD);
+        assertThat(account.getEmail()).isEqualTo("grace@acme.com");
+    }
+
+    @Test
+    void anEmailAnotherAccountOfTheTenantHas_isTaken_andNothingChanges() {
+        recordEmail("grace@acme.com");
+        accounts.add(300L, ACME, AccountStatus.ACTIVE, row -> row.setEmail("Grace@acme.com"));
+
+        assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("EMAIL_TAKEN"));
+        assertThat(account.getMobile()).isEqualTo(OLD);
+        assertThat(account.getEmail()).isEqualTo("ada@acme.com");
+        verifyNoInteractions(messageService);
     }
 
     @Test

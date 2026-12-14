@@ -238,9 +238,22 @@ class CodeLoginTest {
     }
 
     @Test
+    void onTheApp_aConsultantsAccountIsLeftOut_andTheirOnlyEmployeeAccountIsEntered() {
+        UserAccount seat = world.account(500L, 5L, null, "+6577770000", "c@advisers.com");
+        seat.setConsultantId(42L);
+        world.account(600L, ACME, "E0600", "+6577770000", null);
+        when(world.consultantService.grantStands(500L)).thenReturn(true);
+        ClientRequests.fromApp();
+
+        AuthenticationResult result = world.service.authenticateByCode("+6577770000", "123456");
+
+        // The employee account is the only one the APP offers, so it is entered with no choice.
+        assertThat(result.userInfo().getUserId()).isEqualTo(600L);
+    }
+
+    @Test
     void aConsultantAccount_isOfferedOnlyWhileItsAuthorizationStands() {
         UserAccount seat = world.account(500L, 5L, null, "+6577770000", "c@advisers.com");
-        seat.setConsultant(true);
         seat.setConsultantId(42L);
 
         assertThat(refused("+6577770000").getErrorCode()).isEqualTo(AccountErrorCodes.CONSULTANT_NO_ACCESS);
