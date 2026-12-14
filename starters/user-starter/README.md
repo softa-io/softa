@@ -357,7 +357,7 @@ only the next step accepts. Every step acts on that one account, in the tenant s
 | `POST /me/{contact}/resendCode` | `ticket` | another code to the new value, same ticket |
 | `POST /me/{contact}/sendOldCode` | `ticket` | a code to the current value, to verify it before other tenants follow |
 | `POST /me/{contact}/verifyOld` | `ticket`, `verificationCode` | `tenants`: the other tenants that can follow |
-| `POST /me/{contact}/confirm` | `ticket`, `verificationCode`, `sync` | `synced`, `skipped` (`tenantName`, `reason`: `Taken` / `Refused`) |
+| `POST /me/{contact}/confirm` | `ticket`, `verificationCode`, `sync` | `synced`, `skipped` (`tenantName`, `reason`: `Taken` / `Failed`) |
 
 `{contact}` is `mobile` or `email`; the two change the same way.
 

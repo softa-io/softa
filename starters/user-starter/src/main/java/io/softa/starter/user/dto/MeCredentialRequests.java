@@ -90,7 +90,7 @@ public final class MeCredentialRequests {
      *
      * @param tenantName the tenant
      * @param reason     {@code Taken} — another account there already holds the new value;
-     *                   {@code Refused} — that tenant's records would not take it
+     *                   {@code Failed} — the change could not be made there for another reason
      */
     public record SkippedTenant(String tenantName, String reason) {
     }

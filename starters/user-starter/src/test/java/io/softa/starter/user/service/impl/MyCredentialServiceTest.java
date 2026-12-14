@@ -871,11 +871,11 @@ class MyCredentialServiceTest {
     }
 
     @Test
-    void aTenantWhoseRecordsRefuseTheChange_isSkippedAsRefused() {
+    void aTenantWhereTheChangeFails_isSkippedAsFailed_andUndoesNothingElse() {
         elsewhere(200L, GLOBEX);
         doAnswer(inv -> {
             if (Long.valueOf(200L).equals(inv.getArgument(0))) {
-                throw new IllegalStateException("The employee record could not follow.");
+                throw new IllegalStateException("The account could not be written.");
             }
             this.rowOf(inv.getArgument(0)).setMobile(inv.getArgument(1));
             return null;
@@ -886,7 +886,7 @@ class MyCredentialServiceTest {
 
         assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
         assertThat(result.synced()).isEmpty();
-        assertThat(result.skipped()).containsExactly(new SkippedTenant("Globex", MyCredentialServiceImpl.SKIPPED_REFUSED));
+        assertThat(result.skipped()).containsExactly(new SkippedTenant("Globex", MyCredentialServiceImpl.SKIPPED_FAILED));
     }
 
     @Test

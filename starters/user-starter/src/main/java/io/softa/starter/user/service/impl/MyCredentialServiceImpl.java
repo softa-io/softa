@@ -97,7 +97,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     static final String SYNC_UNAVAILABLE = "Unavailable";
 
     static final String SKIPPED_TAKEN = "Taken";
-    static final String SKIPPED_REFUSED = "Refused";
+    static final String SKIPPED_FAILED = "Failed";
 
     /** The step a ticket opens. */
     enum Step {
@@ -410,8 +410,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             for (UserAccount other : elsewhere) {
                 String tenantName = this.tenantNameOf(other.getTenantId());
                 try {
-                    // In that tenant, in a transaction of its own: its records follow there, and a
-                    // refusal undoes that tenant alone.
+                    // In that tenant, in a transaction of its own: a failure there undoes that
+                    // tenant alone.
                     ContextUtils.inTenantContext(other.getTenantId(), () -> this.inNewTransaction(
                             () -> this.change(contact, other, previous, held.newValue(), true, null)));
                     synced.add(tenantName);
@@ -421,7 +421,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
                             || AccountErrorCodes.EMAIL_TAKEN.equals(refusal.getErrorCode()));
                     log.warn("Account {} in tenant {} did not follow account {}'s new {}: {}", other.getId(),
                             other.getTenantId(), account.getId(), contact.name().toLowerCase(), e.getMessage());
-                    skipped.add(new SkippedTenant(tenantName, taken ? SKIPPED_TAKEN : SKIPPED_REFUSED));
+                    skipped.add(new SkippedTenant(tenantName, taken ? SKIPPED_TAKEN : SKIPPED_FAILED));
                 }
             }
             return new ChangeResult(synced, skipped);

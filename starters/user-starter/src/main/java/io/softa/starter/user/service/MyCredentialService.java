@@ -101,7 +101,7 @@ public interface MyCredentialService {
      *
      * <p>With {@code sync}, the joined accounts in other tenants that hold the old value are then
      * changed too, one tenant at a time and each in a transaction of its own: one that cannot take
-     * the new value — it is another account's there, or that tenant's records refuse it — is left
+     * the new value — it is another account's there, or the change fails there — is left
      * as it was and named in the answer; the others are not held back by it. The account signed in
      * is changed first and alone: if that fails, nothing is changed anywhere.
      *
