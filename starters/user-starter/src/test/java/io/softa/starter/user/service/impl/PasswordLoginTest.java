@@ -110,7 +110,9 @@ class PasswordLoginTest {
         BusinessException e = refused("ACME", "E0042", "wrong");
 
         assertThat(e.getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED);
-        assertThat(e.getMessage()).contains("verification code").contains("initial password");
+        assertThat(e.getMessage()).isEqualTo("Too many failed attempts. Password login is locked for 30 minutes."
+                + " To log in now, use a verification code, or ask your organization administrator to set a new"
+                + " password.");
         verify(world.history).record(LoginEvent.LOCKED, 100L, ACME, null, LoginMethod.PASSWORD, null);
     }
 

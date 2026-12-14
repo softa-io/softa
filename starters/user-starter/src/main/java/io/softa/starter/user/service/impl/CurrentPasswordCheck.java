@@ -35,13 +35,15 @@ final class CurrentPasswordCheck {
         }
         // Lock checked BEFORE the password, so "locked" versus "incorrect" cannot confirm a guess.
         if (credentialService.isPasswordLocked(credential)) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, LoginServiceImpl.lockedMessage());
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
+                    LoginServiceImpl.lockedWhileSignedInMessage());
         }
         if (!credentialService.matchesPassword(credential, password)) {
             long failures = credentialService.recordPasswordFailure(credential);
             if (failures >= UserCredentialService.FAILURES_BEFORE_LOCK) {
                 history.record(LoginEvent.LOCKED, account.getId(), account.getTenantId(), null, null, null);
-                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, LoginServiceImpl.lockedMessage());
+                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
+                        LoginServiceImpl.lockedWhileSignedInMessage());
             }
             throw LoginServiceImpl.wrongPassword(refusal, failures);
         }

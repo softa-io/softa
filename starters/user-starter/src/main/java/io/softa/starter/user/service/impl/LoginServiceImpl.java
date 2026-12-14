@@ -223,10 +223,20 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return AccountErrorCodes.refusal(AccountErrorCodes.CODE_INCORRECT, "Incorrect code. Please try again.");
     }
 
+    /**
+     * The lock as the login screen says it. One sentence for every account, with or without a mobile
+     * or email: a sentence that depended on it would tell anyone who typed an Employee ID ten times
+     * whether that person has one. Both ways out are named; each reader takes the one that is theirs.
+     */
     static String lockedMessage() {
         return "Too many failed attempts. Password login is locked for " + LOCK_MINUTES
-                + " minutes. You can still log in with a verification code, or ask your organization administrator"
-                + " to set an initial password.";
+                + " minutes. To log in now, use a verification code, or ask your organization administrator"
+                + " to set a new password.";
+    }
+
+    /** The lock as a signed-in holder meets it, asked for their current password: no login to offer. */
+    static String lockedWhileSignedInMessage() {
+        return "Too many failed attempts. Your password is locked for " + LOCK_MINUTES + " minutes.";
     }
 
     static BusinessException wrongPassword(long failures) {

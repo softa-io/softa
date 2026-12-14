@@ -111,9 +111,11 @@ class ChangeMyPasswordLockTest {
         // Checked before the password, or "locked" versus "incorrect" would confirm a guess.
         when(credentialService.isPasswordLocked(credential)).thenReturn(true);
 
+        // Signed in already: nothing about logging in, only the lock.
         assertThatThrownBy(() -> change("Right-Passw0rd"))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"));
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"))
+                .hasMessage("Too many failed attempts. Your password is locked for 30 minutes.");
 
         verify(credentialService, never()).matchesPassword(any(), anyString());
         verify(credentialService, never()).recordPasswordFailure(any());
