@@ -20,7 +20,7 @@ public class ProvisionTenantRequest {
 
     private String name;
     /**
-     * 3 to 20 letters and digits; stored upper case. Optional for a programmatic caller — left blank,
+     * 3 to 20 letters, digits and hyphens; stored upper case. Optional for a programmatic caller — left blank,
      * the letters and digits of the name are used, which must then give at least three characters.
      */
     private String code;

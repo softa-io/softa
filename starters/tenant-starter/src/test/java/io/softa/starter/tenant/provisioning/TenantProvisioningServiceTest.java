@@ -324,7 +324,7 @@ class TenantProvisioningServiceTest {
             request.setCode(code);
 
             assertThatThrownBy(() -> service.provision(request)).as(code)
-                    .isInstanceOf(BusinessException.class).hasMessageContaining("3 to 20 letters and digits");
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("3 to 20 letters, digits and hyphens");
         }
         verify(tenantInfoService, never()).createOne(any(TenantInfo.class));
     }

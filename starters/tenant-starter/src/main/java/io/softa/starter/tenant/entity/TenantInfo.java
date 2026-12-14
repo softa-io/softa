@@ -61,7 +61,7 @@ public class TenantInfo extends AuditableModel {
     // writers (provisioning, the shadowed update endpoints, the platform tenant) store it upper case.
     @Field(required = true, pattern = TenantCodes.PATTERN, constraintMessage = TenantCodes.MESSAGE,
             description = "What people type to name this tenant when signing in with a password. "
-                    + "3 to 20 letters and digits, stored upper case, unique across tenants.")
+                    + "3 to 20 letters, digits and hyphens, stored upper case, unique across tenants.")
     private String code;
 
     @Field

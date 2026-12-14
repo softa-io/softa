@@ -118,7 +118,7 @@ public class PlatformTenantCreator {
         String code = TenantCodes.normalize(require(properties.getCode(), "softa.tenant.platform.code"));
         if (!TenantCodes.isWellFormed(code)) {
             throw new IllegalStateException("softa.tenant.platform.code '" + properties.getCode()
-                    + "' is not a tenant code: 3 to 20 letters and digits.");
+                    + "' is not a tenant code: 3 to 20 letters, digits and hyphens.");
         }
         return code;
     }

@@ -15,14 +15,15 @@ class TenantCodesTest {
     }
 
     @Test
-    void aCodeIsThreeToTwentyLettersAndDigits() {
+    void aCodeIsThreeToTwentyLettersDigitsAndHyphens() {
         assertThat(TenantCodes.isWellFormed("ABC")).isTrue();
         assertThat(TenantCodes.isWellFormed("A".repeat(20))).isTrue();
         assertThat(TenantCodes.isWellFormed("2026CO")).isTrue();
+        assertThat(TenantCodes.isWellFormed("QA-DEMO")).isTrue();
 
         assertThat(TenantCodes.isWellFormed("AB")).isFalse();
         assertThat(TenantCodes.isWellFormed("A".repeat(21))).isFalse();
-        assertThat(TenantCodes.isWellFormed("ACME-CORP")).isFalse();
+        assertThat(TenantCodes.isWellFormed("ACME_CORP")).isFalse();
         assertThat(TenantCodes.isWellFormed("ACME CORP")).isFalse();
         assertThat(TenantCodes.isWellFormed("星辰科技")).isFalse();
         assertThat(TenantCodes.isWellFormed(null)).isFalse();

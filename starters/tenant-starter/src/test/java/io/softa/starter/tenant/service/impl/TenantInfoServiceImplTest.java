@@ -69,7 +69,7 @@ class TenantInfoServiceImplTest {
         assertNull(svc.findTenantIdByCode("NOBODY"));
         assertNull(svc.findTenantIdByCode(null));
         assertNull(svc.findTenantIdByCode("  "));
-        assertNull(svc.findTenantIdByCode("acme-corp"));
+        assertNull(svc.findTenantIdByCode("acme_corp"));
         assertNull(svc.findTenantIdByCode("ab"));
         verify(svc, Mockito.times(1)).searchOne(any(Filters.class));
     }

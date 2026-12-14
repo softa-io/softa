@@ -84,7 +84,7 @@ app is not invited, or is frozen.
 
 - **Three ways in, and what each opens.**
   - **Tenant code + user name + password** opens that one account. The tenant code (upper-case
-    letters and digits, the tenant module's) says whose user name it is: `E001` exists in every
+    letters, digits and hyphens, the tenant module's) says whose user name it is: `E001` exists in every
     tenant. The session it opens has proven no mobile or email, so going to another tenant from it
     asks for a verification code first (`/login/sendSwitchCode`).
   - **A verification code** to a mobile or an email opens every joined account registered with it,

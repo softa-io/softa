@@ -94,7 +94,7 @@ class PlatformTenantCreatorTest {
 
     @Test
     void aCodeThatIsNotATenantCode_failsNamingTheProperty() {
-        properties.setCode("zing-key");
+        properties.setCode("zing_key");
 
         IllegalStateException e = assertThrows(IllegalStateException.class, creator::row);
         assertTrue(e.getMessage().contains("softa.tenant.platform.code"), e.getMessage());

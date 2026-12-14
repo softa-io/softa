@@ -6,8 +6,8 @@ import java.util.Locale;
  * The shape of a tenant code, in one place.
  *
  * <p>A tenant code is something a person types: it is the first of the three fields of a password
- * sign-in (tenant code, user name, password). So it is short and has no punctuation to get wrong — 3 to
- * 20 letters and digits — and it is stored in one case, upper. A code typed in any case, with spaces
+ * sign-in (tenant code, user name, password). So it is short and has little to get wrong — 3 to 20
+ * letters, digits and hyphens — and it is stored in one case, upper. A code typed in any case, with spaces
  * around it, names the same tenant: every write and every lookup goes through {@link #normalize}.
  */
 public final class TenantCodes {
@@ -17,10 +17,10 @@ public final class TenantCodes {
      * applied by the form before a value is submitted, and a person types a code as they please. The
      * stored value is the upper-case form of it.
      */
-    public static final String PATTERN = "^[A-Za-z0-9]{3,20}$";
+    public static final String PATTERN = "^[A-Za-z0-9-]{3,20}$";
 
     public static final String MESSAGE =
-            "A tenant code is 3 to 20 letters and digits, with no spaces or punctuation.";
+            "A tenant code is 3 to 20 letters, digits and hyphens, with no spaces or other punctuation.";
 
     private TenantCodes() {
     }
