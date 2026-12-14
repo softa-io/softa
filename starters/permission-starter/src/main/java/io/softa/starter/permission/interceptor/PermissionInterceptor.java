@@ -156,7 +156,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
             log.info("Consultant authorization ended — userId={}, tenantId={}, uri={} {}",
                     ctx.getUserId(), ctx.getTenantId(), method, uri);
             throw new BusinessException(ResponseCode.CONSULTANT_AUTHORIZATION_ENDED,
-                    "Your authorization for this tenant has ended.");
+                    "Your authorization for this organization has ended.");
         }
         // Platform super-admin — cross-tenant (crossTenant is set in the bridge above and stays: the
         // account roster and provisioning span tenants by definition), but no longer a full bypass.

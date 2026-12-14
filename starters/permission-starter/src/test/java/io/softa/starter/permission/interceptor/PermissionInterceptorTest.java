@@ -689,7 +689,7 @@ class PermissionInterceptorTest {
             assertThatThrownBy(() ->
                     interceptor.preHandle(r, new MockHttpServletResponse(), null))
                     .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("authorization for this tenant has ended");
+                    .hasMessageContaining("authorization for this organization has ended");
             return null;
         });
     }
@@ -750,7 +750,7 @@ class PermissionInterceptorTest {
             assertThatThrownBy(() ->
                     interceptor.preHandle(r, new MockHttpServletResponse(), null))
                     .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("authorization for this tenant has ended");
+                    .hasMessageContaining("authorization for this organization has ended");
             return null;
         });
     }

@@ -31,7 +31,7 @@ public enum ResponseCode {
      * Reported as a plain permission denial it would read as "you lack a permission here", which
      * sends them to a tenant administrator who cannot grant it.
      */
-    CONSULTANT_AUTHORIZATION_ENDED(414, "Your authorization for this tenant has ended."),
+    CONSULTANT_AUTHORIZATION_ENDED(414, "Your authorization for this organization has ended."),
 
     BUSINESS_EXCEPTION(440, "Business exception"),
 
