@@ -1179,6 +1179,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         account.setClosedMobile(null);
         account.setStatus(AccountStatus.PENDING);
         account.setActivationTime(null);
+        // Where this stint starts: what was sent before it, the earlier one's invitations, says nothing
+        // about whether this one has been invited.
+        account.setReopenedTime(LocalDateTime.now());
         account.setUsername(StringUtils.trimToNull(username));
         account.setPreferredName(displayName(StringUtils.defaultIfBlank(fullName, account.getPreferredName()),
                 username, email, mobile));

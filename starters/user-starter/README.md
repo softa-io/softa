@@ -57,7 +57,7 @@ A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `closedEmail`, `closedMobile`, `locked` (derived) |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil`, `initialPassword` (set by an administrator, to be replaced at the next sign-in), `initialPasswordExpiresAt` (when that password stops working for password sign-in) |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy`, `sentAt`, `expiresAt`, `acceptedAt` |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |

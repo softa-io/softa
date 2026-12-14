@@ -172,6 +172,8 @@ class OffBoardAndReviveTest {
         assertThat(account.getClosedMobile()).isNull();
         // The previous stint's activation is gone: they accept a new invitation.
         assertThat(account.getActivationTime()).isNull();
+        // And this stint starts now: the earlier one's invitations are told apart by it.
+        assertThat(account.getReopenedTime()).isNotNull();
         // Its user name and its name are still the employee record's.
         assertThat(account.getUsername()).isEqualTo("E001");
         assertThat(account.getPreferredName()).isEqualTo("Alice");

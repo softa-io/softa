@@ -144,6 +144,10 @@ public class UserAccount extends AuditableModel {
     @Field(copyable = false)
     private LocalDateTime activationTime;
 
+    @Field(copyable = false, description = "When this account was last reopened for someone taken on again; "
+            + "empty if it never was. Invitations issued before it belong to the previous employment")
+    private LocalDateTime reopenedTime;
+
     @Field(label = "Policy ID")
     private Long policyId;
 
