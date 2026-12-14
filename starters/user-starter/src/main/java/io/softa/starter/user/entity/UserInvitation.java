@@ -86,7 +86,12 @@ public class UserInvitation extends AuditableModel {
     @Field(description = "Lifecycle: PENDING / ACCEPTED / EXPIRED / REVOKED")
     private InvitationStatus status;
 
-    @Field(description = "Who issued it (inviter userId; null for self-service reset)")
+    // A reference, not a bare id, so the list shows who it was. Empty when nobody issued it: the system
+    // sent it (an employee's invitation on the hire date) or the person asked for a password reset.
+    // Accounts are never deleted, so the reference always has a row to point at.
+    @Field(label = "Invited By", fieldType = FieldType.MANY_TO_ONE, relatedModel = UserAccount.class,
+            description = "Who issued it; empty when nobody did — sent by the system, or a password reset the "
+                    + "person asked for themselves")
     private Long invitedBy;
 
     @Field(copyable = false, description = "When the invitation was sent; empty for a link an administrator "
