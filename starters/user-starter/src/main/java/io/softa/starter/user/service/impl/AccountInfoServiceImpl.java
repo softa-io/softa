@@ -50,7 +50,7 @@ public class AccountInfoServiceImpl implements AccountInfoService, UserInfoServi
     /** What {@link #getMyProfile} serves; nothing else of the row leaves through it. */
     private static final List<String> PROFILE_FIELDS = List.of(
             LambdaUtils.getAttributeName(UserAccount::getId),
-            LambdaUtils.getAttributeName(UserAccount::getNickname),
+            LambdaUtils.getAttributeName(UserAccount::getPreferredName),
             LambdaUtils.getAttributeName(UserAccount::getUsername),
             LambdaUtils.getAttributeName(UserAccount::getEmail),
             LambdaUtils.getAttributeName(UserAccount::getMobile),
@@ -132,7 +132,7 @@ public class AccountInfoServiceImpl implements AccountInfoService, UserInfoServi
     private UserInfo build(UserAccount account) {
         UserInfo userInfo = new UserInfo();
         userInfo.setUserId(account.getId());
-        userInfo.setName(account.getNickname());
+        userInfo.setName(account.getPreferredName());
         userInfo.setLanguage(account.getLanguage());
         userInfo.setTimezone(account.getTimezone());
         userInfo.setTenantId(account.getTenantId());

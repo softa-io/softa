@@ -29,16 +29,16 @@ import io.softa.starter.user.enums.UserLayoutDensity;
 // closes the four generic copy endpoints without a shadow each. UserAccountController shadows every
 // OTHER generic endpoint so the roster scope applies to by-id reads and writes; copy is the one
 // family the framework refuses on its own once this is false.
-// displayName: the account as pickers and references show it — the holder's name (nickname) and the
+// displayName: the account as pickers and references show it — the holder's name (preferredName) and the
 // login it signs in with, which tells two people of one name apart. Undeclared, it fell back to the
 // id, and every account picker listed bare numbers.
 @Model(
         idStrategy = IdStrategy.DISTRIBUTED_LONG,
         multiTenant = true,
         copyable = false,
-        displayName = {"nickname", "username"},
-        searchName = {"nickname", "username"},
-        defaultOrder = {"nickname", "username"}
+        displayName = {"preferredName", "username"},
+        searchName = {"preferredName", "username"},
+        defaultOrder = {"preferredName", "username"}
 )
 /**
  * One tenant's account of somebody: what they sign in to, and everything they are in that tenant.
@@ -49,11 +49,11 @@ import io.softa.starter.user.enums.UserLayoutDensity;
  * another account, which a verification code to that email or number happens to open as well.
  */
 @Index(indexName = "uk_user_account_tenant_email", fields = {"tenantId", "email"}, unique = true,
-        message = "This email is already registered in this company.")
+        message = "This email is already registered in this organization.")
 @Index(indexName = "uk_user_account_tenant_mobile", fields = {"tenantId", "mobile"}, unique = true,
-        message = "This mobile number is already registered in this company.")
+        message = "This mobile number is already registered in this organization.")
 @Index(indexName = "uk_user_account_tenant_username", fields = {"tenantId", "username"}, unique = true,
-        message = "This user name is already used in this company.")
+        message = "This user name is already used in this organization.")
 public class UserAccount extends AuditableModel {
 
     @Serial
@@ -94,9 +94,12 @@ public class UserAccount extends AuditableModel {
      * created with them, rather than signed up for — takes their full name, so it has the room a full
      * name is given (128); the 64 a bare string defaults to refused the long names those records accept,
      * and the whole create with them.
+     *
+     * <p>Was {@code nickname} until 4.0.0. The column is renamed in place where the scanner manages
+     * this package; elsewhere it is renamed by hand before the new jar boots.
      */
-    @Field(length = 128)
-    private String nickname;
+    @Field(length = 128, renamedFrom = "nickname")
+    private String preferredName;
 
     /**
      * The user name password sign-in takes, unique in the tenant; null for an account that signs in

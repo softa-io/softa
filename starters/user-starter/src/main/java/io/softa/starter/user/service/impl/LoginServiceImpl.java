@@ -95,14 +95,16 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     private static final String INVITATION_PENDING_MESSAGE =
             "Your invitation has not been accepted yet. Open the link we sent you.";
     private static final String NO_COMPANY_MESSAGE =
-            "Your account is not linked to any company. Please contact your administrator.";
+            "Your account is not linked to any organization. Please contact your administrator.";
     private static final String CONSULTANT_NO_ACCESS_MESSAGE =
-            "No accessible tenant. Please contact the platform administrator.";
+            "No accessible organization. Please contact the platform administrator.";
     private static final String CODE_ONLY_MESSAGE =
             "This account signs in with a verification code, not a password.";
     private static final String ADMIN_INITIAL_PASSWORD_MESSAGE =
             "This initial password no longer works for your account. Sign in with a verification "
                     + "code, then set your own password.";
+    private static final String INITIAL_PASSWORD_FIRST_MESSAGE =
+            "Set your own password to replace the initial one before entering.";
 
     /** From this failure on, the refusal says how many tries are left before the lock. */
     private static final int WARN_FROM_FAILURE = 7;
@@ -201,14 +203,14 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     private static String deniedMessage(AccountOption chosen) {
-        return chosen.unavailableReason() != null ? "Login denied: tenant is not active."
+        return chosen.unavailableReason() != null ? "Login denied: this organization is not active."
                 : accountDeniedMessage(chosen.status());
     }
 
     private static String accountDeniedMessage(AccountStatus status) {
         String reason = switch (status == null ? AccountStatus.FROZEN : status) {
             case FROZEN -> "your account has been deactivated";
-            case DEACTIVATED -> "your membership of this company has ended";
+            case DEACTIVATED -> "your membership of this organization has ended";
             case LOCKED -> "your account is locked";
             case PENDING -> "your account has not been invited yet — ask your administrator to send the invitation";
             case INVITED -> "your account invitation has not been accepted yet";
@@ -412,7 +414,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         }
         Long autoEnter = autoEnterAccount(options);
         if (autoEnter != null) {
-            return AuthenticationResult.resolved(accountInfoService.getUserInfo(autoEnter), proof);
+            return this.entering(autoEnter, proof);
         }
         AuthenticationResult.NoEnterableReason reason = noEnterableReason(registered, options);
         // Nothing to choose from: no token, since there is nothing to spend it on.
@@ -539,13 +541,26 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (!option.selectable()) {
             throw orgUnavailable(deniedMessage(option));
         }
-        Proof proof = new Proof(LoginMethod.PASSWORD, null);
-        if (Boolean.TRUE.equals(credential.getInitialPassword())) {
-            // The name goes with it: the password was right, so this is the account's holder.
-            return AuthenticationResult.passwordChangePending(option, account.getNickname(),
-                    this.issueAccountToken(account.getId()), proof);
+        return this.entering(account.getId(), new Proof(LoginMethod.PASSWORD, null));
+    }
+
+    /**
+     * Enter the account — unless its password is still the one an administrator set. That password
+     * has passed through somebody else's hands, so its holder replaces it before any session opens,
+     * however they proved who they are: with the password itself, or with a code. An account that
+     * was never given an initial password is not asked for one.
+     */
+    private AuthenticationResult entering(Long accountId, Proof proof) {
+        boolean initial = credentialService.findByAccount(accountId)
+                .map(UserCredential::getInitialPassword).filter(Boolean.TRUE::equals).isPresent();
+        if (!initial) {
+            return AuthenticationResult.resolved(accountInfoService.getUserInfo(accountId), proof);
         }
-        return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()), proof);
+        UserAccount account = accountService.getById(accountId)
+                .orElseThrow(() -> new BusinessException("Login denied: account not found."));
+        // The name goes with it: who they are is proven, so this is the account's holder.
+        return AuthenticationResult.passwordChangePending(this.optionOf(account, false, false),
+                account.getPreferredName(), account.getUsername(), this.issueAccountToken(accountId, proof), proof);
     }
 
     @Override
@@ -561,7 +576,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             }
             if (!Boolean.TRUE.equals(credential.getInitialPassword())) {
                 throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_ALREADY_SET,
-                        "A password is already set — sign in with it instead.");
+                        "Your password is already set. Please log in again.");
             }
             credentialService.setPassword(account, newPassword);
             history.record(LoginEvent.PASSWORD_SET, account.getId(), account.getTenantId(), null, null, null);
@@ -569,8 +584,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             if (!option.selectable()) {
                 throw orgUnavailable(deniedMessage(option));
             }
+            // Entered the way the person signed in: a code's proof still switches tenant afterwards.
             return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()),
-                    new Proof(LoginMethod.PASSWORD, null));
+                    new Proof(held.method(), held.identifier()));
         });
     }
 
@@ -647,16 +663,20 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     /**
      * What a sign-in token stands for.
      *
-     * @param identifier the mobile or email a code proved — the token opens the accounts registered
-     *                   with it; null for an account token
+     * @param identifier the mobile or email a code proved. On an identifier token it is what the
+     *                   token opens: the accounts registered with it. On an account token it is only
+     *                   carried along, for the session that follows; null when a password was the proof
      * @param accountId  the one account whose administrator-set password is waiting to be replaced;
      *                   null for an identifier token
      */
     private record PreAuth(String identifier, Long accountId, LoginMethod method, long issuedAt) {
 
         String encode() {
-            return (accountId != null ? "A" : "I") + "|" + method.name() + "|" + issuedAt + "|"
-                    + (accountId != null ? accountId.toString() : identifier);
+            String head = (accountId != null ? "A" : "I") + "|" + method.name() + "|" + issuedAt + "|";
+            if (accountId == null) {
+                return head + identifier;
+            }
+            return head + accountId + (identifier == null ? "" : "|" + identifier);
         }
 
         static PreAuth decode(String value) {
@@ -667,9 +687,11 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             try {
                 LoginMethod method = LoginMethod.valueOf(parts[1]);
                 long issuedAt = Long.parseLong(parts[2]);
-                return "A".equals(parts[0])
-                        ? new PreAuth(null, Long.valueOf(parts[3]), method, issuedAt)
-                        : new PreAuth(parts[3], null, method, issuedAt);
+                if (!"A".equals(parts[0])) {
+                    return new PreAuth(parts[3], null, method, issuedAt);
+                }
+                String[] account = parts[3].split("\\|", 2);
+                return new PreAuth(account.length == 2 ? account[1] : null, Long.valueOf(account[0]), method, issuedAt);
             } catch (IllegalArgumentException e) {
                 return null;
             }
@@ -684,8 +706,8 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return this.issue(new PreAuth(proof.identifier(), null, proof.method(), System.currentTimeMillis()));
     }
 
-    private String issueAccountToken(Long accountId) {
-        return this.issue(new PreAuth(null, accountId, LoginMethod.PASSWORD, System.currentTimeMillis()));
+    private String issueAccountToken(Long accountId, Proof proof) {
+        return this.issue(new PreAuth(proof.identifier(), accountId, proof.method(), System.currentTimeMillis()));
     }
 
     private String issue(PreAuth held) {
@@ -954,8 +976,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     public AuthenticationResult selectTenant(String authToken, Long accountId) {
         return this.spendingPreAuthToken(authToken, held -> {
             if (held.accountId() != null) {
-                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_REQUIRED,
-                        "Change your initial password before entering.");
+                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_REQUIRED, INITIAL_PASSWORD_FIRST_MESSAGE);
             }
             return this.enter(new Proof(held.method(), held.identifier()), accountId);
         });
@@ -975,11 +996,11 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         AccountOption chosen = this.optionsOf(registered).stream()
                 .filter(option -> option.accountId().equals(accountId))
                 .findFirst()
-                .orElseThrow(() -> new BusinessException("That company is not available for your account."));
+                .orElseThrow(() -> new BusinessException("That organization is not available for your account."));
         if (!chosen.selectable()) {
             throw orgUnavailable(deniedMessage(chosen));
         }
-        return AuthenticationResult.resolved(accountInfoService.getUserInfo(accountId), proof);
+        return this.entering(accountId, proof);
     }
 
     // ── opening the session ──────────────────────────────────────────
@@ -1004,6 +1025,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (webOnly != null) {
             throw webOnly;
         }
+        // The one place a session opens, so the one place that holds the rule for every way in —
+        // a third-party sign-in included, which answers with no step of its own to replace it in.
+        if (credentialService.findByAccount(accountId)
+                .map(UserCredential::getInitialPassword).filter(Boolean.TRUE::equals).isPresent()) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_REQUIRED, INITIAL_PASSWORD_FIRST_MESSAGE);
+        }
         String sessionId = sessionStore.create(account.getId(), account.getTenantId(),
                 method == null ? null : method.name(), StringUtils.trimToNull(provenIdentifier),
                 client.platform(), client.appVersion(), client.deviceModel(), client.osVersion());
@@ -1021,13 +1048,13 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             return;
         }
         if (tenantInfoService == null) {
-            throw new BusinessException("Login denied: tenant is not active.");
+            throw new BusinessException("Login denied: this organization is not active.");
         }
         if (!tenantInfoService.isTenantProvisioned(tenantId)) {
-            throw new BusinessException("Login denied: this workspace is still being set up.");
+            throw new BusinessException("Login denied: this organization is still being set up.");
         }
         if (!tenantInfoService.isTenantActive(tenantId)) {
-            throw new BusinessException("Login denied: tenant is not active.");
+            throw new BusinessException("Login denied: this organization is not active.");
         }
     }
 
@@ -1063,10 +1090,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         String email = LoginIdentifiers.normalize(account.getEmail());
         if (mobile == null && email == null) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.SWITCH_UNAVAILABLE,
-                    "This account has no mobile number or email to verify, so it cannot switch company.");
+                    "This account has no mobile number or email to verify, so it cannot switch organization.");
         }
         BusinessException e = AccountErrorCodes.refusal(AccountErrorCodes.SWITCH_NEEDS_VERIFICATION,
-                "Verify your mobile number or email to switch company.");
+                "Verify your mobile number or email to switch organization.");
         // The account's own contacts, to its own signed-in holder: shown as they are.
         if (mobile != null) {
             e.withErrorDetail("mobile", mobile);

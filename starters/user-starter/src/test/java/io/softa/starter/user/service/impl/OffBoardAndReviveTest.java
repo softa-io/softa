@@ -67,7 +67,7 @@ class OffBoardAndReviveTest {
     private UserAccount active() {
         return accounts.add(ACCOUNT, ACME, AccountStatus.ACTIVE, account -> {
             account.setUsername("E001");
-            account.setNickname("Alice");
+            account.setPreferredName("Alice");
             account.setEmail(EMAIL);
             account.setMobile(MOBILE);
             account.setActivationTime(LocalDateTime.now());
@@ -77,7 +77,7 @@ class OffBoardAndReviveTest {
     private UserAccount closed() {
         return accounts.add(ACCOUNT, ACME, AccountStatus.DEACTIVATED, account -> {
             account.setUsername("E001");
-            account.setNickname("Alice");
+            account.setPreferredName("Alice");
             account.setClosedEmail(EMAIL);
             account.setClosedMobile(MOBILE);
             account.setActivationTime(LocalDateTime.now());
@@ -174,7 +174,7 @@ class OffBoardAndReviveTest {
         assertThat(account.getActivationTime()).isNull();
         // Its user name and its name are still the employee record's.
         assertThat(account.getUsername()).isEqualTo("E001");
-        assertThat(account.getNickname()).isEqualTo("Alice");
+        assertThat(account.getPreferredName()).isEqualTo("Alice");
         verify(accountService).updateOne(account, false);
     }
 
@@ -234,7 +234,7 @@ class OffBoardAndReviveTest {
         assertThat(account.getUsername()).isEqualTo("E001");
         assertThat(account.getEmail()).isEqualTo("new@acme.com");
         assertThat(account.getMobile()).isEqualTo("+6591234567");
-        assertThat(account.getNickname()).isEqualTo("Alice W");
+        assertThat(account.getPreferredName()).isEqualTo("Alice W");
     }
 
     @Test

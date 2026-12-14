@@ -56,7 +56,9 @@ public interface LoginService {
 
     /**
      * Replace an administrator-set password with one's own, then enter the account. Accepts only the
-     * token {@link #authenticateByPassword} issued for that account.
+     * token a result with {@code mustSetPassword} carried for that account — whichever way the person
+     * proved who they are: the password itself, a code, or a session switching tenant. The account
+     * is entered the way they signed in.
      */
     AuthenticationResult setFirstPassword(String authToken, String newPassword);
 
@@ -151,7 +153,11 @@ public interface LoginService {
      */
     List<AccountOption> verifySwitchCode(String sessionId, SessionRecord session, String channel, String code);
 
-    /** Move to another account the session's proven identifier opens. */
+    /**
+     * Move to another account the session's proven identifier opens. When that account still holds an
+     * administrator-set password the result asks for it to be replaced first ({@code mustSetPassword})
+     * and the session stays where it is.
+     */
     AuthenticationResult switchTenant(SessionRecord session, Long accountId);
 
     /**

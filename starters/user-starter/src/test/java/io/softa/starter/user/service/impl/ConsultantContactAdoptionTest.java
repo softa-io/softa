@@ -6,8 +6,6 @@ import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.entity.ConsultantProfile;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.event.LoginEmailChangedEvent;
-import io.softa.starter.user.event.LoginMobileChangedEvent;
 import io.softa.starter.user.service.ConsultantService;
 
 import static io.softa.starter.user.service.impl.ConsultantWorld.ACME;
@@ -171,15 +169,17 @@ class ConsultantContactAdoptionTest {
     }
 
     @Test
-    void theChangeEvents_areWhatTheConsultantModuleListensTo() {
-        ConsultantService consultants = mock(ConsultantService.class);
-        ConsultantContactListener listener = new ConsultantContactListener();
-        org.springframework.test.util.ReflectionTestUtils.setField(listener, "consultantService", consultants);
+    void aChangeOnAnAccount_isOfferedToTheConsultantModule_byTheChangeItself() {
+        world.authorize(ada, ACME, null);
+        world.authorize(ada, BETA, null);
+        UserAccount changed = world.accountOf(ada, ACME);
 
-        listener.onMobileChanged(new LoginMobileChangedEvent(ACME, 500L, "+6598765432"));
-        listener.onEmailChanged(new LoginEmailChangedEvent(ACME, 500L, "ada.l@advisers.com"));
+        world.accountService.changeMobile(changed.getId(), "+6598765432");
+        world.accountService.changeEmail(changed.getId(), "ada.l@advisers.com");
 
-        verify(consultants).adoptMobile(500L, "+6598765432");
-        verify(consultants).adoptEmail(500L, "ada.l@advisers.com");
+        assertThat(ada.getMobile()).isEqualTo("+6598765432");
+        assertThat(ada.getEmail()).isEqualTo("ada.l@advisers.com");
+        assertThat(world.accountOf(ada, BETA).getMobile()).isEqualTo("+6598765432");
+        assertThat(world.accountOf(ada, BETA).getEmail()).isEqualTo("ada.l@advisers.com");
     }
 }

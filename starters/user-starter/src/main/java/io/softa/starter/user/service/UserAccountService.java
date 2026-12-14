@@ -19,22 +19,23 @@ import io.softa.starter.user.dto.InitialPasswordResult;
 public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
-     * Put a new mobile on one account and tell its tenant's records
-     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}). For a joined account whose
-     * holder changed the number, or whose number HR reset — an account nobody has joined yet takes
-     * its mobile from the invitation ({@link #syncInviteMobile}).
+     * Put a new mobile on one account. For a joined account whose holder changed the number, or
+     * whose number HR reset — an account nobody has joined yet takes its mobile from the invitation
+     * ({@link #syncInviteMobile}).
      *
-     * <p>Inside the caller's transaction: a listener that refuses the number undoes the change.
+     * <p>The account alone: the application's own copy of a number — the personal phone on an
+     * employee record, say — is not written and nobody is told. A consultant's account is the one
+     * exception, because its accounts are one identity: the profile and the consultant's other
+     * accounts take the number in the same transaction ({@link ConsultantService#adoptMobile}).
      * Whether another account of the tenant holds the number is the caller's to ask first
      * ({@link #findContactHolderInTenant(Long, String, Long)}).
      */
     void changeMobile(Long accountId, String mobile);
 
     /**
-     * Put a new email on one account, on its holder's own change, and tell its tenant's records
-     * ({@link io.softa.starter.user.event.LoginEmailChangedEvent}). On the same terms as
+     * Put a new email on one account, on its holder's own change. On the same terms as
      * {@link #changeMobile}. A change that starts at the employee record goes through
-     * {@link #syncEnterpriseEmail} instead, which tells nobody back.
+     * {@link #syncEnterpriseEmail} instead.
      */
     void changeEmail(Long accountId, String email);
 
@@ -169,10 +170,10 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * The name a notice about this account greets its holder by: the full name on the employee record
-     * behind the account, else the account's nickname. Empty when neither is known, never null.
+     * behind the account, else the account's preferred name. Empty when neither is known, never null.
      *
-     * <p>The record comes first because it is the name the company keeps current, and the nickname is
-     * not: an account reopened for a re-hire or an unbind loses its nickname, and joining again does
+     * <p>The record comes first because it is the name the company keeps current, and the preferred name is
+     * not: an account reopened for a re-hire or an unbind loses its preferred name, and joining again does
      * not give it one back.
      */
     String noticeNameOf(UserAccount account);
@@ -317,9 +318,8 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * account, their number simply changed. So the account stays joined, its email and password are
      * untouched, and no invitation is issued.
      *
-     * <p>This account alone: its tenant's records are told
-     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent}), its devices are signed out. An
-     * account the same person holds in another tenant is that tenant's to reset.
+     * <p>This account alone: its devices are signed out. An account the same person holds in
+     * another tenant is that tenant's to reset.
      *
      * <p>The OLD number and the account's email are notified, not the new number: if this reset was
      * not the holder's own doing, the message reaches where they can still read it. Telling only the

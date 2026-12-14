@@ -57,7 +57,7 @@ A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `nickname`, `photoId`, `language`, `timezone`, `consultant`, `consultantId`, `policyId`, `status`, `activationTime`, `closedEmail`, `closedMobile`, `locked` (derived) |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultant`, `consultantId`, `policyId`, `status`, `activationTime`, `closedEmail`, `closedMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil`, `initialPassword` (set by an administrator, to be replaced at the next sign-in) |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy`, `sentAt`, `expiresAt`, `acceptedAt` |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
@@ -70,7 +70,7 @@ A session is one account's, so `Context.userId` is an account id.
 | `UserListViewPreference` | One account's arrangement of one list (see [List arrangements](#list-arrangements)) | `userId`, `viewStateKey`, `modelName`, `columns`, `exportFields`, `exportObjectFields`, `viewSettings` |
 
 Wherever another row references an account or a picker lists accounts, the account
-shows as `nickname / username` (`@Model(displayName)`): the holder's name and the
+shows as `preferredName / username` (`@Model(displayName)`): the holder's name and the
 user name that tells two people of one name apart; an empty one is left out. Either one
 finds it in a search (`searchName`).
 
@@ -110,11 +110,16 @@ app is not invited, or is frozen.
     password and an old-scheme hash each spend the same hash before saying no, so
     the time a refusal takes does not tell whether the user name is anyone's.
   - **An initial password** is one an administrator had generated for an account with a user name
-    (`/UserAccount/setInitialPassword`, shown once). It signs in once: the answer is
-    `passwordChangePending` — with `accountName`, for the page that asks for the new password to
-    greet its holder — and `/login/setFirstPassword` replaces it before a session opens. A code
-    signs in to the same account without replacing it: the initial password is asked about only
-    when it is the one used. The account list shows it as the derived `initialPassword` and can
+    (`/UserAccount/setInitialPassword`, shown once). It has passed through somebody else's hands, so
+    it is replaced before any session opens on that account, however its holder proves who they
+    are: signing in with it, signing in with a code, choosing the account from the tenant list, or
+    switching to it from another tenant. Each answers `passwordChangePending` — with `accountName`
+    and `accountUsername`, for the page that asks for the new password to greet its holder and
+    show what the password signs in with — and `/login/setFirstPassword` replaces it and enters
+    the account the way the person signed in (a code's proof still switches tenant afterwards; a
+    switch ends the session it came from). `LoginService.openSession` refuses such an account
+    (`PASSWORD_REQUIRED`), which covers a third-party sign-in. An account never given an initial
+    password is not asked for one. The account list shows it as the derived `initialPassword` and can
     filter on it (`["initialPassword", "=", true]`, `=` or `!=` only): the mark is on the
     credential, so `/UserAccount/searchPage`, `searchList` and `count` turn the condition into the
     account ids it selects.
@@ -226,7 +231,7 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
 - **Its password is never one somebody else chose.** `setInitialPassword` is refused for it: whoever
   sets an initial password has seen it. And an initial password set before the role was granted
   signs in to nothing (`PASSWORD_LOGIN_NOT_ALLOWED`, said only after the password was right): the
-  holder signs in with a code and sets their own under `/me/password`. A forgotten password is reset
+  holder signs in with a code, which asks them to set their own before entering. A forgotten password is reset
   with a code or a link to the account's own mobile or email, as for anyone.
 - **The role needs somewhere to send a code.** Granting Tenant Admin to an account with no mobile
   and no email is refused, and so is clearing the last of the two on an account that holds the role
@@ -259,7 +264,7 @@ to choose from, or an initial password to replace, each with a single-use sign-i
 | Endpoint | Purpose |
 |---|---|
 | `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account; `passwordChangePending` when the password is an initial one |
-| `setFirstPassword` | Replace an initial password with the sign-in token, then enter the account |
+| `setFirstPassword` | Replace an initial password with the token a `mustSetPassword` answer carried, then enter the account |
 | `sendEmailCode` / `loginByEmailCode` | Email verification-code sign-in |
 | `sendMobileCode` / `loginByMobileCode` | Mobile verification-code sign-in |
 | `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): enters the one account the identity is linked to; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
@@ -375,10 +380,11 @@ only the next step accepts. Every step acts on that one account, in the tenant s
   `sync` then only decides whether their accounts as an employee elsewhere follow.
 - **Confirming.** The signed-in account changes first, in a transaction of its own; if it cannot
   take the value nothing changes anywhere. Then each other tenant's account changes in that tenant,
-  in a transaction of its own — one where the value is taken, or whose records refuse it, is skipped
-  and reported, and undoes nothing else. Every account that changed has its other sessions ended
-  (this device stays signed in), and its tenant's records are told with a `LoginMobileChangedEvent`
-  / `LoginEmailChangedEvent` (*Programmatic API*).
+  in a transaction of its own — one where the value is taken is skipped and reported, and undoes
+  nothing else. Every account that changed has its other sessions ended (this device stays signed
+  in). The account alone changes: the application's own copy of a mobile or an email — the
+  personal phone or the work email on an employee record — is not written, and no event is
+  published.
 - **Notices.** A change proved with a code from the old value tells nobody: its holder made it. One
   proved with the password alone is told to the old value once the change commits — a mobile change
   by SMS to the old number and by mail to the account's email (`user.login-mobile-changed`), an email
@@ -622,16 +628,11 @@ Inject the service interfaces:
 - `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`: the `UserInfo` of the
   account the verified identity is linked to. The caller opens the session.
 
-Listen for `LoginMobileChangedEvent(tenantId, accountId, mobile)` and
-`LoginEmailChangedEvent(tenantId, accountId, email)` to keep the application's own copies of an
-account's mobile and email current, such as the personal phone and the work email on the employee
-record whose user id is `accountId`. Fired when a joined account's value becomes a new one — its
-holder changed it (`/me/{contact}/confirm`, once for each account that changed) or HR reset the
-mobile (Reset User). Published synchronously, inside the change's transaction and in that account's
-tenant (`ContextUtils.inTenantContext`: permission checks off, whoever made the change kept for the
-change log), so a plain `@EventListener` writes in the right tenant, and what it throws undoes the
-change of that account. An email HR writes through `syncEnterpriseEmail`, and the mobile of an
-account not joined yet, come *from* the employee record and fire nothing.
+An account's own mobile and email are the account's. A change its holder makes
+(`/me/{contact}/confirm`) or HR's Reset User writes the account and nothing else — no event is
+published for the application to copy the value onto its records. The other direction is the
+application's to call: `syncEnterpriseEmail`, and `syncInviteMobile` for an account not joined yet,
+carry what HR wrote on the employee record onto the account.
 
 Within a tenant `username`, `email` and `mobile` each name one account (unique indexes
 `uk_user_account_tenant_username` / `_email` / `_mobile`); a closed account holds none of the last

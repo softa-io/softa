@@ -117,7 +117,7 @@ class UserAccountControllerTest {
     private static Map<String, Object> row(Object id, boolean withRoles) {
         Map<String, Object> row = new HashMap<>();
         row.put("id", id);
-        row.put("nickname", "Alice");
+        row.put("preferredName", "Alice");
         if (withRoles) row.put("roles", List.of("r1", "r2"));
         return row;
     }
@@ -202,7 +202,7 @@ class UserAccountControllerTest {
         // that is orphaned on an upgraded database and absent on a converged one.
         assertThat(sent.getValue()).doesNotContainKey("locked");
         // ...and the strip is surgical — the rest of the form still saves.
-        assertThat(sent.getValue()).containsEntry("nickname", "Alice").containsEntry("id", 7L);
+        assertThat(sent.getValue()).containsEntry("preferredName", "Alice").containsEntry("id", 7L);
     }
 
     @Test
@@ -217,7 +217,7 @@ class UserAccountControllerTest {
 
         verify(modelService).updateOneAndFetch(eq("UserAccount"), sent.capture(), any());
         assertThat(sent.getValue()).doesNotContainKey("locked");
-        assertThat(sent.getValue()).containsEntry("nickname", "Alice").containsEntry("id", 7L);
+        assertThat(sent.getValue()).containsEntry("preferredName", "Alice").containsEntry("id", 7L);
     }
 
     @Test
@@ -458,14 +458,14 @@ class UserAccountControllerTest {
     void getMyAccount_readsTheSessionsOwnRow() {
         UserAccount stored = new UserAccount();
         stored.setId(42L);
-        stored.setNickname("Alice");
+        stored.setPreferredName("Alice");
         UserAccountService accountService = ownAccount(stored);
 
         AtomicReference<ApiResponse<UserAccount>> response = new AtomicReference<>();
         ContextHolder.runWith(signedInAs(42L), () -> response.set(controller.getMyAccount()));
 
         assertThat(response.get().isSuccess()).isTrue();
-        assertThat(response.get().getData().getNickname()).isEqualTo("Alice");
+        assertThat(response.get().getData().getPreferredName()).isEqualTo("Alice");
         verify(accountService, never()).getById(any());
     }
 

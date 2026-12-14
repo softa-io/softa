@@ -3,7 +3,6 @@ package io.softa.starter.user.service.impl;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
@@ -17,7 +16,6 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.SecurityAction;
-import io.softa.starter.user.event.LoginMobileChangedEvent;
 import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserSecurityLogService;
 import io.softa.starter.user.service.UserSessionService;
@@ -110,10 +108,9 @@ class ResetUserTest {
         accountService.resetWorkContacts(ACCOUNT, "Verified by passport");
 
         assertThat(elsewhere.getMobile()).isEqualTo(OLD);
-        ApplicationEventPublisher events = AccountServiceTestSupport.events(accountService);
-        // This tenant's records are told; no other tenant's.
-        verify(events).publishEvent(new LoginMobileChangedEvent(ACME, ACCOUNT, NEW));
-        verify(events, never()).publishEvent(new LoginMobileChangedEvent(2L, 200L, NEW));
+        // Only this account's change is offered to the consultant module; no other account's.
+        verify(AccountServiceTestSupport.consultants(accountService)).adoptMobile(ACCOUNT, NEW);
+        verify(AccountServiceTestSupport.consultants(accountService), never()).adoptMobile(eq(200L), any());
         verify(sessions(), never()).revokeAccount(eq(200L), any(), any());
     }
 

@@ -216,7 +216,7 @@ class TenantAdminContactValidatorTest {
 
     @Test
     void aWriteThatTouchesNeither_asksNothing() {
-        assertThat(updating(account(null, null, AccountStatus.ACTIVE), patch("nickname", "Ada"))).isEmpty();
+        assertThat(updating(account(null, null, AccountStatus.ACTIVE), patch("preferredName", "Ada"))).isEmpty();
 
         verify(administrators, never()).isTenantAdmin(anyLong());
     }

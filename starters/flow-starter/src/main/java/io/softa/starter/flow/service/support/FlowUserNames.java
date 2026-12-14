@@ -17,13 +17,13 @@ import io.softa.starter.flow.runtime.spi.OrganizationService;
 
 /**
  * Names the users a record's approval views mention — its history, its preview: an employee's name
- * from the organization service, else the account's nickname, else its username. The names are read
+ * from the organization service, else the account's preferred name, else its username. The names are read
  * past the caller's permissions, so a view names its users only once the caller is allowed to see it.
  */
 @Component
 public class FlowUserNames {
 
-    /** The account model whose nickname or username names a user without an employee profile. */
+    /** The account model whose preferred name or username names a user without an employee profile. */
     private static final String USER_ACCOUNT_MODEL = "UserAccount";
 
     private final ObjectProvider<OrganizationService> organizationService;
@@ -95,9 +95,9 @@ public class FlowUserNames {
         List<Long> unnamed = ids.stream().filter(id -> !names.containsKey(id.toString())).toList();
         if (!unnamed.isEmpty() && ModelManager.existModel(USER_ACCOUNT_MODEL)) {
             for (Map<String, Object> account : modelService.getByIds(USER_ACCOUNT_MODEL, unnamed,
-                    List.of(ModelConstant.ID, "nickname", "username"))) {
-                Object nickname = account.get("nickname");
-                Object name = nickname != null && StringUtils.hasText(nickname.toString()) ? nickname : account.get("username");
+                    List.of(ModelConstant.ID, "preferredName", "username"))) {
+                Object preferredName = account.get("preferredName");
+                Object name = preferredName != null && StringUtils.hasText(preferredName.toString()) ? preferredName : account.get("username");
                 if (name != null) {
                     names.put(String.valueOf(account.get(ModelConstant.ID)), name.toString());
                 }

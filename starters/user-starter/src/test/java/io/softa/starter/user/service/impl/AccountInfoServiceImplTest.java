@@ -72,7 +72,7 @@ class AccountInfoServiceImplTest {
         ReflectionTestUtils.setField(service, "fileService", fileService);
         account.setId(ACCOUNT);
         account.setTenantId(1L);
-        account.setNickname("Ada L");
+        account.setPreferredName("Ada L");
         account.setLanguage(Language.ZH_CN);
         account.setTimezone(Timezone.UTC_P_08_00);
         account.setPhotoId(55L);
@@ -143,7 +143,7 @@ class AccountInfoServiceImplTest {
         ArgumentCaptor<FlexQuery> query = ArgumentCaptor.forClass(FlexQuery.class);
         verify(modelService).searchOne(eq("UserAccount"), query.capture());
         assertThat(query.getValue().getFields())
-                .contains("nickname", "username", "mobile", "email", "language", "timezone", "photoId", "density")
+                .contains("preferredName", "username", "mobile", "email", "language", "timezone", "photoId", "density")
                 .doesNotContain("status", "consultant", "tenantId");
         assertThat(query.getValue().getFilters().toString()).contains("id").contains(String.valueOf(ACCOUNT));
     }

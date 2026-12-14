@@ -70,7 +70,7 @@ class NewAccountTest {
         // Trimmed, shown as HR typed it; matched case aside.
         assertThat(created.getEmail()).isEqualTo("Ada@Acme.com");
         assertThat(created.getMobile()).isEqualTo(MOBILE);
-        assertThat(created.getNickname()).isEqualTo("Ada Lovelace");
+        assertThat(created.getPreferredName()).isEqualTo("Ada Lovelace");
         // No password is set for it: it gets one from its holder, or from an administrator.
         verify(credentialService, never()).setPassword(any(), any());
     }
@@ -83,7 +83,7 @@ class NewAccountTest {
         assertThat(created.getEmail()).isNull();
         assertThat(created.getMobile()).isNull();
         // Shown under whatever identifies it when no name was given.
-        assertThat(created.getNickname()).isEqualTo("E002");
+        assertThat(created.getPreferredName()).isEqualTo("E002");
     }
 
     @Test
@@ -167,7 +167,7 @@ class NewAccountTest {
             other.setClosedMobile(MOBILE);
             other.setClosedEmail("old@acme.com");
             other.setUsername("E001");
-            other.setNickname("Ada L");
+            other.setPreferredName("Ada L");
         });
 
         assertThat(refusalInAcme("E077", EMAIL, MOBILE)).isNull();
@@ -181,7 +181,7 @@ class NewAccountTest {
         assertThat(closed.getMobile()).isEqualTo(MOBILE);
         assertThat(closed.getClosedMobile()).isNull();
         assertThat(closed.getClosedEmail()).isNull();
-        assertThat(closed.getNickname()).isEqualTo("Ada Lovelace");
+        assertThat(closed.getPreferredName()).isEqualTo("Ada Lovelace");
         // Nothing of the previous stint signs anyone in or grants anything.
         verify(credentialService).clearPassword(50L);
         verify(roleRelService).deleteByFilters(any(Filters.class));

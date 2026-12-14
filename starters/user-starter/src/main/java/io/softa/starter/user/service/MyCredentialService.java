@@ -96,9 +96,8 @@ public interface MyCredentialService {
     OtherTenants verifyOld(Contact contact, String ticket, String code);
 
     /**
-     * Check the code sent to the new value and put it on the account
-     * ({@link io.softa.starter.user.event.LoginMobileChangedEvent} /
-     * {@link io.softa.starter.user.event.LoginEmailChangedEvent}).
+     * Check the code sent to the new value and put it on the account. The account alone: an
+     * employee record's own copy of a mobile or an email is not written.
      *
      * <p>With {@code sync}, the joined accounts in other tenants that hold the old value are then
      * changed too, one tenant at a time and each in a transaction of its own: one that cannot take

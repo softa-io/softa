@@ -31,10 +31,10 @@ class SyncNamesTest {
         AccountServiceTestSupport.quiet(accountService);
     }
 
-    private UserAccount account(Long id, Long tenantId, AccountStatus status, String username, String nickname) {
+    private UserAccount account(Long id, Long tenantId, AccountStatus status, String username, String preferredName) {
         return accounts.add(id, tenantId, status, a -> {
             a.setUsername(username);
-            a.setNickname(nickname);
+            a.setPreferredName(preferredName);
         });
     }
 
@@ -45,7 +45,7 @@ class SyncNamesTest {
         accountService.syncNames(100L, " E777 ", "Ada Lovelace");
 
         assertThat(ada.getUsername()).isEqualTo("E777");
-        assertThat(ada.getNickname()).isEqualTo("Ada Lovelace");
+        assertThat(ada.getPreferredName()).isEqualTo("Ada Lovelace");
         verify(accountService).updateOne(ada, false);
     }
 
@@ -56,7 +56,7 @@ class SyncNamesTest {
         accountService.syncNames(100L, null, "Ada Lovelace");
 
         assertThat(ada.getUsername()).isEqualTo("E001");
-        assertThat(ada.getNickname()).isEqualTo("Ada Lovelace");
+        assertThat(ada.getPreferredName()).isEqualTo("Ada Lovelace");
     }
 
     @Test
@@ -102,13 +102,13 @@ class SyncNamesTest {
     void aConsultantsAccount_isLeftAlone() {
         UserAccount adviser = accounts.add(500L, ACME, AccountStatus.ACTIVE, a -> {
             a.setConsultant(true);
-            a.setNickname("Grace");
+            a.setPreferredName("Grace");
         });
 
         accountService.syncNames(500L, "E500", "Somebody Else");
 
         assertThat(adviser.getUsername()).isNull();
-        assertThat(adviser.getNickname()).isEqualTo("Grace");
+        assertThat(adviser.getPreferredName()).isEqualTo("Grace");
         verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
     }
 }

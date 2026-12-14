@@ -69,7 +69,7 @@ class CodeLoginTest {
         assertThat(result.userInfo().getUserId()).isEqualTo(100L);
         assertThat(result.proof().method()).isEqualTo(LoginMethod.EMAIL_CODE);
         assertThat(result.proof().identifier()).isEqualTo("ada@acme.com");
-        // A code never forces a password on anyone.
+        // Never given an initial password, so none is asked for.
         assertThat(result.mustSetPassword()).isFalse();
         verify(world.history).record(LoginEvent.LOGIN_SUCCESS, 100L, ACME, LoginChannel.EMAIL,
                 LoginMethod.EMAIL_CODE, null);
@@ -94,6 +94,55 @@ class CodeLoginTest {
         assertThat(catchThrowableOfType(BusinessException.class,
                 () -> world.service.listTenants(result.authToken())).getErrorCode())
                 .isEqualTo(AccountErrorCodes.AUTH_TOKEN_EXPIRED);
+    }
+
+    /**
+     * HR set an initial password for Ada and she signs in with a code instead. The password is still
+     * one somebody else has seen, so she replaces it before she is let in — and is then in by the
+     * code she proved, which is what lets her switch tenant afterwards.
+     */
+    @Test
+    void aCode_toAnAccountStillOnItsInitialPassword_replacesItFirst_andEntersByTheCode() {
+        world.password(atAcme, "M6QD-3HXT-9KVB").setInitialPassword(true);
+        atAcme.setPreferredName("Ada Lovelace");
+
+        AuthenticationResult pending = world.service.authenticateByCode("ada@acme.com", "123456");
+
+        assertThat(pending.isResolved()).isFalse();
+        assertThat(pending.mustSetPassword()).isTrue();
+        // What the page shows beside the new password: who, and what it signs in with.
+        assertThat(pending.accountName()).isEqualTo("Ada Lovelace");
+        assertThat(pending.accountUsername()).isEqualTo("E0042");
+        assertThat(pending.tenants()).extracting(AccountOption::tenantCode).containsExactly("ACME");
+
+        AuthenticationResult entered = world.service.setFirstPassword(pending.authToken(), "N3w-Passw0rd!");
+
+        verify(world.credentialService).setPassword(atAcme, "N3w-Passw0rd!");
+        assertThat(entered.userInfo().getUserId()).isEqualTo(100L);
+        assertThat(entered.proof().method()).isEqualTo(LoginMethod.EMAIL_CODE);
+        assertThat(entered.proof().identifier()).isEqualTo("ada@acme.com");
+    }
+
+    @Test
+    void theTenantChosenFromTheList_isHeldToTheSameRule_theOtherIsNot() {
+        world.password(atGlobex, "M6QD-3HXT-9KVB").setInitialPassword(true);
+        AuthenticationResult choice = world.service.authenticateByCode(MOBILE, "123456");
+
+        AuthenticationResult pending = world.service.selectTenant(choice.authToken(), 200L);
+
+        assertThat(pending.isResolved()).isFalse();
+        assertThat(pending.mustSetPassword()).isTrue();
+        // The token is now that account's alone: it does not choose another tenant.
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.selectTenant(pending.authToken(), 100L)).getErrorCode())
+                .isEqualTo(AccountErrorCodes.PASSWORD_REQUIRED);
+        AuthenticationResult entered = world.service.setFirstPassword(pending.authToken(), "N3w-Passw0rd!");
+        assertThat(entered.userInfo().getUserId()).isEqualTo(200L);
+        assertThat(entered.proof().identifier()).isEqualTo(MOBILE);
+
+        // Acme's account never had an initial password: a fresh sign-in enters it as before.
+        AuthenticationResult again = world.service.authenticateByCode(MOBILE, "123456");
+        assertThat(world.service.selectTenant(again.authToken(), 100L).userInfo().getUserId()).isEqualTo(100L);
     }
 
     @Test
@@ -124,7 +173,7 @@ class CodeLoginTest {
 
         assertThat(catchThrowableOfType(BusinessException.class,
                 () -> world.service.selectTenant(result.authToken(), stranger.getId())))
-                .hasMessage("That company is not available for your account.");
+                .hasMessage("That organization is not available for your account.");
 
         // The refusal did not cost the token, and a mobile changed meanwhile drops out by itself.
         atGlobex.setMobile("+6587654321");

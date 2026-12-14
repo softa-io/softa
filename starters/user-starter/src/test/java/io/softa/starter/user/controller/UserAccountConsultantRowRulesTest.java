@@ -183,7 +183,7 @@ class UserAccountConsultantRowRulesTest {
     @Test
     void editingAConsultantIsRefused() {
         rosterSees(consultantRow(CONSULTANT_ROW));
-        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "nickname", "Renamed"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "preferredName", "Renamed"));
         withIds(() -> asTenantAdmin(() -> {
             assertThatThrownBy(() -> controller.updateOne(row))
                     .isInstanceOf(BusinessException.class)
@@ -198,7 +198,7 @@ class UserAccountConsultantRowRulesTest {
         // Distinct from the other-tenant refusal on purpose: the roster page just listed this row,
         // so "User not found." would only make an operator doubt the page.
         rosterSees(consultantRow(CONSULTANT_ROW));
-        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "nickname", "Renamed"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "preferredName", "Renamed"));
         withIds(() -> asTenantAdmin(() -> {
             assertThatThrownBy(() -> controller.updateOne(row))
                     .hasMessageContaining("suspend");
@@ -209,7 +209,7 @@ class UserAccountConsultantRowRulesTest {
     @Test
     void anOrdinaryMemberIsUntouchedByAnyOfThis() {
         rosterSees(ordinaryRow(ADMIN));
-        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "nickname", "Renamed"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "preferredName", "Renamed"));
         when(modelService.updateOne(eq("UserAccount"), anyMap())).thenReturn(true);
 
         withIds(() -> asTenantAdmin(() -> controller.updateOne(row)));
@@ -272,13 +272,13 @@ class UserAccountConsultantRowRulesTest {
         // would pass this for the wrong reason.
         rosterSees(ordinaryRow(ADMIN));
         when(modelService.updateOne(eq("UserAccount"), anyMap())).thenReturn(true);
-        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "consultant", true, "nickname", "x"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "consultant", true, "preferredName", "x"));
 
         withIds(() -> asTenantAdmin(() -> controller.updateOne(row)));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
         verify(modelService).updateOne(eq("UserAccount"), written.capture());
-        assertThat(written.getValue()).doesNotContainKey("consultant").containsKey("nickname");
+        assertThat(written.getValue()).doesNotContainKey("consultant").containsKey("preferredName");
     }
 }

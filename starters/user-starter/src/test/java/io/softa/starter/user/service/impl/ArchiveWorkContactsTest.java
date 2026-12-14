@@ -134,7 +134,7 @@ class ArchiveWorkContactsTest {
     // ─────────────────────── the name a notice greets the person by ───────────────────────
 
     private UserAccount reopenedAccount() {
-        // An account reopened for a re-hire loses its nickname, and joining again gives none back.
+        // An account reopened for a re-hire loses its preferred name, and joining again gives none back.
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
         return account;
@@ -144,18 +144,18 @@ class ArchiveWorkContactsTest {
     void aNoticeGreetsThePersonByTheNameOnTheRecord() {
         archiveRow(Map.of("fullName", " Ada Lovelace "));
         UserAccount account = reopenedAccount();
-        account.setNickname("ada");
+        account.setPreferredName("ada");
 
         assertThat(accountService.noticeNameOf(account)).isEqualTo("Ada Lovelace");
     }
 
     @Test
-    void withNoRecord_theNicknameStandsIn_andWithNeitherTheNoticeNamesNobody() {
+    void withNoRecord_thePreferredNameStandsIn_andWithNeitherTheNoticeNamesNobody() {
         archiveRow(null);
         UserAccount account = reopenedAccount();
 
         assertThat(accountService.noticeNameOf(account)).isEmpty();
-        account.setNickname("ada");
+        account.setPreferredName("ada");
         assertThat(accountService.noticeNameOf(account)).isEqualTo("ada");
     }
 

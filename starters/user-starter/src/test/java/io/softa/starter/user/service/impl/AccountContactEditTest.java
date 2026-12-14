@@ -98,12 +98,12 @@ class AccountContactEditTest {
         // with spaces, is not a change.
         given(AccountStatus.ACTIVE, "old@acme.com", "+6590000001");
 
-        assertThat(edit(patch("email", " OLD@acme.com", "mobile", "+65 9000 0001", "nickname", "Ann"))).isTrue();
+        assertThat(edit(patch("email", " OLD@acme.com", "mobile", "+65 9000 0001", "preferredName", "Ann"))).isTrue();
     }
 
     @Test
     void aRowNotTouchingContacts_isWrittenWithoutLookingAnythingUp() {
-        assertThat(edit(patch("nickname", "Ann"))).isTrue();
+        assertThat(edit(patch("preferredName", "Ann"))).isTrue();
         verify(accountService, never()).getById(any());
     }
 

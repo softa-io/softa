@@ -143,7 +143,7 @@ class ThirdPartySignInTest {
         UserAccount made = accounts.all().get(0);
         assertThat(signedIn.getUserId()).isEqualTo(made.getId());
         assertThat(made.getUsername()).isEqualTo("google_ada");
-        assertThat(made.getNickname()).isEqualTo("Ada Lovelace");
+        assertThat(made.getPreferredName()).isEqualTo("Ada Lovelace");
         assertThat(made.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         // The third party's word is its way in: no mobile, no email, no password.
         assertThat(made.getMobile()).isNull();

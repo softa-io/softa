@@ -13,8 +13,9 @@ import io.softa.starter.user.enums.LoginMethod;
  *
  * @param userInfo          the account entered; null while a choice or a password change is pending
  * @param tenants           the accounts the proven mobile or email opens, when there is a choice
- * @param mustSetPassword   the password just used was set by an administrator and has to be replaced
- *                          before the account is entered; false for every other sign-in
+ * @param mustSetPassword   the account's password is one an administrator set and has to be replaced
+ *                          before the account is entered — whether the person signed in with it or
+ *                          with a code; false for every other sign-in
  * @param authToken         single-use; presented to {@code selectTenant} or {@code setFirstPassword}
  * @param signInRequired    nothing was signed in — the client shows its login page
  * @param sessionToken      the session, for an APP; a browser gets it as a cookie
@@ -23,13 +24,15 @@ import io.softa.starter.user.enums.LoginMethod;
  * @param prefill           what the login page should have filled in after a join
  * @param accountName       the account's name, for the page that asks for the new password; only
  *                          with {@code mustSetPassword}
+ * @param accountUsername   the account's user name, shown on that page beside the tenant's code as
+ *                          what the new password signs in with; only with {@code mustSetPassword}
  * @param proof             how this sign-in was proven; kept on the session it opens, never sent
  */
 public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenants,
                                    boolean mustSetPassword, String authToken, boolean signInRequired,
                                    String sessionToken, Long autoEnterAccountId,
                                    NoEnterableReason noEnterableReason, JoinPrefill prefill,
-                                   String accountName, @JsonIgnore Proof proof) {
+                                   String accountName, String accountUsername, @JsonIgnore Proof proof) {
 
     /** Why a signed-in person has no account to enter. */
     public enum NoEnterableReason {
@@ -63,35 +66,38 @@ public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenant
 
     public static AuthenticationResult resolved(UserInfo userInfo, Proof proof) {
         return new AuthenticationResult(userInfo, List.of(), false, null, false,
-                null, userInfo == null ? null : userInfo.getUserId(), null, null, null, proof);
+                null, userInfo == null ? null : userInfo.getUserId(), null, null, null, null, proof);
     }
 
     public static AuthenticationResult choicePending(List<AccountOption> tenants, String authToken,
                                                      NoEnterableReason noEnterableReason, Proof proof) {
         return new AuthenticationResult(null, List.copyOf(tenants), false, authToken, false,
-                null, null, noEnterableReason, null, null, proof);
+                null, null, noEnterableReason, null, null, null, proof);
     }
 
-    /** The password was right but is an administrator's: it is replaced before the account is entered. */
+    /** The account's password is an administrator's: it is replaced before the account is entered. */
     public static AuthenticationResult passwordChangePending(AccountOption account, String accountName,
-                                                             String authToken, Proof proof) {
+                                                             String accountUsername, String authToken,
+                                                             Proof proof) {
         return new AuthenticationResult(null, List.of(account), true, authToken, false,
-                null, account.accountId(), null, null, accountName, proof);
+                null, account.accountId(), null, null, accountName, accountUsername, proof);
     }
 
     public AuthenticationResult withSessionToken(String token) {
         return new AuthenticationResult(userInfo, tenants, mustSetPassword, authToken, signInRequired,
-                token, autoEnterAccountId, noEnterableReason, prefill, accountName, proof);
+                token, autoEnterAccountId, noEnterableReason, prefill, accountName, accountUsername, proof);
     }
 
     public AuthenticationResult withPrefill(JoinPrefill joinPrefill) {
         return new AuthenticationResult(userInfo, tenants, mustSetPassword, authToken, signInRequired,
-                sessionToken, autoEnterAccountId, noEnterableReason, joinPrefill, accountName, proof);
+                sessionToken, autoEnterAccountId, noEnterableReason, joinPrefill, accountName, accountUsername,
+                proof);
     }
 
     /** Nothing was signed in: the client goes to its login page. */
     public static AuthenticationResult requireSignIn() {
-        return new AuthenticationResult(null, List.of(), false, null, true, null, null, null, null, null, null);
+        return new AuthenticationResult(null, List.of(), false, null, true, null, null, null, null, null, null,
+                null);
     }
 
     @JsonProperty("resolved")

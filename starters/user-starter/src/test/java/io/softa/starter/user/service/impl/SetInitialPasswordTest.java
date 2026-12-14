@@ -63,7 +63,7 @@ class SetInitialPasswordTest {
         account.setId(ACCOUNT);
         account.setTenantId(TENANT);
         account.setUsername("E0042");
-        account.setNickname("Ada L");
+        account.setPreferredName("Ada L");
         account.setMobile("+6591234567");
         account.setEmail("ada@acme.com");
         account.setStatus(AccountStatus.ACTIVE);

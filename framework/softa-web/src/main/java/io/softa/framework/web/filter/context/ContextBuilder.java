@@ -320,7 +320,7 @@ public class ContextBuilder implements SmartInitializingSingleton {
         // a missing provider in multi-tenancy mode also rejects rather than letting the user in).
         if (tenantInfoService == null || !tenantInfoService.isTenantActive(tenantId)) {
             throw this.orgUnavailable(request, sessionId, session,
-                    "Tenant " + tenantId + " is not active or cannot be verified; session terminated.");
+                    "This organization is not active or cannot be verified; session terminated.");
         }
         context.setTenantId(tenantId);
     }

@@ -154,7 +154,7 @@ class ConsultantSaveTest {
 
         world.consultants.save(form(ada.getId(), "Ada Lovelace", "ada@advisers.com", "+6591234567"));
 
-        assertThat(world.accounts.all()).extracting(UserAccount::getNickname)
+        assertThat(world.accounts.all()).extracting(UserAccount::getPreferredName)
                 .containsExactly("Ada Lovelace", "Ada Lovelace");
         // The cached user info carries the name; what signs her in did not change.
         verify(world.accountInfo).evictUserInfo(world.accountOf(ada, ACME).getId());

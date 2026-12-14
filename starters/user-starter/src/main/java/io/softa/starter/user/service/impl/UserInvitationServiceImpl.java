@@ -751,7 +751,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         JoinMobileFormat.Formatted mobile = mobileFormat.format(invited.getMobile());
         return JoinEntry.usable(
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(invited.getTenantId()),
-                invited.getNickname(),
+                invited.getPreferredName(),
                 ContactMasking.email(invited.getEmail()),
                 mobile.masked(), mobile.dialCode(), mobile.countryName(),
                 invitation.getPurpose() == InvitationPurpose.REINVITE,

@@ -1,6 +1,5 @@
 package io.softa.starter.user.service.impl;
 
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.starter.user.entity.UserSecurityLog;
@@ -12,12 +11,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import io.softa.starter.user.service.AccountInfoService;
+import io.softa.starter.user.service.ConsultantService;
 import io.softa.starter.user.service.UserCredentialService;
 
 /**
  * Collaborators every account-service test needs and none of them is about: the security log, the
  * session revocations and the invitation links that a status change touches on the side, and the
- * events a login-mobile change publishes.
+ * consultant module a change of mobile or email is offered to.
  */
 final class AccountServiceTestSupport {
 
@@ -40,12 +40,12 @@ final class AccountServiceTestSupport {
         ReflectionTestUtils.setField(accountService, "accountInfoService", mock(AccountInfoService.class));
         ReflectionTestUtils.setField(accountService, "credentialService", mock(UserCredentialService.class));
         ReflectionTestUtils.setField(accountService, "administrators", mock(AdministratorAccounts.class));
-        ReflectionTestUtils.setField(accountService, "events", mock(ApplicationEventPublisher.class));
+        ReflectionTestUtils.setField(accountService, "consultantService", mock(ConsultantService.class));
         return securityLog;
     }
 
-    /** The event publisher {@link #quiet} wired, for tests that assert on what was published. */
-    static ApplicationEventPublisher events(UserAccountServiceImpl accountService) {
-        return (ApplicationEventPublisher) ReflectionTestUtils.getField(accountService, "events");
+    /** The consultant service {@link #quiet} wired, for tests that assert on what it was offered. */
+    static ConsultantService consultants(UserAccountServiceImpl accountService) {
+        return (ConsultantService) ReflectionTestUtils.getField(accountService, "consultantService");
     }
 }

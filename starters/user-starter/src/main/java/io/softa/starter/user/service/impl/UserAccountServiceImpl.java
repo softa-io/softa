@@ -10,7 +10,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,7 +45,6 @@ import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.enums.SecurityLogSource;
-import io.softa.starter.user.event.LoginMobileChangedEvent;
 import io.softa.starter.user.service.*;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.user.util.ClientInfo;
@@ -56,7 +54,6 @@ import io.softa.starter.user.template.EnterpriseEmailChangedVariables;
 import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.dto.InitialPasswordResult;
 import io.softa.starter.user.template.InitialPasswordSetVariables;
-import io.softa.starter.user.event.LoginEmailChangedEvent;
 
 /**
  * UserAccount Model Service Implementation
@@ -135,8 +132,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     private CompanyClock companyClock;
 
     /** Tells a tenant's records of an account's new mobile or email — see changeMobile, changeEmail. */
+    /** @Lazy: the consultant service reads and writes accounts through this one. */
     @Autowired
-    private ApplicationEventPublisher events;
+    @Lazy
+    private ConsultantService consultantService;
 
     /**
      * Every single-entity account write funnels through here, so this is the one place that has to
@@ -249,7 +248,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         userAccount.setEmail(workContact(accountInfo.getEmail()));
         userAccount.setMobile(workContact(accountInfo.getMobile()));
         userAccount.setUsername(accountInfo.getUsername());
-        userAccount.setNickname(accountInfo.getNickname());
+        userAccount.setPreferredName(accountInfo.getPreferredName());
         userAccount.setPhotoId(accountInfo.getPhotoId());
         userAccount.setStatus(AccountStatus.ACTIVE);
         // tenant_id is stamped by the framework on insert (UserAccount is multiTenant); a manual
@@ -297,7 +296,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         account.setUsername(StringUtils.trimToNull(username));
         account.setEmail(workContact(email));
         account.setMobile(workContact(mobile));
-        account.setNickname(displayName(fullName, username, email, mobile));
+        account.setPreferredName(displayName(fullName, username, email, mobile));
         // PENDING, no password. Creating an account does NOT contact anyone — the explicit
         // Invite action does, and that is what flips PENDING -> INVITED. Landing on INVITED
         // here would claim an invitation was sent when none was, which is exactly the
@@ -403,7 +402,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * turns that dead end into something actionable — not by this operator, who cannot administer
      * these accounts by design, but by pointing at the side that can.
      */
-    static final String CONSULTANT_HERE = "A consultant for this company already uses this contact, so it "
+    static final String CONSULTANT_HERE = "A consultant for this organization already uses this contact, so it "
             + "cannot be given to an employee's account here. Ask the platform administrator.";
 
     /** What HR is told wherever an enterprise email is refused because somebody else uses it. */
@@ -537,11 +536,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         account.setMobile(wanted);
         // The whole loaded row, written null-preserving.
         acrossTenants(() -> this.updateOne(account, false));
-        // The application's records in that tenant follow. Told in the account's own tenant, where
-        // a listener's reads and writes belong, and inside this transaction: a listener that fails
-        // undoes the change.
-        ContextUtils.inTenantContext(account.getTenantId(), () -> events.publishEvent(
-                new LoginMobileChangedEvent(account.getTenantId(), accountId, wanted)));
+        // A consultant's accounts are one identity: the profile and the others follow. Nothing
+        // else does — an employee record keeps the contacts HR entered on it.
+        consultantService.adoptMobile(accountId, wanted);
     }
 
     @Override
@@ -554,8 +551,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         UserAccount account = this.getById(accountId).orElseThrow(() -> new BusinessException("User not found."));
         account.setEmail(wanted);
         acrossTenants(() -> this.updateOne(account, false));
-        ContextUtils.inTenantContext(account.getTenantId(), () -> events.publishEvent(
-                new LoginEmailChangedEvent(account.getTenantId(), accountId, wanted)));
+        consultantService.adoptEmail(accountId, wanted);
     }
 
     @Override
@@ -582,8 +578,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * record, for a holder whose number changed and who can no longer get a code.
      *
      * <p>This account alone. It stays joined: the enterprise email, the password and the status are
-     * untouched. Its tenant's records are told ({@link LoginMobileChangedEvent}, through
-     * changeMobile) — the employee record already holds the number, it is where it came from.
+     * untouched. The employee record is not written: it already holds the number, it is where it
+     * came from.
      */
     @SkipPermissionCheck
     @CrossTenant
@@ -751,7 +747,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         String name = StringUtils.trimToNull(username);
         String shown = StringUtils.trimToNull(fullName);
         boolean renamed = name != null && !name.equals(account.getUsername());
-        boolean reshown = shown != null && !shown.equals(account.getNickname());
+        boolean reshown = shown != null && !shown.equals(account.getPreferredName());
         if (!renamed && !reshown) {
             return;
         }
@@ -763,7 +759,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             account.setUsername(name);
         }
         if (reshown) {
-            account.setNickname(shown);
+            account.setPreferredName(shown);
         }
         this.updateOne(account, false);
     }
@@ -988,7 +984,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         }
         String name = this.archiveFullName(account.getId());
         if (StringUtils.isBlank(name)) {
-            name = account.getNickname();
+            name = account.getPreferredName();
         }
         return StringUtils.defaultString(StringUtils.trimToNull(name));
     }
@@ -1171,7 +1167,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         account.setStatus(AccountStatus.PENDING);
         account.setActivationTime(null);
         account.setUsername(StringUtils.trimToNull(username));
-        account.setNickname(displayName(StringUtils.defaultIfBlank(fullName, account.getNickname()),
+        account.setPreferredName(displayName(StringUtils.defaultIfBlank(fullName, account.getPreferredName()),
                 username, email, mobile));
         clearRoleGrants(account);
     }

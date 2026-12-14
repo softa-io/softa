@@ -62,7 +62,7 @@ class ConsultantGrantTest {
         assertThat(account.getConsultantId()).isEqualTo(ada.getId());
         // Nothing is pending: no invitation to accept, no password to set.
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-        assertThat(account.getNickname()).isEqualTo("Ada Lovelace");
+        assertThat(account.getPreferredName()).isEqualTo("Ada Lovelace");
         // What a verification code finds it by, exactly as it finds an employee's account.
         assertThat(account.getMobile()).isEqualTo("+6591234567");
         assertThat(account.getEmail()).isEqualTo("ada@advisers.com");

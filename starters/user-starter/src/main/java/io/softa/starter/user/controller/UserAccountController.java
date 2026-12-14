@@ -147,7 +147,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * leaver's closed account reopened. An admin then sends the invitation with the Invite action,
      * or sets an initial password.
      *
-     * <p>{@code username} / {@code email} / {@code mobile} / {@code nickname} are read from the row.
+     * <p>{@code username} / {@code email} / {@code mobile} / {@code preferredName} are read from the row.
      * tenant_id is auto-stamped by that insert — for every caller, super-admin included — so a
      * {@code tenantId} in the row is ignored: this endpoint creates a user in the caller's own
      * tenant. Provisioning another tenant's first admin is a different operation with its own tenant
@@ -158,7 +158,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         String username = StringUtils.trimToNull(Objects.toString(row.get("username"), null));
         String email = StringUtils.trimToNull(Objects.toString(row.get("email"), null));
         String mobile = StringUtils.trimToNull(Objects.toString(row.get("mobile"), null));
-        String fullName = StringUtils.trimToNull(Objects.toString(row.get("nickname"), null));
+        String fullName = StringUtils.trimToNull(Objects.toString(row.get("preferredName"), null));
         Long userId = service.registerInvitedUser(username, email, mobile, fullName).getId();
 
         // Post-insert patch: preserve an explicitly chosen security policy, which

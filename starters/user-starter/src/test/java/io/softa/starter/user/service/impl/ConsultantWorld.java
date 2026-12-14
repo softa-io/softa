@@ -105,6 +105,8 @@ final class ConsultantWorld {
         when(tenants.isTenantActive(any())).thenReturn(true);
 
         ReflectionTestUtils.setField(consultants, "accountService", accountService);
+        // After quiet(), which wires a mock: here a change on an account reaches the real module.
+        ReflectionTestUtils.setField(accountService, "consultantService", consultants);
         ReflectionTestUtils.setField(consultants, "authorizationService", authorizationService);
         ReflectionTestUtils.setField(consultants, "accountInfoService", accountInfo);
         ReflectionTestUtils.setField(consultants, "sessionService", sessions);

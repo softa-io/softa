@@ -338,9 +338,9 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
      * account goes without one, and is entered with a code to the mobile.
      */
     private Written writeDetails(UserAccount account, Long tenantId, ConsultantProfile profile) {
-        boolean name = !Objects.equals(profile.getFullName(), account.getNickname())
+        boolean name = !Objects.equals(profile.getFullName(), account.getPreferredName())
                 || account.getUsername() != null;
-        account.setNickname(profile.getFullName());
+        account.setPreferredName(profile.getFullName());
         account.setUsername(null);
 
         boolean signInValues = false;
