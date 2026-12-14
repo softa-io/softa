@@ -83,6 +83,15 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
      */
     Set<Long> findInitialPasswordAccounts();
 
+    /** Of these accounts, the ones still on an initial password that has expired. */
+    Set<Long> findExpiredInitialPasswordAccounts(Collection<Long> accountIds);
+
+    /**
+     * Every account still on an initial password that has expired, in the tenants the caller's read
+     * reaches now. For the account list's filter on that mark, as {@link #findInitialPasswordAccounts()}.
+     */
+    Set<Long> findExpiredInitialPasswordAccounts();
+
     /**
      * Count a wrong password against the account, and lock it on the {@link #FAILURES_BEFORE_LOCK}-th
      * in a row. Committed whatever the caller's transaction does: the wrong password is reported by

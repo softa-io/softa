@@ -123,8 +123,10 @@ app is not invited, or is frozen.
     from when it was set (see *Configuration*); after that the right password is refused with
     `INITIAL_PASSWORD_EXPIRED` — said only to whoever typed it right — and an administrator sets a new
     one. A verification code still signs in, and leads to replacing it like any initial password. One set
-    before initial passwords expired has no expiry and works until replaced. The account list shows it as the derived `initialPassword` and can
-    filter on it (`["initialPassword", "=", true]`, `=` or `!=` only): the mark is on the
+    before initial passwords expired has no expiry and works until replaced. An expired one is not
+    cleared and the account keeps its status: the account list shows it as the derived `initialPassword`
+    (still on an initial password, expired or not) and `initialPasswordExpired` (past its expiry), and can
+    filter on either (`["initialPasswordExpired", "=", true]`, `=` or `!=` only): the marks are on the
     credential, so `/UserAccount/searchPage`, `searchList` and `count` turn the condition into the
     account ids it selects.
   - **Who has none**: an account with no user name cannot be given or set a password, and neither

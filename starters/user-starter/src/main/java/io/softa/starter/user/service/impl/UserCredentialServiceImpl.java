@@ -214,16 +214,50 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
 
     @Override
     public Set<Long> findInitialPasswordAccounts() {
+        return stillInitial().stream()
+                .map(UserCredential::getAccountId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    @Override
+    public Set<Long> findExpiredInitialPasswordAccounts(Collection<Long> accountIds) {
+        LocalDateTime now = LocalDateTime.now();
+        return this.accountsWhere(accountIds, credential -> initialPasswordExpired(credential, now));
+    }
+
+    @Override
+    public Set<Long> findExpiredInitialPasswordAccounts() {
+        // The clock in Java, not a second `expires_at <= now()` in SQL: one spelling of the rule, which
+        // the sign-in refusal reads too. The rows are the credentials still on an initial password.
+        LocalDateTime now = LocalDateTime.now();
+        return stillInitial().stream()
+                .filter(credential -> initialPasswordExpired(credential, now))
+                .map(UserCredential::getAccountId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * Whether the credential holds an initial password past its expiry: refused at password sign-in, and
+     * shown as Expired on the account list. One without an expiry — set before expiry existed — never is.
+     */
+    static boolean initialPasswordExpired(UserCredential credential, LocalDateTime now) {
+        return credential != null && Boolean.TRUE.equals(credential.getInitialPassword())
+                && StringUtils.isNotBlank(credential.getPassword())
+                && credential.getInitialPasswordExpiresAt() != null
+                && !credential.getInitialPasswordExpiresAt().isAfter(now);
+    }
+
+    /** The credentials still on a password an administrator set, in the tenants the caller's read reaches. */
+    private List<UserCredential> stillInitial() {
         // The caller's own tenant reach is kept: asked from the account list, whose read is already
         // in the window it should be in. Only the grant on this model is waived, as for the badges.
         Context context = ContextHolder.cloneContext();
         context.setSkipPermissionCheck(true);
         Filters stillInitial = new Filters().eq(UserCredential::getInitialPassword, true)
                 .isSet(UserCredential::getPassword);
-        return ContextHolder.callWith(context, () -> this.searchList(stillInitial)).stream()
-                .map(UserCredential::getAccountId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        return ContextHolder.callWith(context, () -> this.searchList(stillInitial));
     }
 
     /** The roster's badges: asked by roles granted the account list and nothing on this model. */

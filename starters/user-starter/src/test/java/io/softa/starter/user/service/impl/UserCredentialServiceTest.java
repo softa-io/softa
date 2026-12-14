@@ -271,6 +271,30 @@ class UserCredentialServiceTest {
     }
 
     @Test
+    void anInitialPassword_isExpiredFromItsExpiryOn_andOneSetBeforeExpiryExistedNeverIs() {
+        UserCredential expired = stored("x", null);
+        expired.setAccountId(1L);
+        expired.setInitialPassword(true);
+        expired.setInitialPasswordExpiresAt(LocalDateTime.now().minusMinutes(1));
+        UserCredential live = stored("x", null);
+        live.setAccountId(2L);
+        live.setInitialPassword(true);
+        live.setInitialPasswordExpiresAt(LocalDateTime.now().plusDays(3));
+        UserCredential old = stored("x", null);
+        old.setAccountId(3L);
+        old.setInitialPassword(true);
+        // A password the holder chose has no expiry to pass, even with a stale date on it.
+        UserCredential chosen = stored("x", null);
+        chosen.setAccountId(4L);
+        chosen.setInitialPasswordExpiresAt(LocalDateTime.now().minusDays(1));
+        doReturn(List.of(expired, live, old, chosen)).when(service).searchList(any(Filters.class));
+
+        assertThat(service.findExpiredInitialPasswordAccounts(List.of(1L, 2L, 3L, 4L))).containsExactly(1L);
+        assertThat(service.findExpiredInitialPasswordAccounts()).containsExactly(1L);
+        assertThat(service.findExpiredInitialPasswordAccounts(List.of())).isEmpty();
+    }
+
+    @Test
     void aSignInThatNamesNoPassword_countsDownAndLocksLikeARealOne() {
         when(cacheService.increment(anyString(), anyLong())).thenReturn(10L);
         doAnswer(inv -> null).when(cacheService).save(anyString(), any(), anyInt());

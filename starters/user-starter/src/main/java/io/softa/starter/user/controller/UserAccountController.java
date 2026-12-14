@@ -71,6 +71,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
     private static final String INITIAL_PASSWORD_FIELD = "initialPassword";
+    private static final String INITIAL_PASSWORD_EXPIRED_FIELD = "initialPasswordExpired";
     /** {@link UserAccount#getConsultantId()} — set when the platform mints a consultant's account,
      *  never by a write that arrives here. See {@link #dropConsultantId}. */
     private static final String CONSULTANT_ID_FIELD = "consultantId";
@@ -239,7 +240,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         boolean perRow = !flexQuery.isAggregate();
         Page<Map<String, Object>> page = Page.of(queryParams.getPageNumber(), queryParams.getPageSize());
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(byInitialPassword(flexQuery.getFilters())));
+            flexQuery.setFilters(rosterScope.scopeByTenant(byCredentialMarks(flexQuery.getFilters())));
             Page<Map<String, Object>> result = modelService.searchPage(MODEL, flexQuery, page);
             // An aggregate read returns grouped rows, not accounts: nothing to stamp.
             if (perRow) {
@@ -263,7 +264,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         FlexQuery flexQuery = SearchListParams.convertParamsToFlexQuery(searchListParams);
         boolean perRow = !flexQuery.isAggregate();
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(byInitialPassword(flexQuery.getFilters())));
+            flexQuery.setFilters(rosterScope.scopeByTenant(byCredentialMarks(flexQuery.getFilters())));
             List<Map<String, Object>> rows = modelService.searchList(MODEL, flexQuery);
             return perRow ? stampDerived(rows) : rows;
         }));
@@ -517,7 +518,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         CountParams params = countParams == null ? new CountParams() : countParams;
         ContextHolder.getContext().setEffectiveDate(params.getEffectiveDate());
         return ApiResponse.success(rosterScope.call(() -> {
-            Filters scoped = rosterScope.scopeByTenant(byInitialPassword(params.getFilters()));
+            Filters scoped = rosterScope.scopeByTenant(byCredentialMarks(params.getFilters()));
             CountResult result = new CountResult();
             List<String> groupBy = params.getGroupBy();
             if (!CollectionUtils.isEmpty(groupBy)) {
@@ -535,55 +536,60 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * The filters with each condition on {@code initialPassword} replaced, where it stands, by the
-     * accounts it names; the rest as they are.
+     * The filters with each condition on {@code initialPassword} or {@code initialPasswordExpired}
+     * replaced, where it stands, by the accounts it names; the rest as they are.
      *
-     * <p>The mark lives on the account's credential, so the account table has no column to compare:
+     * <p>Both marks live on the account's credential, so the account table has no column to compare:
      * the list, the search and the count turn the condition into the ids it selects. Called inside
      * the roster window, so the ids come from the tenants this read reaches. {@code locked} gets no
      * such filter — it expires on a clock, and the list badges it without needing to select by it.
+     * An expired initial password expires on a clock too, but it stays expired until someone acts,
+     * and the administrators chasing it need the list of them.
      */
-    private Filters byInitialPassword(Filters filters) {
-        if (!Filters.containsField(filters, INITIAL_PASSWORD_FIELD)) {
-            return filters;
+    private Filters byCredentialMarks(Filters filters) {
+        if (Filters.containsField(filters, INITIAL_PASSWORD_FIELD)) {
+            filters = replaceMark(filters, INITIAL_PASSWORD_FIELD, credentialService.findInitialPasswordAccounts());
         }
-        return replaceInitialPassword(filters, credentialService.findInitialPasswordAccounts());
+        if (Filters.containsField(filters, INITIAL_PASSWORD_EXPIRED_FIELD)) {
+            filters = replaceMark(filters, INITIAL_PASSWORD_EXPIRED_FIELD,
+                    credentialService.findExpiredInitialPasswordAccounts());
+        }
+        return filters;
     }
 
-    private static Filters replaceInitialPassword(Filters filters, Set<Long> initial) {
+    private static Filters replaceMark(Filters filters, String field, Set<Long> marked) {
         if (FilterType.TREE.equals(filters.getType())) {
-            filters.getChildren().replaceAll(child -> replaceInitialPassword(child, initial));
+            filters.getChildren().replaceAll(child -> replaceMark(child, field, marked));
             return filters;
         }
         FilterUnit unit = filters.getFilterUnit();
-        if (!FilterType.LEAF.equals(filters.getType()) || unit.isTuple()
-                || !INITIAL_PASSWORD_FIELD.equals(unit.getField())) {
+        if (!FilterType.LEAF.equals(filters.getType()) || unit.isTuple() || !field.equals(unit.getField())) {
             return filters;
         }
         boolean wanted = Boolean.parseBoolean(String.valueOf(unit.getValue()));
         if (unit.getOperator() == Operator.NOT_EQUAL) {
             wanted = !wanted;
         } else if (unit.getOperator() != Operator.EQUAL) {
-            throw new BusinessException("Filter by 'initialPassword' with = or !=.");
+            throw new BusinessException("Filter by '" + field + "' with = or !=.");
         }
         // Empty → sentinel -1L, which names no account: an empty IN is ill-defined.
-        Collection<Long> ids = initial.isEmpty() ? List.of(-1L) : initial;
+        Collection<Long> ids = marked.isEmpty() ? List.of(-1L) : marked;
         return wanted ? new Filters().in(ModelConstant.ID, ids) : new Filters().notIn(ModelConstant.ID, ids);
     }
 
     /**
-     * Fill the derived columns on account rows: the employee record, and the two things the
-     * account's password says about it — {@code locked}, true while password sign-in is locked,
-     * and {@code initialPassword}, true while the password is one an administrator set and its
-     * holder has not replaced.
+     * Fill the derived columns on account rows: the employee record, and what the account's
+     * password says about it — {@code locked}, true while password sign-in is locked,
+     * {@code initialPassword}, true while the password is one an administrator set and its holder
+     * has not replaced, and {@code initialPasswordExpired}, true once that password has expired.
      *
-     * <p>Neither is a status value: the row keeps reading Active, and the list badges these next
-     * to it. Both live on the account's credential and are read here rather than copied onto the
-     * account, so there are not two copies to disagree — the lock expires on a clock nothing
-     * writes to.
+     * <p>None is a status value: the row keeps reading Active, and the list badges these next
+     * to it. All live on the account's credential and are read here rather than copied onto the
+     * account, so there are not two copies to disagree — the lock and the initial password both
+     * expire on a clock nothing writes to.
      *
-     * <p>Two queries per response, not per row: the page's accounts are collected first and
-     * resolved together.
+     * <p>A fixed number of queries per response, not per row: the page's accounts are collected first
+     * and resolved together.
      */
     private List<Map<String, Object>> stampDerived(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
@@ -595,11 +601,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         Set<Long> locked = credentialService.findPasswordLockedAccounts(accountIds);
         Set<Long> initial = credentialService.findInitialPasswordAccounts(accountIds);
+        Set<Long> expired = credentialService.findExpiredInitialPasswordAccounts(accountIds);
         for (Map<String, Object> row : rows) {
             Long accountId = idOf(row.get(ModelConstant.ID));
             // false, never null: the badge reads a boolean and a missing key would render as "unknown".
             row.put(LOCKED_FIELD, accountId != null && locked.contains(accountId));
             row.put(INITIAL_PASSWORD_FIELD, accountId != null && initial.contains(accountId));
+            row.put(INITIAL_PASSWORD_EXPIRED_FIELD, accountId != null && expired.contains(accountId));
         }
         return rows;
     }
@@ -712,6 +720,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     private static void dropDerivedLock(Map<String, Object> row) {
         row.remove(LOCKED_FIELD);
         row.remove(INITIAL_PASSWORD_FIELD);
+        row.remove(INITIAL_PASSWORD_EXPIRED_FIELD);
         // The employee columns are derived the same way, and a write of them has nowhere to go.
         row.remove(EMPLOYEE_NAME_FIELD);
         row.remove(EMPLOYEE_CODE_FIELD);

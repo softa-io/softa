@@ -338,6 +338,7 @@ class UserAccountControllerTest {
         UserCredentialService credentialService = mock(UserCredentialService.class);
         when(credentialService.findPasswordLockedAccounts(any())).thenReturn(locked);
         when(credentialService.findInitialPasswordAccounts(any())).thenReturn(initial);
+        when(credentialService.findExpiredInitialPasswordAccounts(any())).thenReturn(Set.of());
         ReflectionTestUtils.setField(controller, "credentialService", credentialService);
         return credentialService;
     }
@@ -365,6 +366,34 @@ class UserAccountControllerTest {
         // the roster read for every account listed.
         verify(credentialService, times(1)).findPasswordLockedAccounts(Set.of(100L, 200L));
         verify(credentialService, times(1)).findInitialPasswordAccounts(Set.of(100L, 200L));
+    }
+
+    @Test
+    void searchList_anInitialPasswordPastItsExpiry_isAlsoMarkedExpired() {
+        // 200 holds an initial password that has expired, 300 one that has not.
+        UserCredentialService credentialService = credentials(Set.of(), Set.of(200L, 300L));
+        when(credentialService.findExpiredInitialPasswordAccounts(any())).thenReturn(Set.of(200L));
+
+        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(200L), accountRow(300L)));
+
+        assertThat(rows.get(0)).containsEntry("initialPassword", true).containsEntry("initialPasswordExpired", true)
+                .containsEntry("status", "Active");
+        assertThat(rows.get(1)).containsEntry("initialPassword", true).containsEntry("initialPasswordExpired", false);
+        verify(credentialService, times(1)).findExpiredInitialPasswordAccounts(Set.of(200L, 300L));
+    }
+
+    @Test
+    void searchList_notChangedAndNotExpired_becomesBothIdLists() {
+        // The list's "Not changed" choice: still on an initial password, and not one that has expired.
+        UserCredentialService credentialService = credentials(Set.of(), Set.of());
+        when(credentialService.findInitialPasswordAccounts()).thenReturn(Set.of(200L, 300L));
+        when(credentialService.findExpiredInitialPasswordAccounts()).thenReturn(Set.of(200L));
+
+        Filters sent = searchedAsHrWith(Filters.and(new Filters().eq("initialPassword", true),
+                new Filters().eq("initialPasswordExpired", false))).getFilters();
+
+        assertThat(sent.extractFields()).containsOnly("id");
+        assertThat(sent.toString()).contains("300").contains("NOT IN");
     }
 
     private FlexQuery searchedAsHrWith(Filters filters) {
@@ -412,6 +441,7 @@ class UserAccountControllerTest {
         searchedAsHrWith(new Filters().eq("status", "Active"));
 
         verify(credentialService, never()).findInitialPasswordAccounts();
+        verify(credentialService, never()).findExpiredInitialPasswordAccounts();
     }
 
     @Test

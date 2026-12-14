@@ -169,6 +169,11 @@ public class UserAccount extends AuditableModel {
     @Field(label = "Initial password not changed", dynamic = true, readonly = true)
     private Boolean initialPassword;
 
+    // DERIVED the same way: still on an initial password, and past its expiry — refused at password
+    // sign-in until an administrator sets a new one. Only ever true where initialPassword is.
+    @Field(label = "Initial password expired", dynamic = true, readonly = true)
+    private Boolean initialPasswordExpired;
+
     // DERIVED, not stored, like locked: the employee record this account signs in, read per row by
     // the account list. Null when no employee record points at the account.
     @Field(label = "Employee Name", dynamic = true, readonly = true)

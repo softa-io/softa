@@ -548,8 +548,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         // Past its time an initial password opens nothing: one handed over and never used should not
         // stay a way in. Said only to someone who typed it right. A verification code still signs in,
         // and leads to setting one's own password like any initial one.
-        if (Boolean.TRUE.equals(credential.getInitialPassword()) && credential.getInitialPasswordExpiresAt() != null
-                && !credential.getInitialPasswordExpiresAt().isAfter(LocalDateTime.now())) {
+        if (UserCredentialServiceImpl.initialPasswordExpired(credential, LocalDateTime.now())) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.INITIAL_PASSWORD_EXPIRED,
                     INITIAL_PASSWORD_EXPIRED_MESSAGE);
         }
