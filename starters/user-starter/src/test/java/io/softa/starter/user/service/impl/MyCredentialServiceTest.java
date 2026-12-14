@@ -274,16 +274,19 @@ class MyCredentialServiceTest {
     // ── the summary ─────────────────────────────────────────────────
 
     @Test
-    void theSummary_showsTheHolderTheirOwnMobileAndEmailInFull_andWhatTheAccountMayDo() {
+    void theSummary_carriesTheHoldersMobileAndEmail_maskedAndInFull_andWhatTheAccountMayDo() {
         SessionRecord session = mock(SessionRecord.class);
         when(sessions.currentSession()).thenReturn(Optional.of(session));
         when(loginService.canSwitchTenant(session)).thenReturn(true);
 
         MyAccountSummary summary = signedIn(service::summary);
 
-        // Their own values, to themselves: nothing is masked.
+        // Their own values, to themselves, in full — and masked, which is what the page shows until
+        // its holder asks to see them.
         assertThat(summary.mobile()).isEqualTo(MOBILE);
         assertThat(summary.email()).isEqualTo(EMAIL);
+        assertThat(summary.maskedMobile()).isNotEqualTo(MOBILE).contains("*").startsWith("+65");
+        assertThat(summary.maskedEmail()).isNotEqualTo(EMAIL).contains("*").endsWith("@acme.com");
         assertThat(summary.username()).isEqualTo("E001");
         assertThat(summary.tenantName()).isEqualTo("Acme");
         assertThat(summary.tenantCode()).isEqualTo("ACME");

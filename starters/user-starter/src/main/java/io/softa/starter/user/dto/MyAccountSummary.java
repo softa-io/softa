@@ -4,11 +4,15 @@ import io.softa.starter.user.enums.AccountStatus;
 
 /**
  * The account half of the "Me" header: what the account signed in here holds. The mobile and the
- * email are the holder's own and go in full. The employee half (name, code, photo) belongs to
- * whichever module keeps the employee record, and is added there.
+ * email are the holder's own and go in full, each beside its masked form: the page shows the masked
+ * one — a screen is read over a shoulder — and the full one when its holder asks to see it. The
+ * employee half (name, code, photo) belongs to whichever module keeps the employee record, and is
+ * added there.
  *
  * @param mobile           the account's mobile, E.164; null when none
  * @param email            the account's email; null when none
+ * @param maskedMobile     the mobile as the page shows it until asked, "+65 912****567"; null when none
+ * @param maskedEmail      the email as the page shows it until asked; null when none
  * @param username         the user name password sign-in takes; null when none
  * @param tenantName       the tenant signed into
  * @param tenantCode       its code, as password sign-in takes it
@@ -21,7 +25,8 @@ import io.softa.starter.user.enums.AccountStatus;
  *                         registered in another tenant too — or proved neither yet, and the account
  *                         has one to prove (the switch then asks for a code)
  */
-public record MyAccountSummary(String mobile, String email, String username, String tenantName, String tenantCode,
+public record MyAccountSummary(String mobile, String email, String maskedMobile, String maskedEmail,
+                               String username, String tenantName, String tenantCode,
                                AccountStatus accountStatus, boolean passwordAllowed, boolean hasPassword,
                                boolean canSwitchTenant) {
 }

@@ -103,14 +103,16 @@ class MeCredentialEndpointsTest {
 
     @Test
     void theAccountSummary_isTheServices() {
-        MyAccountSummary summary = new MyAccountSummary("+6591234567", "ada@acme.com", "E001", "Acme", "ACME",
+        MyAccountSummary summary = new MyAccountSummary("+6591234567", "ada@acme.com", "+65 912****567",
+                "a**@acme.com", "E001", "Acme", "ACME",
                 AccountStatus.ACTIVE, true, false, true);
         when(credentials.summary()).thenReturn(summary);
 
         assertThat(controller.account().getData()).isSameAs(summary);
         // What the clients read, by name.
         assertThat(JsonUtils.objectToString(summary)).contains("\"canSwitchTenant\":true")
-                .contains("\"mobile\":\"+6591234567\"").contains("\"tenantCode\":\"ACME\"");
+                .contains("\"mobile\":\"+6591234567\"").contains("\"tenantCode\":\"ACME\"")
+                .contains("\"maskedMobile\":\"+65 912****567\"").contains("\"maskedEmail\":\"a**@acme.com\"");
     }
 
     @Test

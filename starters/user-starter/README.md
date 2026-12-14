@@ -348,7 +348,7 @@ only the next step accepts. Every step acts on that one account, in the tenant s
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
-| `GET /me/account` | — | `mobile`, `email` (in full: they are the caller's own), `username`, `tenantName`, `tenantCode`, `accountStatus`, `passwordAllowed`, `hasPassword`, `canSwitchTenant` |
+| `GET /me/account` | — | `mobile`, `email` (in full: they are the caller's own), `maskedMobile`, `maskedEmail` (what the page shows until its holder asks to see the full value), `username`, `tenantName`, `tenantCode`, `accountStatus`, `passwordAllowed`, `hasPassword`, `canSwitchTenant` |
 | `POST /me/sendCode` | `channel` (`mobile` or `email`) | a code sent to the account's own mobile or email |
 | `POST /me/password/verifyCode` | `channel`, `verificationCode` | `ticket` for `/me/password/change`, ten minutes |
 | `POST /me/password/change` | `ticket`, `newPassword` | — ; every other device of the account is signed out |

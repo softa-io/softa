@@ -247,9 +247,13 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         UserAccount account = this.currentAccount();
         boolean hasPassword = credentialService.hasPassword(account.getId());
         Long tenantId = account.getTenantId();
+        String mobile = current(account, Contact.MOBILE);
+        String email = StringUtils.trimToNull(account.getEmail());
         return new MyAccountSummary(
-                current(account, Contact.MOBILE),
-                StringUtils.trimToNull(account.getEmail()),
+                mobile,
+                email,
+                this.masked(Contact.MOBILE, mobile),
+                this.masked(Contact.EMAIL, email),
                 StringUtils.trimToNull(account.getUsername()),
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(tenantId),
                 tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
