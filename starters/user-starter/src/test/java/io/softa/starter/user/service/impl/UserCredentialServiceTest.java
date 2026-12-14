@@ -203,9 +203,11 @@ class UserCredentialServiceTest {
         doReturn(ROW).when(service).createOne(created.capture());
 
         // Upper case and digits only: generated, not chosen.
-        service.setInitialPassword(account(), "M6QD-3HXT-9KVB");
+        LocalDateTime expiresAt = LocalDateTime.of(2026, 12, 21, 10, 0);
+        service.setInitialPassword(account(), "M6QD-3HXT-9KVB", expiresAt);
 
         assertThat(created.getValue().getInitialPassword()).isTrue();
+        assertThat(created.getValue().getInitialPasswordExpiresAt()).isEqualTo(expiresAt);
         assertThat(PasswordUtils.matches("M6QD-3HXT-9KVB", created.getValue().getPassword(), null)).isTrue();
     }
 

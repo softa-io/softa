@@ -1,5 +1,6 @@
 package io.softa.starter.user.service.impl;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -14,6 +15,7 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
+import io.softa.starter.user.config.InitialPasswordProperties;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.InitialPasswordResult;
 import io.softa.starter.user.entity.UserAccount;
@@ -105,12 +107,23 @@ class SetInitialPasswordTest {
 
         // Twelve characters in three groups; the hyphens are part of what is typed.
         assertThat(result.initialPassword()).matches("[A-HJ-KM-NP-Za-hj-km-np-z2-9]{4}(-[A-HJ-KM-NP-Za-hj-km-np-z2-9]{4}){2}");
-        verify(credentials()).setInitialPassword(account, result.initialPassword());
+        verify(credentials()).setInitialPassword(account, result.initialPassword(), result.expiresAt());
         assertThat(result.tenantCode()).isEqualTo("ACME");
         assertThat(result.username()).isEqualTo("E0042");
         assertThat(result.name()).isEqualTo("Ada L");
         // Never the same one twice.
         assertThat(set().initialPassword()).isNotEqualTo(result.initialPassword());
+    }
+
+    @Test
+    void thePasswordWorksForTheConfiguredDays_andTheAdministratorIsToldUntilWhen() {
+        LocalDateTime before = LocalDateTime.now();
+        InitialPasswordResult result = set();
+
+        assertThat(result.expiresAt()).isBetween(before.plusDays(7), LocalDateTime.now().plusDays(7));
+
+        wired("initialPasswordProperties", InitialPasswordProperties.class).setValidDays(3);
+        assertThat(set().expiresAt()).isBefore(before.plusDays(4));
     }
 
     @Test
@@ -183,7 +196,7 @@ class SetInitialPasswordTest {
     void notForYourOwnAccount() {
         assertThat(catchThrowableOfType(BusinessException.class, () -> this.setAs(ACCOUNT)))
                 .hasMessage("You cannot set an initial password for your own account.");
-        verify(credentials(), never()).setInitialPassword(any(), any());
+        verify(credentials(), never()).setInitialPassword(any(), any(), any());
     }
 
     @Test
@@ -197,7 +210,7 @@ class SetInitialPasswordTest {
         account.setStatus(AccountStatus.DEACTIVATED);
         assertThat(refused()).hasMessageContaining("closed account");
 
-        verify(credentials(), never()).setInitialPassword(any(), any());
+        verify(credentials(), never()).setInitialPassword(any(), any(), any());
     }
 
     @Test
@@ -209,7 +222,7 @@ class SetInitialPasswordTest {
         account.setUsername(" ");
         assertThat(refused()).hasMessageContaining("no user name");
 
-        verify(credentials(), never()).setInitialPassword(any(), any());
+        verify(credentials(), never()).setInitialPassword(any(), any(), any());
     }
 
     /** Whoever sets an initial password has seen it: on an administrator's account that is a way in. */
@@ -218,6 +231,6 @@ class SetInitialPasswordTest {
         when(wired("administrators", AdministratorAccounts.class).isTenantAdmin(account.getId())).thenReturn(true);
 
         assertThat(refused()).hasMessageContaining("tenant administrator sets their own password");
-        verify(credentials(), never()).setInitialPassword(any(), any());
+        verify(credentials(), never()).setInitialPassword(any(), any(), any());
     }
 }

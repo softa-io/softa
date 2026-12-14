@@ -1,5 +1,7 @@
 package io.softa.starter.user.service;
 
+import java.time.LocalDateTime;
+
 import java.util.Collection;
 import java.util.Optional;
 import java.util.Set;
@@ -53,9 +55,10 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
      * Store a password generated for the account on an administrator's request. Like
      * {@link #setPassword}, except that it is marked initial — signing in with it leads to setting
      * one's own first — and that the strength rules are not applied: they are rules for a password a
-     * person chooses, and this one is generated.
+     * person chooses, and this one is generated. It stops working for password sign-in at
+     * {@code expiresAt}.
      */
-    void setInitialPassword(UserAccount account, String rawPassword);
+    void setInitialPassword(UserAccount account, String rawPassword, LocalDateTime expiresAt);
 
     /**
      * Remove the account's password, lock and failure count: the account is closed, reopened for a

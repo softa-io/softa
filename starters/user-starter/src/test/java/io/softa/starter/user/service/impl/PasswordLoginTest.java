@@ -1,5 +1,7 @@
 package io.softa.starter.user.service.impl;
 
+import java.time.LocalDateTime;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -174,6 +176,29 @@ class PasswordLoginTest {
         BusinessException refusal = refused("ACME", "E0042", "Right-Passw0rd");
         assertThat(refusal.getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED);
         assertThat(refusal).hasMessageContaining("verification code").hasMessageContaining("set your own password");
+    }
+
+    /**
+     * An initial password handed over and never used should not stay a way in. Past its time the
+     * right password is refused, and said so only to whoever typed it right; a wrong one is still a
+     * wrong one. A password set before initial passwords expired has no expiry and keeps working.
+     */
+    @Test
+    void anExpiredInitialPassword_isRefused_onlyToWhoeverTypedItRight() {
+        when(world.credentialService.recordPasswordFailure(adasPassword)).thenReturn(1L);
+        adasPassword.setInitialPassword(true);
+        adasPassword.setInitialPasswordExpiresAt(LocalDateTime.now().minusMinutes(1));
+
+        assertThat(refused("ACME", "E0042", "wrong").getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
+        BusinessException refusal = refused("ACME", "E0042", "Right-Passw0rd");
+        assertThat(refusal.getErrorCode()).isEqualTo(AccountErrorCodes.INITIAL_PASSWORD_EXPIRED);
+        assertThat(refusal).hasMessage(LoginServiceImpl.INITIAL_PASSWORD_EXPIRED_MESSAGE);
+
+        adasPassword.setInitialPasswordExpiresAt(LocalDateTime.now().plusMinutes(1));
+        assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").mustSetPassword()).isTrue();
+
+        adasPassword.setInitialPasswordExpiresAt(null);
+        assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").mustSetPassword()).isTrue();
     }
 
     @Test

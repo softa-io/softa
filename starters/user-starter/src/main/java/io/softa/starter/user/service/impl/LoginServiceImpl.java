@@ -103,6 +103,8 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     private static final String ADMIN_INITIAL_PASSWORD_MESSAGE =
             "This initial password no longer works for your account. Sign in with a verification "
                     + "code, then set your own password.";
+    static final String INITIAL_PASSWORD_EXPIRED_MESSAGE =
+            "Your initial password has expired. Ask your organization administrator to set a new one.";
     private static final String INITIAL_PASSWORD_FIRST_MESSAGE =
             "Set your own password to replace the initial one before entering.";
 
@@ -542,6 +544,14 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (Boolean.TRUE.equals(credential.getInitialPassword()) && administrators.isTenantAdmin(account.getId())) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
                     ADMIN_INITIAL_PASSWORD_MESSAGE);
+        }
+        // Past its time an initial password opens nothing: one handed over and never used should not
+        // stay a way in. Said only to someone who typed it right. A verification code still signs in,
+        // and leads to setting one's own password like any initial one.
+        if (Boolean.TRUE.equals(credential.getInitialPassword()) && credential.getInitialPasswordExpiresAt() != null
+                && !credential.getInitialPasswordExpiresAt().isAfter(LocalDateTime.now())) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.INITIAL_PASSWORD_EXPIRED,
+                    INITIAL_PASSWORD_EXPIRED_MESSAGE);
         }
         BusinessException webOnly = ClientInfo.current().isApp() ? webOnlyRefusal(account) : null;
         if (webOnly != null) {

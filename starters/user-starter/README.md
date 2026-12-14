@@ -58,7 +58,7 @@ A session is one account's, so `Context.userId` is an account id.
 | Entity | Purpose | Key fields |
 |---|---|---|
 | `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `closedEmail`, `closedMobile`, `locked` (derived) |
-| `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil`, `initialPassword` (set by an administrator, to be replaced at the next sign-in) |
+| `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil`, `initialPassword` (set by an administrator, to be replaced at the next sign-in), `initialPasswordExpiresAt` (when that password stops working for password sign-in) |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy`, `sentAt`, `expiresAt`, `acceptedAt` |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
 | `ConsultantAuthorization` | One consultant's dated access to one tenant | `consultantId`, `tenantId`, `accountId`, `endDate` |
@@ -110,7 +110,7 @@ app is not invited, or is frozen.
     password and an old-scheme hash each spend the same hash before saying no, so
     the time a refusal takes does not tell whether the user name is anyone's.
   - **An initial password** is one an administrator had generated for an account with a user name
-    (`/UserAccount/setInitialPassword`, shown once). It has passed through somebody else's hands, so
+    (`/UserAccount/setInitialPassword`, shown once, with the time it stops working). It has passed through somebody else's hands, so
     it is replaced before any session opens on that account, however its holder proves who they
     are: signing in with it, signing in with a code, choosing the account from the tenant list, or
     switching to it from another tenant. Each answers `passwordChangePending` — with `accountName`
@@ -119,7 +119,11 @@ app is not invited, or is frozen.
     the account the way the person signed in (a code's proof still switches tenant afterwards; a
     switch ends the session it came from). `LoginService.openSession` refuses such an account
     (`PASSWORD_REQUIRED`), which covers a third-party sign-in. An account never given an initial
-    password is not asked for one. The account list shows it as the derived `initialPassword` and can
+    password is not asked for one. It works for password sign-in for `softa.user.initial-password.valid-days`
+    from when it was set (see *Configuration*); after that the right password is refused with
+    `INITIAL_PASSWORD_EXPIRED` — said only to whoever typed it right — and an administrator sets a new
+    one. A verification code still signs in, and leads to replacing it like any initial password. One set
+    before initial passwords expired has no expiry and works until replaced. The account list shows it as the derived `initialPassword` and can
     filter on it (`["initialPassword", "=", true]`, `=` or `!=` only): the mark is on the
     credential, so `/UserAccount/searchPage`, `searchList` and `count` turn the condition into the
     account ids it selects.
@@ -263,7 +267,7 @@ to choose from, or an initial password to replace, each with a single-use sign-i
 
 | Endpoint | Purpose |
 |---|---|
-| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account; `passwordChangePending` when the password is an initial one |
+| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account, and with `INITIAL_PASSWORD_EXPIRED` for an initial password past its expiry; `passwordChangePending` when the password is an initial one |
 | `setFirstPassword` | Replace an initial password with the token a `mustSetPassword` answer carried, then enter the account |
 | `sendEmailCode` / `loginByEmailCode` | Email verification-code sign-in |
 | `sendMobileCode` / `loginByMobileCode` | Mobile verification-code sign-in |
@@ -297,7 +301,7 @@ to lists, plus:
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
 | `resetWorkContacts` | Reset User: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
 | `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do |
-| `setInitialPassword` | Generate a password for an account with a user name and return it once; its holder replaces it at the next sign-in. Not for an administrator's account, a consultant's, or the caller's own |
+| `setInitialPassword` | Generate a password for an account with a user name and return it once, with `expiresAt`; its holder replaces it at the next sign-in. Not for an administrator's account, a consultant's, or the caller's own |
 | `logout`, `getMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `canSetMyFirstPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
 `GET /me/userInfo` returns the session's `UserInfo`, which sign-in also returns. Besides the
@@ -698,6 +702,21 @@ it the address is the socket peer — the proxy itself — unless `trust-real-ip
 only behind a proxy that sets `X-Real-IP` and drops one sent by the caller. Looking up an identifier nobody signs in with is limited
 separately (30 misses per address per hour); a spent miss budget refuses misses only.
 
+### Initial passwords
+
+How long a password an administrator sets works for password sign-in (prefix
+`softa.user.initial-password`, bound by `InitialPasswordProperties`):
+
+```yaml
+softa:
+  user:
+    initial-password:
+      valid-days: 7   # counted from when it is set; the same seven days as an invitation link
+```
+
+One value for the platform, not a tenant setting. Each password keeps the expiry it was given when it
+was set, so a change affects only the passwords set after it.
+
 ### First platform administrator
 
 `PlatformAdminBootstrap` creates the platform's first super-administrator at startup, so a fresh
@@ -748,5 +767,5 @@ A fresh deployment, end to end:
 4. Unset the password, or set `PLATFORM_ADMIN_BOOTSTRAP` back to `false`. Startup does not depend on these
    keys afterwards: disabled, it returns before reading anything.
 
-Apart from that, there are no `softa.user.*` keys — password and login policy live in
-`UserSecurityPolicy` rows, not in `application.yml`.
+Apart from these, there are no `softa.user.*` keys. `UserSecurityPolicy` rows exist, but nothing
+enforces them yet.

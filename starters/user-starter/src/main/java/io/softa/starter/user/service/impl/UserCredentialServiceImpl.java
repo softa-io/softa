@@ -51,6 +51,8 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
             LambdaUtils.getAttributeName(UserCredential::getPasswordLockedUntil);
     private static final String INITIAL_PASSWORD =
             LambdaUtils.getAttributeName(UserCredential::getInitialPassword);
+    private static final String INITIAL_PASSWORD_EXPIRES_AT =
+            LambdaUtils.getAttributeName(UserCredential::getInitialPasswordExpiresAt);
 
     private final CacheService cacheService;
 
@@ -125,16 +127,21 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
     @Override
     @Transactional
     public void setPassword(UserAccount account, String rawPassword) {
-        this.store(account, rawPassword, false);
+        this.store(account, rawPassword, null);
     }
 
     @Override
     @Transactional
-    public void setInitialPassword(UserAccount account, String rawPassword) {
-        this.store(account, rawPassword, true);
+    public void setInitialPassword(UserAccount account, String rawPassword, LocalDateTime expiresAt) {
+        if (expiresAt == null) {
+            throw new BusinessException("An initial password needs an expiry.");
+        }
+        this.store(account, rawPassword, expiresAt);
     }
 
-    private void store(UserAccount account, String rawPassword, boolean initial) {
+    /** {@code initialExpiresAt} is null for a password its owner chose, and set for an initial one. */
+    private void store(UserAccount account, String rawPassword, LocalDateTime initialExpiresAt) {
+        boolean initial = initialExpiresAt != null;
         if (account == null || account.getId() == null || account.getTenantId() == null) {
             throw new BusinessException("Account not found.");
         }
@@ -157,6 +164,7 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
                 credential.setAccountId(account.getId());
                 credential.setPassword(hash);
                 credential.setInitialPassword(initial);
+                credential.setInitialPasswordExpiresAt(initialExpiresAt);
                 this.createOne(credential);
                 return;
             }
@@ -168,6 +176,7 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
             fields.put(PASSWORD_SALT, null);
             fields.put(PASSWORD_LOCKED_UNTIL, null);
             fields.put(INITIAL_PASSWORD, initial);
+            fields.put(INITIAL_PASSWORD_EXPIRES_AT, initialExpiresAt);
             modelService.updateOne(modelName, fields);
         });
         this.clearPasswordFailures(account.getId());

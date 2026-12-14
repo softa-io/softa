@@ -1,5 +1,6 @@
 package io.softa.starter.user.controller;
 
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -577,7 +578,8 @@ class UserAccountControllerTest {
     void setInitialPassword_onTheCallersOwnTenantsRow_returnsWhatTheServiceGenerated() {
         rosterSeesTheRow();
         UserAccountService accountService = accountServiceHolding(7L, 2L);
-        InitialPasswordResult generated = new InitialPasswordResult("Ada L", "ACME", "E0042", "K7mP-9xQ2-RtW4");
+        InitialPasswordResult generated = new InitialPasswordResult("Ada L", "ACME", "E0042", "K7mP-9xQ2-RtW4",
+                LocalDateTime.of(2026, 12, 21, 10, 0));
         when(accountService.setInitialPassword(7L)).thenReturn(generated);
         AtomicReference<InitialPasswordResult> answer = new AtomicReference<>();
 

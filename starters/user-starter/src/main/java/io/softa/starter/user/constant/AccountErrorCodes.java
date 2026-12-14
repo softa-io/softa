@@ -95,6 +95,8 @@ public final class AccountErrorCodes {
      * it is a tenant administrator's and the password is an initial one somebody else set.
      */
     public static final String PASSWORD_LOGIN_NOT_ALLOWED = "PASSWORD_LOGIN_NOT_ALLOWED";
+    /** The initial password was right but its time is up: an administrator sets a new one. */
+    public static final String INITIAL_PASSWORD_EXPIRED = "INITIAL_PASSWORD_EXPIRED";
 
     private AccountErrorCodes() {
     }

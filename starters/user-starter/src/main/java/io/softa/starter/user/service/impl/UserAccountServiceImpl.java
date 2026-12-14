@@ -36,6 +36,7 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
+import io.softa.starter.user.config.InitialPasswordProperties;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.WorkContacts;
@@ -130,6 +131,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     /** The legal entity's calendar, for the time a security notice prints. */
     @Autowired(required = false)
     private CompanyClock companyClock;
+
+    @Autowired
+    private InitialPasswordProperties initialPasswordProperties;
 
     /** Tells a tenant's records of an account's new mobile or email — see changeMobile, changeEmail. */
     /** @Lazy: the consultant service reads and writes accounts through this one. */
@@ -1318,8 +1322,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         boolean wasLocked = credentialService.findByAccount(accountId)
                 .map(credentialService::isPasswordLocked).orElse(false);
         String password = InitialPasswords.generate();
+        LocalDateTime expiresAt = LocalDateTime.now().plusDays(initialPasswordProperties.getValidDays());
         // Replaces whatever password there was, and with it the lock and the failure count.
-        credentialService.setInitialPassword(account, password);
+        credentialService.setInitialPassword(account, password, expiresAt);
         if (wasLocked) {
             loginHistory.record(LoginEvent.UNLOCKED, accountId, account.getTenantId(), null, null, null);
         }
@@ -1363,7 +1368,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         log.info("Initial password set for account {} by {}.", accountId, ContextHolder.getContext().getUserId());
         return new InitialPasswordResult(this.noticeNameOf(account),
                 tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
-                account.getUsername(), password);
+                account.getUsername(), password, expiresAt);
     }
 
     @Override

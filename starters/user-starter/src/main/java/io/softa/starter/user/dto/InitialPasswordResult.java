@@ -1,5 +1,7 @@
 package io.softa.starter.user.dto;
 
+import java.time.LocalDateTime;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -12,5 +14,6 @@ public record InitialPasswordResult(
         @Schema(description = "The account holder's name") String name,
         @Schema(description = "The tenant code to sign in with") String tenantCode,
         @Schema(description = "The user name to sign in with") String username,
-        @Schema(description = "The generated password; shown this once") String initialPassword) {
+        @Schema(description = "The generated password; shown this once") String initialPassword,
+        @Schema(description = "When the password stops working for password sign-in") LocalDateTime expiresAt) {
 }
