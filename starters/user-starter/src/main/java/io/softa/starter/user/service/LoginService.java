@@ -7,7 +7,7 @@ import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinVerification;
 import io.softa.starter.user.dto.AccountOption;
-import io.softa.starter.user.dto.ResetCodeCheck;
+import io.softa.starter.user.dto.ResettableAccount;
 import io.softa.starter.user.enums.LoginMethod;
 
 /**
@@ -65,14 +65,16 @@ public interface LoginService {
     /**
      * Check a password-reset code without spending it.
      *
-     * @return whose password the reset will set
+     * @return the accounts registered with the identifier whose password the reset can set, in every
+     * organization, most recently entered first; the person picks one, and its Org ID goes back with
+     * the new password
      */
-    ResetCodeCheck checkResetCode(String tenantCode, String identifier, String code);
+    List<ResettableAccount> checkResetCode(String identifier, String code);
 
     /**
      * Reset — or set for the first time — the password of the account registered with the
-     * identifier in the tenant the code names. That account's sessions end; the same person's
-     * accounts in other tenants are untouched.
+     * identifier in the tenant the Org ID names, one of those {@link #checkResetCode} listed. That
+     * account's sessions end; the same person's accounts in other tenants are untouched.
      */
     void resetPasswordByCode(String tenantCode, String identifier, String code, String newPassword);
 

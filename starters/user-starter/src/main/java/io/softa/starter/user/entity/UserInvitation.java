@@ -89,7 +89,8 @@ public class UserInvitation extends AuditableModel {
     @Field(description = "Who issued it (inviter userId; null for self-service reset)")
     private Long invitedBy;
 
-    @Field(copyable = false, description = "When the invitation email was sent")
+    @Field(copyable = false, description = "When the invitation was sent; empty for a link an administrator "
+            + "copied to pass on themselves, which nothing was sent for")
     private LocalDateTime sentAt;
 
     @Field(copyable = false, description = "Token expiry — after this the token is rejected")

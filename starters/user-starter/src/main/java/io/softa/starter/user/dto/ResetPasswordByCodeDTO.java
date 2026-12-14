@@ -11,7 +11,10 @@ import lombok.Data;
 @Data
 public class ResetPasswordByCodeDTO {
 
-    /** Required wherever there are tenants; a deployment without them has no codes and ignores it. */
+    /**
+     * The Org ID of the account picked from what {@code checkResetCode} listed. Required wherever there
+     * are tenants; a deployment without them has no codes and ignores it.
+     */
     private String tenantCode;
 
     @NotBlank(message = "Account cannot be empty!")

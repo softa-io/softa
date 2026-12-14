@@ -117,6 +117,21 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void inviteWithoutDeliveryCheck(Long userId, Long invitedBy);
 
     /**
+     * A fresh link to an invited account's invitation, for the administrator to pass on themselves —
+     * nothing is sent. For a person the invitation's messages cannot carry a link to: a text message
+     * to a country whose carriers block links (Malaysia), and no email.
+     *
+     * <p>The link replaces the outstanding one, which stops working: only a hash of a link is kept, so
+     * the one sent earlier cannot be read back. Handing the link over gives nobody the account — the
+     * join page sends its code to the invitation's own mobile or email, and joining needs that code.
+     *
+     * @param userId   the invited account
+     * @param issuedBy the administrator's userId
+     * @return the join link
+     */
+    String invitationLink(Long userId, Long issuedBy);
+
+    /**
      * Take an account back from the wrong person who joined it, and re-invite it.
      *
      * <p>The remedy for an account the wrong person joined: an invitation went to the wrong mobile,

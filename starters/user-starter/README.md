@@ -275,7 +275,7 @@ to choose from, or an initial password to replace, each with a single-use sign-i
 | `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for |
 | `inviteInfo` | What the invitation landing page may show for a token |
 | `forgetPassword` / `resetPassword` | Mail a reset link for the account with this email in the tenant the code names; set the password with the link |
-| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code (`tenantCode`, the mobile or email, the code); `checkResetCode` checks the code on its own step without spending it, under the same attempt limits |
+| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts it can reset — one per organization (`tenantCode`, `tenantName`, `username`), most recently entered first: joined and not frozen, signing in with a password, in an open organization. The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID |
 
 `GET /me/account` carries `canSwitchTenant`, which tells the client whether to show the switcher:
 the session's proven mobile or email opens another account, or the session has proven neither and
@@ -291,6 +291,7 @@ to lists, plus:
 
 | Endpoint | Purpose |
 |---|---|
+| `invitationLink` | A fresh link to an Invited account's invitation, answered to the administrator to pass on themselves; nothing is sent and the earlier link stops working (only a hash is kept). For someone the invitation's text message cannot carry a link to — carriers in some countries block links — and who has no email. Joining through it still needs the code the join page sends to the invitation's own mobile or email |
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
@@ -605,7 +606,7 @@ again; an old session would still open, with nothing proven), delete `user-info:
 minimum version (an older APP sends no tenant code with a password), and tell each tenant its code.
 
 What clients change: `loginByPassword` takes `tenantCode` + `username` + `password`;
-`forgetPassword`, `checkResetCode` and `resetPasswordByCode` take `tenantCode`; `UserInfo` has no
+`forgetPassword` and `resetPasswordByCode` take `tenantCode`, `checkResetCode` answers the accounts to pick one from; `UserInfo` has no
 `profileId`; `/UserProfile/*` is gone (`/me/userInfo`, `/me/profile`, `/me/photo`); `/login/setJoinPassword` is
 gone (joining asks for no password); a session opened with a password or through a third party
 proves a code before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).

@@ -409,12 +409,12 @@ public class LoginController {
         return ApiResponse.success();
     }
 
-    @Operation(summary = "Check a password-reset code without spending it; answers whose password it will set")
+    @Operation(summary = "Check a password-reset code without spending it; answers the accounts, one per "
+            + "organization, whose password it can set — the person picks one")
     @PostMapping("/checkResetCode")
     @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<ResetCodeCheck> checkResetCode(@RequestBody @Valid CheckResetCodeDTO dto) {
-        return ApiResponse.success(
-                loginService.checkResetCode(dto.getTenantCode(), dto.getIdentifier(), dto.getVerificationCode()));
+    public ApiResponse<List<ResettableAccount>> checkResetCode(@RequestBody @Valid CheckResetCodeDTO dto) {
+        return ApiResponse.success(loginService.checkResetCode(dto.getIdentifier(), dto.getVerificationCode()));
     }
 
     @PostMapping("/resetPassword")

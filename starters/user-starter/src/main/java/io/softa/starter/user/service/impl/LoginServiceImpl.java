@@ -44,7 +44,7 @@ import io.softa.starter.user.dto.AuthenticationResult.Proof;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinVerification;
 import io.softa.starter.user.dto.AccountOption;
-import io.softa.starter.user.dto.ResetCodeCheck;
+import io.softa.starter.user.dto.ResettableAccount;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.enums.AccountStatus;
@@ -602,7 +602,8 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     /**
      * The account whose password a code-based reset sets: the one registered with the identifier in
-     * the tenant the code names, joined and not frozen. Anything else is answered as a wrong code.
+     * the tenant the Org ID names — one {@link #checkResetCode} listed — joined and not frozen.
+     * Anything else is answered as a wrong code.
      */
     private UserAccount resetTarget(String tenantCode, String identifier) {
         Optional<UserAccount> target;
@@ -622,10 +623,48 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return account;
     }
 
+    /**
+     * The accounts a reset code may set the password of, listed as a login code lists the accounts it
+     * opens: the code proves the mobile or email, and every account registered with it is that
+     * person's. Nobody types an Org ID first — the person picks the organization here, the way they
+     * pick one after logging in with a code.
+     *
+     * <p>Listed: joined and not frozen, signing in with a password at all, in an organization that is
+     * open. When none is, the reason is said, to the holder of the code only.
+     */
     @Override
-    public ResetCodeCheck checkResetCode(String tenantCode, String identifier, String code) {
-        codeGuard.check(LoginIdentifiers.normalize(identifier), code);
-        return new ResetCodeCheck(this.resetTarget(tenantCode, identifier).getUsername());
+    public List<ResettableAccount> checkResetCode(String identifier, String code) {
+        String proven = LoginIdentifiers.normalize(identifier);
+        codeGuard.check(proven, code);
+        List<UserAccount> registered = accountService.listRegisteredWith(proven);
+        // No account has it: no code was ever sent, so this one was a guess. Answered as a wrong code.
+        if (registered.isEmpty()) {
+            throw incorrectCode();
+        }
+        List<UserAccount> resettable = registered.stream()
+                .filter(account -> account.getStatus() != null && RESETTABLE_STATUSES.contains(account.getStatus()))
+                .filter(account -> !administrators.codeOnly(account))
+                .filter(account -> this.unavailableReason(account.getTenantId()) == null)
+                .sorted(Comparator.comparing(UserAccount::getLastEnteredTime,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        if (resettable.isEmpty()) {
+            if (registered.stream().anyMatch(administrators::codeOnly)) {
+                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED, CODE_ONLY_MESSAGE);
+            }
+            // Invited, not joined: the link is the way in, and a password can be set once there.
+            if (registered.stream().anyMatch(account -> account.getStatus() == AccountStatus.INVITED)) {
+                throw AccountErrorCodes.refusal(AccountErrorCodes.INVITATION_PENDING, INVITATION_PENDING_MESSAGE);
+            }
+            throw new BusinessException(
+                    "Your password can't be reset here. Please contact your organization administrator.");
+        }
+        return resettable.stream()
+                .map(account -> new ResettableAccount(
+                        tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
+                        tenantInfoService == null ? null : tenantInfoService.getTenantName(account.getTenantId()),
+                        account.getUsername()))
+                .toList();
     }
 
     @Override

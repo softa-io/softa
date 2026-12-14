@@ -878,6 +878,17 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
+    @Operation(summary = "A fresh link to an invited account's invitation, to pass on yourself — nothing "
+            + "is sent, and the earlier link stops working. For someone whose invitation text could not "
+            + "carry a link (carriers that block links) and who has no email")
+    @PostMapping("/invitationLink")
+    public ApiResponse<String> invitationLink(@RequestParam @NotNull Long id) {
+        Long currentUserId = ContextHolder.getContext() == null ? null
+                : ContextHolder.getContext().getUserId();
+        return ApiResponse.success(
+                onRosterAccounts(List.of(id), () -> invitationService.invitationLink(id, currentUserId)));
+    }
+
     @Operation(summary = "Re-hire a former employee — reopens their closed account as Pending with "
             + "its previous work contacts; send a new invitation afterwards")
     @PostMapping("/rehire")

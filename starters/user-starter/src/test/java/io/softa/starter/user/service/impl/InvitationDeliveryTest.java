@@ -158,4 +158,34 @@ class InvitationDeliveryTest {
                 .doesNotThrowAnyException();
         verify(service).createOne(any(UserInvitation.class));
     }
+
+    // ── a link copied to pass on ─────────────────────────────────────
+
+    @Test
+    void aCopiedLink_isAFreshJoinLink_thatNothingIsSentWith() {
+        account.setStatus(AccountStatus.INVITED);
+
+        String link = service.invitationLink(USER_ID, 7L);
+
+        assertThat(link).startsWith("https://app.example.test/join?token=");
+        ArgumentCaptor<UserInvitation> written = ArgumentCaptor.forClass(UserInvitation.class);
+        verify(service).createOne(written.capture());
+        // Addressed to the account's own channels: the join page sends its code there.
+        assertThat(written.getValue().getMobile()).isEqualTo("+6591234567");
+        assertThat(written.getValue().getEmail()).isEqualTo("ada@acme.com");
+        assertThat(written.getValue().getInvitedBy()).isEqualTo(7L);
+        assertThat(written.getValue().getSentAt()).isNull();
+        verify(messageService, never()).sendMail(any());
+        verify(messageService, never()).sendSms(any());
+    }
+
+    @Test
+    void onlyAnInvitedAccountsLinkCanBeCopied() {
+        for (AccountStatus status : new AccountStatus[] {AccountStatus.PENDING, AccountStatus.ACTIVE}) {
+            account.setStatus(status);
+            assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L)).as(status.name())
+                    .hasMessage("Only an invited account's link can be copied. Send the invitation first.");
+        }
+        verify(service, never()).createOne(any(UserInvitation.class));
+    }
 }

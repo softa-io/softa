@@ -399,6 +399,36 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      */
     private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
                        String deliverTo, boolean requireDelivery) {
+        String link = this.newLink(account, purpose, invitedBy, reason, deliverTo, true);
+        this.deliver(account, purpose, link, deliverTo, requireDelivery);
+    }
+
+    @SkipPermissionCheck
+    @Override
+    @Transactional
+    public String invitationLink(Long userId, Long issuedBy) {
+        Assert.notNull(userId, "userId is required");
+        UserAccount account = accountService.getById(userId)
+                .orElseThrow(() -> new BusinessException("User not found."));
+        // Only an invitation already out: copying a link is not how an account is first invited, and a
+        // joined account has nothing to accept.
+        if (account.getStatus() != AccountStatus.INVITED) {
+            throw new BusinessException("Only an invited account's link can be copied. Send the invitation first.");
+        }
+        String link = this.newLink(account, InvitationPurpose.INVITE, issuedBy, null, null, false);
+        log.info("Invitation link for user {} issued to {} to pass on; the earlier link no longer works.",
+                userId, issuedBy);
+        return link;
+    }
+
+    /**
+     * Write a fresh token for the account — every outstanding one revoked — and answer the link that
+     * carries it.
+     *
+     * @param sent whether a message goes out with it; a link copied to pass on has no sent time
+     */
+    private String newLink(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
+                           String deliverTo, boolean sent) {
         revokePending(account.getId());
 
         // Who this invitation BELONGS to: the invitee's own tenant, never the caller's. It is a record
@@ -434,7 +464,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         invitation.setReason(reason);
         invitation.setExpiresAt(LocalDateTime.now().plusDays(EXPIRY_DAYS));
         // "sent" here = requested; the actual delivery + status is message-starter's (MailSendRecord).
-        invitation.setSentAt(LocalDateTime.now());
+        invitation.setSentAt(sent ? LocalDateTime.now() : null);
         // Pinned rather than left to the ambient stamp. UserInvitation is multiTenant, and the ORM skips
         // tenant stamping entirely while crossTenant is set — which UserAccountController.invite sets for
         // a platform super-admin so it can reach a roster spanning tenants. The read needed that window;
@@ -447,8 +477,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // come from Context.userId / Context.name, which it carries over.
         ContextUtils.inTenantContext(owningTenant, () -> this.createOne(invitation));
 
-        // Send the set-password / reset email. The send record joins this transaction, so the mail
-        // only goes out once this invitation has committed.
         // The two purposes land on DIFFERENT pages, and must. A password reset is exactly one
         // action — set a credential — while an invitation has to check the link, verify identity,
         // set a password if the person is new, and then confirm joining, because that confirmation
@@ -456,7 +484,16 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // sets a password and leaves the account INVITED forever: the person appears to have
         // completed the flow and still cannot get in.
         String page = purpose == InvitationPurpose.PASSWORD_RESET ? "/set-password" : "/join";
-        String link = systemConfig.resolveSiteUrl() + page + "?token=" + rawToken;
+        return systemConfig.resolveSiteUrl() + page + "?token=" + rawToken;
+    }
+
+    /**
+     * Send the link. The send record joins this transaction, so the message only goes out once the
+     * invitation has committed.
+     */
+    private void deliver(UserAccount account, InvitationPurpose purpose, String link, String deliverTo,
+                         boolean requireDelivery) {
+        boolean pinned = deliverTo != null;
         // Deliver to EVERY channel the account has, not just the email: an employee reachable
         // only by work mobile is a normal case, and one who has both should not depend on which
         // inbox they check first. Both carry the SAME link — it is one invitation, so accepting

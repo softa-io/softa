@@ -1,5 +1,6 @@
 package io.softa.starter.user.service.impl;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,6 +11,7 @@ import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
+import io.softa.starter.user.dto.ResettableAccount;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.enums.AccountStatus;
@@ -124,11 +126,61 @@ class JoinAndResetLoginTest {
     // ── resetting a password with a code ─────────────────────────────
 
     @Test
-    void theCodeIsChecked_withoutBeingSpent_andAnswersWhoseItIs() {
-        assertThat(world.service.checkResetCode("globex", MOBILE, "123456").username()).isEqualTo("G7");
+    void theCodeIsChecked_withoutBeingSpent_andListsEveryOrganizationItCanReset_lastEnteredFirst() {
+        atGlobex.setLastEnteredTime(LocalDateTime.of(2026, 12, 1, 9, 0));
+        atAcme.setLastEnteredTime(LocalDateTime.of(2026, 11, 1, 9, 0));
+
+        assertThat(world.service.checkResetCode(MOBILE, "123456")).containsExactly(
+                new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7"),
+                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042"));
 
         verify(world.codeGuard).check(MOBILE, "123456");
         verify(world.codeGuard, never()).verify(any(), any());
+    }
+
+    @Test
+    void theList_leavesOutWhatNoResetOpens_frozen_codeOnly_closedOrganization() {
+        world.tenant(3L, "INITECH");
+        world.account(300L, 3L, "I1", MOBILE, null);
+        when(world.tenants.isTenantActive(3L)).thenReturn(false);
+        world.tenant(4L, "HOOLI");
+        world.account(400L, 4L, "H9", MOBILE, null);
+        atAcme.setStatus(AccountStatus.FROZEN);
+        when(world.administrators.codeOnly(atGlobex)).thenReturn(true);
+
+        assertThat(world.service.checkResetCode(MOBILE, "123456"))
+                .containsExactly(new ResettableAccount("HOOLI", "HOOLI Pte Ltd", "H9"));
+    }
+
+    @Test
+    void nothingToReset_saysWhy_toTheHolderOfTheCode() {
+        // Signs in by code only: the same refusal the reset itself gives.
+        when(world.administrators.codeOnly(atAcme)).thenReturn(true);
+        when(world.administrators.codeOnly(atGlobex)).thenReturn(true);
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.checkResetCode(MOBILE, "123456")).getErrorCode())
+                .isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED);
+
+        // Invited, not joined: the link is the way in.
+        when(world.administrators.codeOnly(any())).thenReturn(false);
+        atAcme.setStatus(AccountStatus.INVITED);
+        atGlobex.setStatus(AccountStatus.FROZEN);
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.checkResetCode(MOBILE, "123456")).getErrorCode())
+                .isEqualTo(AccountErrorCodes.INVITATION_PENDING);
+
+        // Frozen everywhere: the administrator.
+        atAcme.setStatus(AccountStatus.FROZEN);
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.checkResetCode(MOBILE, "123456")))
+                .hasMessage("Your password can't be reset here. Please contact your organization administrator.");
+    }
+
+    @Test
+    void aMobileNoAccountHas_isAnsweredAsAWrongCode() {
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.checkResetCode("+6598765432", "123456")).getErrorCode())
+                .isEqualTo(AccountErrorCodes.CODE_INCORRECT);
     }
 
     @Test
