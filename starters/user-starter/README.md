@@ -426,8 +426,9 @@ starter owns the data:
 - **The profile changes in two ways, and either reaches every account.** The platform edits it on the
   consultant form (`/consultant/save`); or the consultant changes the mobile or the email of one of
   their accounts themselves (`/me/{contact}/…`, the same flow as anyone — without a password it is
-  proved with a code to the current value), and `ConsultantContactListener` takes the new value onto
-  the profile and the consultant's other accounts. Accounts whose mobile or email changed have their
+  proved with a code to the current value), and the change itself takes the new value onto the profile
+  and the consultant's other accounts (`ConsultantService.adoptMobile` / `adoptEmail`), in the same
+  transaction. Accounts whose mobile or email changed have their
   sessions ended. A change no account of an authorized tenant can take (the mobile is another
   account's there) is refused as a whole.
 - Revoking a grant deletes it and closes the account the way off-boarding closes an employee's —
