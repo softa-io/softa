@@ -153,10 +153,11 @@ public class SessionStore {
         if (session.isEmpty()) {
             return Optional.empty();
         }
-        long left = cacheService.getExpire(sessionKey(sessionId));
         SessionRecord proven = session.get().withProvenIdentifier(identifier);
-        cacheService.save(sessionKey(sessionId), proven, left > 0 ? (int) left : TTL_SECONDS);
-        return Optional.of(proven);
+        // Written only while the session is still there, in one step. Read, then written back, a
+        // session revoked in between would come back to life — outside its account's index, so that
+        // no later "sign out of this account everywhere" would reach it.
+        return cacheService.replaceIfPresent(sessionKey(sessionId), proven) ? Optional.of(proven) : Optional.empty();
     }
 
     /**

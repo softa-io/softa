@@ -208,12 +208,14 @@ class SessionStoreTest {
         SessionRecord byPassword = new SessionRecord(ACCOUNT, 1L, "PASSWORD", null, null, null, null, null,
                 LocalDateTime.now());
         when(cacheService.get(RedisConstant.SESSION + "s1", SessionRecord.class)).thenReturn(byPassword);
-        when(cacheService.getExpire(RedisConstant.SESSION + "s1")).thenReturn(1234L);
+        when(cacheService.replaceIfPresent(eq(RedisConstant.SESSION + "s1"), any())).thenReturn(true);
 
         assertThat(store.prove("s1", MOBILE)).map(SessionRecord::provenIdentifier).contains(MOBILE);
 
+        // Replaced in place, keeping whatever lifetime it has left: never saved with one of its own.
         ArgumentCaptor<Object> value = ArgumentCaptor.forClass(Object.class);
-        verify(cacheService).save(eq(RedisConstant.SESSION + "s1"), value.capture(), eq(1234));
+        verify(cacheService).replaceIfPresent(eq(RedisConstant.SESSION + "s1"), value.capture());
+        verify(cacheService, never()).save(eq(RedisConstant.SESSION + "s1"), any(), anyInt());
         SessionRecord saved = (SessionRecord) value.getValue();
         assertThat(saved.provenIdentifier()).isEqualTo(MOBILE);
         // Still the session it was: how it signed in is not rewritten.
@@ -225,6 +227,19 @@ class SessionStoreTest {
     void prove_onASessionThatIsGone_recordsNothing() {
         assertThat(store.prove("gone", MOBILE)).isEmpty();
         verify(cacheService, never()).save(eq(RedisConstant.SESSION + "gone"), any(), anyInt());
+        verify(cacheService, never()).replaceIfPresent(eq(RedisConstant.SESSION + "gone"), any());
+    }
+
+    @Test
+    void prove_onASessionRevokedWhileItWasRead_doesNotBringItBack() {
+        SessionRecord byPassword = new SessionRecord(ACCOUNT, 1L, "PASSWORD", null, null, null, null, null,
+                LocalDateTime.now());
+        // Read while it was live; gone by the time it is written: "sign out everywhere" got there first.
+        when(cacheService.get(RedisConstant.SESSION + "s1", SessionRecord.class)).thenReturn(byPassword);
+        when(cacheService.replaceIfPresent(eq(RedisConstant.SESSION + "s1"), any())).thenReturn(false);
+
+        assertThat(store.prove("s1", MOBILE)).isEmpty();
+        verify(cacheService, never()).save(eq(RedisConstant.SESSION + "s1"), any(), anyInt());
     }
 
     @Test
