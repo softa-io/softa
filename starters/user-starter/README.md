@@ -112,14 +112,15 @@ app is not invited, or is frozen.
   - **An initial password** is one an administrator had generated for an account with a user name
     (`/UserAccount/setInitialPassword`, shown once, with the time it stops working). It has passed through somebody else's hands, so
     it is replaced before any session opens on that account, however its holder proves who they
-    are: signing in with it, signing in with a code, choosing the account from the tenant list, or
-    switching to it from another tenant. Each answers `passwordChangePending` — with `accountName`
+    are: signing in with it, signing in with a code or through a third party, choosing the account from
+    the tenant list, or switching to it from another tenant. Each answers `mustSetPassword: true` and the
+    token to replace it with, and no session — with `accountName`
     and `accountUsername`, for the page that asks for the new password to greet its holder and
     show what the password signs in with — and `/login/setFirstPassword` replaces it — with a different
     password: the initial one typed back in is refused, or it would stay known to whoever set it — and enters
     the account the way the person signed in (a code's proof still switches tenant afterwards; a
     switch ends the session it came from). `LoginService.openSession` refuses such an account
-    (`PASSWORD_REQUIRED`), which covers a third-party sign-in. An account never given an initial
+    (`PASSWORD_REQUIRED`), so a way in that skipped the step opens nothing. An account never given an initial
     password is not asked for one. It works for password sign-in for `softa.user.initial-password.valid-days`
     from when it was set (see *Configuration*); after that the right password is refused with
     `INITIAL_PASSWORD_EXPIRED` — said only to whoever typed it right — and an administrator sets a new
@@ -273,11 +274,11 @@ to choose from, or an initial password to replace, each with a single-use sign-i
 
 | Endpoint | Purpose |
 |---|---|
-| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account, and with `INITIAL_PASSWORD_EXPIRED` for an initial password past its expiry; `passwordChangePending` when the password is an initial one |
+| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account, and with `INITIAL_PASSWORD_EXPIRED` for an initial password past its expiry; `mustSetPassword: true` when the password is an initial one |
 | `setFirstPassword` | Replace an initial password with the token a `mustSetPassword` answer carried, then enter the account |
 | `sendEmailCode` / `loginByEmailCode` | Email verification-code sign-in |
 | `sendMobileCode` / `loginByMobileCode` | Mobile verification-code sign-in |
-| `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): enters the one account the identity is linked to; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
+| `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): the one account the identity is linked to, answered like the other sign-ins — entered, or `mustSetPassword: true` while its password is an initial one; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
 | `listTenants` / `selectTenant` | After a code that opens several accounts: list them, enter one — spends the sign-in token for a session |
 | `myTenants` / `switchTenant` | The same choice from inside a session, among the accounts its proven mobile or email opens. A session that has proven neither (password, third party) answers `SWITCH_NEEDS_VERIFICATION` |
 | `sendSwitchCode` / `verifySwitchCode` | Prove the signed-in account's own mobile or email with a code; the session may then switch for as long as it lasts |
@@ -609,7 +610,9 @@ know onto the accounts. Softa ships no script; the order matters because the fir
 entities, the columns the model no longer declares are dropped: `user_account.profile_id`,
 `former_profile_id` with the index `uk_user_account_tenant_profile`, and `consultant` (a consultant's
 account is the one whose `consultant_id` is set — step 7 fills it), and `profile_id` on
-`user_security_log`, `user_login_history` and `app_push_device`. The tables `user_profile` and
+`user_security_log`, `user_login_history` and `app_push_device`; and `user_account.nickname` is
+renamed `preferred_name`, its values kept (`renamedFrom`). Where the scanner does not manage the
+package, the same rename is done by hand before the new jar starts. The tables `user_profile` and
 `user_identity` stay, with their `sys_model` rows, as models without a class; dropping them is a
 later, manual cleanup. A deployment that wants the person-to-account links afterwards — to check the
 migration against — copies `user_account (id, tenant_id, profile_id)` into a table of its own in
@@ -619,11 +622,30 @@ step 1's script: a table no model declares is left alone.
 again; an old session would still open, with nothing proven), delete `user-info:*`, raise the APP's
 minimum version (an older APP sends no tenant code with a password), and tell each tenant its code.
 
-What clients change: `loginByPassword` takes `tenantCode` + `username` + `password`;
-`forgetPassword` and `resetPasswordByCode` take `tenantCode`, `checkResetCode` answers the accounts to pick one from; `UserInfo` has no
-`profileId`; `/UserProfile/*` is gone (`/me/userInfo`, `/me/profile`, `/me/photo`); `/login/setJoinPassword` is
-gone (joining asks for no password); a session opened with a password or through a third party
-proves a code before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).
+What clients change:
+
+- **Signing in.** `loginByPassword` takes `tenantCode` + `username` + `password`; `forgetPassword` and
+  `resetPasswordByCode` take `tenantCode`, `checkResetCode` answers the accounts to pick one from.
+  `loginByApple` / `loginByOAuth2` answer an `AuthenticationResult` like the other sign-ins, not a bare
+  `UserInfo`, and may ask for an initial password to be replaced first.
+- **`AuthenticationResult`** has no `profileId`; it carries `accountName` and `accountUsername` beside
+  `mustSetPassword`, which now means an initial password to replace before any session — from any way
+  in, a switch of tenant included (`switchTenant` may answer it instead of a session). `tenants`, and
+  what `listTenants` / `myTenants` return, are `AccountOption`s, with `tenantCode`; `prefill` carries
+  `tenantCode` and `username`. `leaveTenant` answers `signInRequired` for a session that proved no
+  mobile or email (a password, a third party): it has no list to go back to.
+- **Joining.** `verifyJoinCode` answers only `{proof}`; `confirmJoin` takes no `profileId`;
+  `/login/setJoinPassword` is gone (joining asks for no password).
+- **Switching tenant.** A session opened with a password or through a third party proves a code
+  before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).
+- **The account's holder** (*`/me`*). `UserInfo` has no `profileId`; `/UserProfile/*` is gone
+  (`/me/userInfo`, `/me/profile`, `/me/photo`), and so are `/UserAccount/saveMyAccount` and
+  `/UserAccount/mustSetMyPassword`; `GET /me/account` is new. `/me/password/sendCode` is
+  `POST /me/sendCode` with a `channel`, and `/me/password/verifyCode` takes the same `channel`. The
+  mobile change is `/me/{contact}/*`, for the email too: `checkNew` takes `newValue` (was `newMobile`)
+  and answers `{ticket, sync, tenants}`; `confirm` takes `sync` and answers `{synced, skipped}`;
+  `sendOldCode` / `verifyOld` are new.
+- **`UserAccount.nickname`** is `preferredName`, on the generic model API as everywhere else.
 
 ## Programmatic API
 
@@ -638,14 +660,17 @@ Inject the service interfaces:
   name onto the account's user name and name), `changeMobile` / `changeEmail`,
   `setInitialPassword(accountId)` (an administrator sets a generated password, returned once;
   its holder replaces it at the next sign-in).
-- `LoginService` — `generateSessionId(userId)` (creates the Redis session),
-  `leaveTenant(currentAccountId)`.
+- `LoginService` — `openSession(result)` for a resolved `AuthenticationResult`, or
+  `openSession(accountId, method, provenIdentifier)` (creates the Redis session; refuses an account
+  still on an initial password), `authenticateByThirdParty(accountId, method)`,
+  `leaveTenant(session)`.
 - `ConsultantService` — `canEnter(accountId, tenantId)` (grant **and** the tenant's own
   availability), `grantStands(accountId)` (the grant alone), `save(form)`, `setActive(...)`,
   `applyAuthorizations(...)`, `adoptMobile` / `adoptEmail` (a consultant account's own change,
   taken onto the profile and the consultant's other accounts).
 - `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`: the `UserInfo` of the
-  account the verified identity is linked to. The caller opens the session.
+  account the verified identity is linked to. The caller hands its id to
+  `LoginService.authenticateByThirdParty`, which answers it as any sign-in.
 
 An account's own mobile and email are the account's. A change its holder makes
 (`/me/{contact}/confirm`) or HR's Reset User writes the account and nothing else — no event is

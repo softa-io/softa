@@ -31,7 +31,6 @@ import io.softa.starter.user.dto.*;
 import io.softa.starter.user.service.LoginService;
 import io.softa.starter.user.service.impl.LoginHistoryRecorder;
 import io.softa.starter.user.service.UserInvitationService;
-import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.OAuth2Service;
 import io.softa.starter.user.util.ClientInfo;
 import io.softa.starter.user.enums.LoginMethod;
@@ -58,10 +57,6 @@ public class LoginController {
     @Autowired
     private UserInvitationService invitationService;
 
-    /** Builds the session payload once an account is chosen. */
-    @Autowired
-    private AccountInfoService accountInfoService;
-
     @Autowired
     private OAuth2Service oAuth2Service;
 
@@ -73,33 +68,29 @@ public class LoginController {
     private LoginHistoryRecorder loginHistory;
 
     /**
-     * Login by Apple ID
-     * Set cookie with session id
+     * Sign in with Apple: the account the identity is linked to, answered like any other sign-in —
+     * entered, or first asked to replace an initial password.
      */
     @PostMapping("/loginByApple")
     @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<UserInfo> loginByApple(@RequestBody @Valid AppleLoginDTO appleLoginDTO,
+    public ApiResponse<AuthenticationResult> loginByApple(@RequestBody @Valid AppleLoginDTO appleLoginDTO,
                     HttpServletResponse response) {
-        UserInfo userInfo = oAuth2Service.loginByApple(appleLoginDTO.getToken());
-        // A third party vouched for one account: no mobile or email was proven to this server.
-        String sessionId = loginService.openSession(userInfo.getUserId(), LoginMethod.APPLE_ID, null);
-        CookieUtils.setCookie(response, BaseConstant.SESSION_ID, sessionId);
-        return ApiResponse.success(accountInfoService.withPhotoUrl(userInfo));
+        UserInfo linked = oAuth2Service.loginByApple(appleLoginDTO.getToken());
+        return this.issueOrAskForCompany(
+                loginService.authenticateByThirdParty(linked.getUserId(), LoginMethod.APPLE_ID), response);
     }
 
     /**
-     * Login by OAuth2
-     * Set cookie with session id
+     * Sign in with Google, TikTok, X or LinkedIn: as {@link #loginByApple}.
      */
     @PostMapping("/loginByOAuth2")
     @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<UserInfo> loginByOAuth2(@RequestBody @Valid OAuthCredential oAuthCredential,
+    public ApiResponse<AuthenticationResult> loginByOAuth2(@RequestBody @Valid OAuthCredential oAuthCredential,
             HttpServletResponse response) {
-        UserInfo userInfo = oAuth2Service.loginByOAuth2(oAuthCredential);
-        String sessionId = loginService.openSession(userInfo.getUserId(),
-                thirdPartyMethod(oAuthCredential), null);
-        CookieUtils.setCookie(response, BaseConstant.SESSION_ID, sessionId);
-        return ApiResponse.success(accountInfoService.withPhotoUrl(userInfo));
+        UserInfo linked = oAuth2Service.loginByOAuth2(oAuthCredential);
+        return this.issueOrAskForCompany(
+                loginService.authenticateByThirdParty(linked.getUserId(), thirdPartyMethod(oAuthCredential)),
+                response);
     }
 
     /**

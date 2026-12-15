@@ -54,6 +54,16 @@ public interface LoginService {
      */
     AuthenticationResult authenticateByPassword(String tenantCode, String username, String password);
 
+    // ── third party ──────────────────────────────────────────────────
+
+    /**
+     * Sign in to the account a third party has vouched for — the one its identity is linked to
+     * ({@code OAuth2Service}). Entered like the others: unless its password is still the one an
+     * administrator set, and then the result asks for it to be replaced first ({@code mustSetPassword}),
+     * as a code or the password itself would. No mobile or email was proven to this server.
+     */
+    AuthenticationResult authenticateByThirdParty(Long accountId, LoginMethod method);
+
     /**
      * Replace an administrator-set password with one's own, then enter the account. Accepts only the
      * token a result with {@code mustSetPassword} carried for that account — whichever way the person

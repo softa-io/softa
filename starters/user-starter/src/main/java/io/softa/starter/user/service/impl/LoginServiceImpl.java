@@ -568,6 +568,22 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return this.entering(account.getId(), new Proof(LoginMethod.PASSWORD, null));
     }
 
+    @Override
+    public AuthenticationResult authenticateByThirdParty(Long accountId, LoginMethod method) {
+        UserAccount account = accountService.getById(accountId)
+                .orElseThrow(() -> new BusinessException("Login denied: account not found."));
+        BusinessException webOnly = ClientInfo.current().isApp() ? webOnlyRefusal(account) : null;
+        if (webOnly != null) {
+            throw webOnly;
+        }
+        // Checked before an initial password is asked for: replacing it would lead nowhere.
+        AccountOption option = this.optionOf(account, false, false);
+        if (!option.selectable()) {
+            throw orgUnavailable(deniedMessage(option));
+        }
+        return this.entering(accountId, new Proof(method, null));
+    }
+
     /**
      * Enter the account — unless its password is still the one an administrator set. That password
      * has passed through somebody else's hands, so its holder replaces it before any session opens,
@@ -1095,8 +1111,8 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (webOnly != null) {
             throw webOnly;
         }
-        // The one place a session opens, so the one place that holds the rule for every way in —
-        // a third-party sign-in included, which answers with no step of its own to replace it in.
+        // The one place a session opens, so the one place that holds the rule for every way in: each
+        // sign-in asks for the initial password to be replaced first, and one that did not is refused here.
         if (credentialService.findByAccount(accountId)
                 .map(UserCredential::getInitialPassword).filter(Boolean.TRUE::equals).isPresent()) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_REQUIRED, INITIAL_PASSWORD_FIRST_MESSAGE);
