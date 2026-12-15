@@ -39,14 +39,19 @@ public interface RelationLookupValueAdapter {
     /**
      * The stored values to match by, for the key tuples the file holds.
      *
-     * <p>Called once per column group per import with every distinct tuple, so an implementation can
-     * read its master once. Each tuple holds the trimmed cell values in {@code lookupFields} order. A
-     * tuple left out of the result, or mapped to {@code null}, is matched as typed.
+     * <p>Called once per column group per import with every distinct tuple — once per country for a
+     * related model partitioned by country ({@code @Model(multiCountry)}) — so an implementation can
+     * read its master once a call. Each tuple holds the trimmed cell values in {@code lookupFields}
+     * order. A tuple left out of the result, or mapped to {@code null}, is matched as typed.
      *
+     * @param country the country the tuples' rows belong to, in which the lookup then matches them: a
+     *                spelling means that country's row, whatever it means in another. {@code null} for a
+     *                model not partitioned by country, and for rows whose country is not known, which
+     *                are matched within the caller's countries
      * @return the canonical tuple for each key it can map, in the same field order
      */
     Map<List<Object>, List<Object>> canonicalKeys(String relatedModel, List<String> lookupFields,
-                                                  Collection<List<Object>> keys);
+                                                  @Nullable String country, Collection<List<Object>> keys);
 
     /**
      * The failure message for a tuple that matched nothing, or {@code null} for the import's default

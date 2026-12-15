@@ -1,7 +1,11 @@
 package io.softa.starter.file.excel.imports;
 
 import java.util.*;
+import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.Logger;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -791,6 +795,29 @@ class RelationLookupResolverTest {
         assertNull(row.get("legalEntityId"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRewrittenCompanyOutsideTheGrantIsNamedAsTyped() {
+        RelationLookupResolver resolver = createResolver();
+        ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(mapping(Map.of(
+                "null", Map.of(List.<Object>of("ZINGKEY"), List.<Object>of("Zingkey Pte Ltd"))), new HashMap<>())));
+        var group = new RelationLookupResolver.LookupGroup(
+                "legalEntityId", "Company", List.of("name"), List.of("legalEntityId.name"), true, false, false, null);
+        Map<String, Object> row = new LinkedHashMap<>(Map.of("legalEntityId.name", "ZINGKEY"));
+        ModelService<Long> models = (ModelService<Long>) getModelService(resolver);
+        when(models.getIdsByBusinessKeys(eq("Company"), eq(List.of("name")), anyCollection(), any())).thenReturn(Map.of());
+        when(models.searchList(eq("Company"), any(FlexQuery.class)))
+                .thenReturn(List.of(Map.of("id", 7L, "name", "Zingkey Pte Ltd")));
+
+        try (MockedStatic<ModelManager> mm = companyFields(Map.of("name", FieldType.STRING))) {
+            ContextHolder.runWith(new Context(), () ->
+                    resolver.resolveRows(new ArrayList<>(List.of(row)), List.of(group), true));
+        }
+
+        String reason = String.valueOf(row.get(FileConstant.FAILED_REASON));
+        assertTrue(reason.endsWith(": \"ZINGKEY\"" + OUTSIDE_GRANT), reason);
+    }
+
     /**
      * One file, three rows: a company in the grant, one outside it, one that does not exist. Each gets
      * its own outcome, and the second read asks only for the two the importer's read missed.
@@ -1012,7 +1039,7 @@ class RelationLookupResolverTest {
 
             @Override
             public Map<List<Object>, List<Object>> canonicalKeys(String relatedModel, List<String> lookupFields,
-                                                                 Collection<List<Object>> keys) {
+                                                                 String country, Collection<List<Object>> keys) {
                 Map<List<Object>, List<Object>> out = new HashMap<>();
                 for (List<Object> key : keys) {
                     String typed = String.valueOf(key.getFirst()).toLowerCase(Locale.ROOT);
@@ -1057,6 +1084,123 @@ class RelationLookupResolverTest {
         // A spelling the adapter leaves alone fails, in the adapter's words.
         assertEquals("Group not found.", unknown.get(FileConstant.FAILED_REASON));
         assertFalse(unknown.containsKey("groupId"));
+    }
+
+    /** An adapter serving every model with one mapping, remembering what each country was asked. */
+    private static RelationLookupValueAdapter mapping(Map<String, Map<List<Object>, List<Object>>> byCountry,
+                                                      Map<String, Collection<List<Object>>> asked) {
+        return new RelationLookupValueAdapter() {
+            @Override
+            public boolean supports(String relatedModel, List<String> lookupFields) {
+                return true;
+            }
+
+            @Override
+            public Map<List<Object>, List<Object>> canonicalKeys(String relatedModel, List<String> lookupFields,
+                                                                 String country, Collection<List<Object>> keys) {
+                assertNull(asked.put(String.valueOf(country), List.copyOf(keys)), "asked once per country");
+                return byCountry.get(String.valueOf(country));
+            }
+        };
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAdapterIsAskedPerCountryOfAPartitionedTarget() {
+        // "2" is one group in Singapore and another in New Zealand.
+        try (MockedStatic<ModelManager> mm = Mockito.mockStatic(ModelManager.class)) {
+            partitionedSetup(mm);
+            RelationLookupResolver resolver = createResolver();
+            CompanyCountryResolver countries = mock(CompanyCountryResolver.class);
+            when(countries.resolveCountry(1L)).thenReturn("SG");
+            when(countries.resolveCountry(2L)).thenReturn("NZ");
+            ReflectionTestUtils.setField(resolver, "companyCountryResolver", countries);
+            Map<String, Collection<List<Object>>> asked = new HashMap<>();
+            ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(mapping(Map.of(
+                    "SG", Map.of(List.<Object>of("2"), List.<Object>of("Professionals")),
+                    "NZ", Map.of(List.<Object>of("2"), List.<Object>of("Technicians"))), asked)));
+            ModelService<Long> models = (ModelService<Long>) getModelService(resolver);
+            when(models.getIdsByBusinessKeys(eq("EmploymentType"), eq(List.of("name")), anyCollection(), any()))
+                    .thenReturn(Map.of(List.<Object>of("Professionals"), 101L, List.<Object>of("Technicians"), 202L));
+            var group = new RelationLookupResolver.LookupGroup("employmentType", "EmploymentType",
+                    List.of("name"), List.of("employmentType.name"), true, false, false, null);
+            Map<String, Object> sgRow = new LinkedHashMap<>(Map.of("legalEntityId", 1L, "employmentType.name", "2"));
+            Map<String, Object> sgAgain = new LinkedHashMap<>(Map.of("legalEntityId", 1L, "employmentType.name", "2"));
+            Map<String, Object> nzRow = new LinkedHashMap<>(Map.of("legalEntityId", 2L, "employmentType.name", "2"));
+
+            resolver.resolveRows("Employee", new ArrayList<>(List.of(sgRow, nzRow, sgAgain)), List.of(group), true);
+
+            assertEquals(101L, sgRow.get("employmentType"));
+            assertEquals(101L, sgAgain.get("employmentType"));
+            assertEquals(202L, nzRow.get("employmentType"));
+            assertEquals(Map.of("SG", List.of(List.of("2")), "NZ", List.of(List.of("2"))), asked);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRewrittenValueStillNotFoundIsReportedAsTyped() {
+        RelationLookupResolver resolver = createResolver();
+        ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(mapping(Map.of(
+                "null", Map.of(List.<Object>of("2"), List.<Object>of("Professionals"))), new HashMap<>())));
+        var group = new RelationLookupResolver.LookupGroup(
+                "groupId", "Group", List.of("name"), List.of("groupId.name"), true, false, false, null);
+        Map<String, Object> row = new LinkedHashMap<>(Map.of("groupId.name", "2"));
+        when(((ModelService<String>) getModelService(resolver))
+                .getIdsByBusinessKeys(eq("Group"), eq(List.of("name")), anyCollection(), any())).thenReturn(Map.of());
+
+        resolver.resolveRows(new ArrayList<>(List.of(row)), List.of(group), true);
+
+        assertEquals("Group not found: 2", row.get(FileConstant.FAILED_REASON));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aTupleThatDoesNotFitTheColumnsIsIgnored() {
+        RelationLookupResolver resolver = createResolver();
+        ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(mapping(Map.of(
+                "null", Map.of(List.<Object>of("Professionals"), List.<Object>of("Professionals", "2"))), new HashMap<>())));
+        var group = new RelationLookupResolver.LookupGroup(
+                "groupId", "Group", List.of("name"), List.of("groupId.name"), true, false, false, null);
+        Map<String, Object> row = new LinkedHashMap<>(Map.of("groupId.name", "Professionals"));
+        ArgumentCaptor<Collection<List<Object>>> looked = ArgumentCaptor.forClass(Collection.class);
+        when(((ModelService<String>) getModelService(resolver))
+                .getIdsByBusinessKeys(eq("Group"), eq(List.of("name")), looked.capture(), any()))
+                .thenReturn(Map.of(List.<Object>of("Professionals"), "G2"));
+        Logger logger = (Logger) LoggerFactory.getLogger(RelationLookupResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            resolver.resolveRows(new ArrayList<>(List.of(row)), List.of(group), true);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertEquals("G2", row.get("groupId"));
+        assertEquals(List.of(List.of("Professionals")), List.copyOf(looked.getValue()));
+        assertTrue(appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .anyMatch(message -> message.contains("does not fit the columns [groupId.name]")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRowAlreadyFailedIsNotAskedAbout() {
+        RelationLookupResolver resolver = createResolver();
+        Map<String, Collection<List<Object>>> asked = new HashMap<>();
+        ReflectionTestUtils.setField(resolver, "valueAdapters", List.of(mapping(Map.of("null", Map.of()), asked)));
+        var group = new RelationLookupResolver.LookupGroup(
+                "groupId", "Group", List.of("name"), List.of("groupId.name"), true, false, false, null);
+        Map<String, Object> failed = new LinkedHashMap<>(Map.of("groupId.name", "9", FileConstant.FAILED_REASON, "Name is required"));
+        Map<String, Object> row = new LinkedHashMap<>(Map.of("groupId.name", "Professionals"));
+        when(((ModelService<String>) getModelService(resolver))
+                .getIdsByBusinessKeys(eq("Group"), eq(List.of("name")), anyCollection(), any()))
+                .thenReturn(Map.of(List.<Object>of("Professionals"), "G2"));
+
+        resolver.resolveRows(new ArrayList<>(List.of(failed, row)), List.of(group), true);
+
+        assertEquals(Map.of("null", List.of(List.of("Professionals"))), asked);
+        assertEquals("Name is required", failed.get(FileConstant.FAILED_REASON));
     }
 
     @Test
