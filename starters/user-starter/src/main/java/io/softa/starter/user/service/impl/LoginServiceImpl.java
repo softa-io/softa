@@ -887,7 +887,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         String proven = "mobile".equalsIgnoreCase(channel) ? "mobile" : "email";
         String address = invitationService.resolveJoinChannel(rawToken, proven);
         this.verifyCode(LoginIdentifiers.normalize(address), code);
-        return new JoinVerification(proofGuard.mint(rawToken, proven));
+        return new JoinVerification(proofGuard.mint(rawToken, proven, address));
     }
 
     @Override
@@ -905,6 +905,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         }
         UserAccount account = joining.get();
         boolean byMobile = "mobile".equals(channel);
+        // The address the code went to: the confirm above refuses a proof for any other.
         String identifier = LoginIdentifiers.normalize(byMobile ? account.getMobile() : account.getEmail());
         LoginMethod method = byMobile ? LoginMethod.SMS_CODE : LoginMethod.EMAIL_CODE;
         history.record(LoginEvent.LOGIN_SUCCESS, account.getId(), account.getTenantId(),

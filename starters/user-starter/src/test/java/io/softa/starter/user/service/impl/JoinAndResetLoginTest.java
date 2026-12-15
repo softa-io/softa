@@ -61,9 +61,9 @@ class JoinAndResetLoginTest {
     // ── joining ──────────────────────────────────────────────────────
 
     @Test
-    void passingTheJoinCode_mintsAProofForThatLinkAndChannel() {
+    void passingTheJoinCode_mintsAProofForThatLinkChannelAndAddress() {
         when(world.invitationService.resolveJoinChannel(LINK, "mobile")).thenReturn("+65 9123 4567");
-        when(world.proofGuard.mint(LINK, "mobile")).thenReturn("proof-1");
+        when(world.proofGuard.mint(LINK, "mobile", "+65 9123 4567")).thenReturn("proof-1");
 
         assertThat(world.service.verifyJoinCode(LINK, "MOBILE", "123456").proof()).isEqualTo("proof-1");
         verify(world.codeGuard).verify(MOBILE, "123456");

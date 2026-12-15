@@ -196,7 +196,7 @@ class ResetLinkTest {
 
         service.confirmJoin(LINK, "proof-1");
 
-        verify(proofGuard).require("proof-1", LINK);
+        verify(proofGuard).require("proof-1", LINK, account);
         verify(proofGuard).consume("proof-1");
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         assertThat(account.getActivationTime()).isNotNull();
@@ -209,7 +209,7 @@ class ResetLinkTest {
         invitation.setPurpose(InvitationPurpose.INVITE);
         account.setStatus(AccountStatus.INVITED);
         org.mockito.Mockito.doThrow(new BusinessException(JoinProofGuard.REFUSAL))
-                .when(proofGuard).require(any(), any());
+                .when(proofGuard).require(any(), any(), any());
 
         assertThatThrownBy(() -> service.confirmJoin(LINK, null)).hasMessage(JoinProofGuard.REFUSAL);
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);

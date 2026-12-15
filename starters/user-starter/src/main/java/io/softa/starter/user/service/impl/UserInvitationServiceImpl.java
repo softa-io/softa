@@ -686,14 +686,15 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
             }
             throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
         }
-        // The link alone is not enough — it lands in a mailbox. The caller must have passed the code
-        // sent to the invitation's own mobile or email, for this invitation.
-        proofGuard.require(proof, rawToken);
         UserInvitation invitation = this.searchOne(new Filters()
                         .eq(UserInvitation::getTokenHash, HashUtils.sha256Hex(rawToken)))
                 .orElseThrow(() -> new BusinessException("This link is invalid."));
         UserAccount account = accountService.getById(invitation.getUserId())
                 .orElseThrow(() -> new BusinessException("Account not found."));
+        // The link alone is not enough — it lands in a mailbox. The caller must have passed the code
+        // sent to the account's mobile or email, for this invitation, and that must still be the
+        // account's: HR may have corrected it since the code went to the old one.
+        proofGuard.require(proof, rawToken, account);
         account.setStatus(AccountStatus.ACTIVE);
         account.setActivationTime(LocalDateTime.now());
         accountService.updateOne(account);

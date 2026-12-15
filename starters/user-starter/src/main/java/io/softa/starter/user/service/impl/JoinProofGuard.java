@@ -8,6 +8,8 @@ import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.security.HashUtils;
 import io.softa.framework.base.utils.RandomUtils;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.starter.user.entity.UserAccount;
+import io.softa.starter.user.util.LoginIdentifiers;
 
 /**
  * The proof that a /join caller passed the verification code, carried to the anonymous step that
@@ -24,6 +26,12 @@ import io.softa.framework.orm.service.CacheService;
  * for one link cannot be spent on another. It lives 15 minutes — long enough to read the page and
  * press Join, short enough that an abandoned tab is not a standing credential — and confirmJoin
  * consumes it on success so the completed flow leaves nothing behind.
+ *
+ * <p>It also names the address the code went to, as a digest. Until somebody joins, HR may correct the
+ * account's mobile or email — after a code sent to the wrong one was already passed. A proof that named
+ * only the channel would then vouch for the corrected address: whoever held the wrong number would join
+ * the account, and their session would count the right number as theirs, opening its accounts in every
+ * other tenant. The join is refused unless the address proven is the account's now.
  */
 @Component
 @RequiredArgsConstructor
@@ -34,6 +42,9 @@ public class JoinProofGuard {
     private static final int PROOF_TTL_SECONDS = 15 * 60;
     /** One wording for a missing, an expired and another invitation's proof alike. */
     static final String REFUSAL = "Verify the code sent to your contact first.";
+    /** The account's mobile or email was changed after the code to the old one was passed. */
+    static final String ADDRESS_CHANGED = "This invitation's mobile or email has changed since you verified it. "
+            + "Reload the page and verify the code sent to it now.";
 
     private final CacheService cacheService;
 
@@ -45,16 +56,28 @@ public class JoinProofGuard {
         return "join:proof-channel:" + HashUtils.sha256Hex(proof);
     }
 
+    private static String addressKey(String proof) {
+        return "join:proof-address:" + HashUtils.sha256Hex(proof);
+    }
+
+    /** An address as the proof keeps it: one spelling, hashed. Null for none. */
+    private static String digest(String address) {
+        String normalized = LoginIdentifiers.normalize(address);
+        return normalized == null ? null : HashUtils.sha256Hex(normalized);
+    }
+
     /**
      * Mint a proof for an invitation whose code just passed.
      *
      * @param channel {@code mobile} or {@code email}: which of the invitation's contacts was proven.
      *                The session the join opens is a session of that identifier.
+     * @param address the mobile or email the code was sent to and passed for
      */
-    public String mint(String rawToken, String channel) {
+    public String mint(String rawToken, String channel, String address) {
         String proof = RandomUtils.randomString(PROOF_BYTES);
         cacheService.save(key(proof), HashUtils.sha256Hex(rawToken), PROOF_TTL_SECONDS);
         cacheService.save(channelKey(proof), channel, PROOF_TTL_SECONDS);
+        cacheService.save(addressKey(proof), digest(address), PROOF_TTL_SECONDS);
         return proof;
     }
 
@@ -67,10 +90,18 @@ public class JoinProofGuard {
         return this.mintedFor(proof, rawToken) ? cacheService.get(channelKey(proof)) : null;
     }
 
-    /** Refuse unless the proof was minted for this invitation and is still live. */
-    public void require(String proof, String rawToken) {
-        if (!this.mintedFor(proof, rawToken)) {
+    /**
+     * Refuse unless the proof was minted for this invitation, is still live, and proved the address the
+     * account holds now on the channel it was earned through.
+     */
+    public void require(String proof, String rawToken, UserAccount account) {
+        String channel = this.channelOf(proof, rawToken);
+        if (channel == null) {
             throw new BusinessException(REFUSAL);
+        }
+        String now = digest("mobile".equals(channel) ? account.getMobile() : account.getEmail());
+        if (now == null || !now.equals(cacheService.get(addressKey(proof)))) {
+            throw new BusinessException(ADDRESS_CHANGED);
         }
     }
 
@@ -85,6 +116,7 @@ public class JoinProofGuard {
         if (StringUtils.isNotBlank(proof)) {
             cacheService.clear(key(proof));
             cacheService.clear(channelKey(proof));
+            cacheService.clear(addressKey(proof));
         }
     }
 }
