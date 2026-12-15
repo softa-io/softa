@@ -6,11 +6,22 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import io.softa.framework.base.utils.SpringContextUtils;
 import io.softa.framework.orm.constant.FileConstant;
+import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.file.dto.ImportDataDTO;
+import io.softa.starter.file.dto.ImportTemplateDTO;
+import io.softa.starter.file.enums.ImportRule;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * What a custom handler says about a row after it was written reaches that row of the result file. The
@@ -75,5 +86,90 @@ class ImportRowPipelineWarningsTest {
         ImportRowPipeline.carryWarnings(dto);
 
         assertThat(dto.getOriginalRows().get(0)).doesNotContainKey(FileConstant.IMPORT_WARNING);
+    }
+
+    // ── through the whole import: handler, write, after-pass, result rows ──
+
+    private static final String HANDLER = "warningHandler";
+
+    /** Writes rows, refusing {@code refused}: in a batch the whole batch, as the database would. */
+    private static ModelService<?> storeRefusing(String refused) {
+        ModelService<?> modelService = mock(ModelService.class);
+        doAnswer(invocation -> {
+            List<Map<String, Object>> rows = invocation.getArgument(1);
+            if (rows.stream().anyMatch(row -> row.get("code").equals(refused))) {
+                throw new IllegalStateException("refused " + refused);
+            }
+            rows.forEach(row -> row.put("id", "id-" + row.get("code")));
+            return List.of();
+        }).when(modelService).createList(eq("Employee"), anyList());
+        return modelService;
+    }
+
+    private static ImportDataDTO importing(ModelService<?> modelService, CustomImportHandler handler, String... codes) {
+        ImportPersistenceService persistence = new ImportPersistenceService();
+        ReflectionTestUtils.setField(persistence, "modelService", modelService);
+        ImportRowPipeline pipeline = new ImportRowPipeline();
+        ReflectionTestUtils.setField(pipeline, "importHandlerFactory", mock(ImportHandlerFactory.class));
+        ReflectionTestUtils.setField(pipeline, "relationLookupResolver", mock(RelationLookupResolver.class));
+        ReflectionTestUtils.setField(pipeline, "uniqueConstraintValidator", mock(UniqueConstraintValidator.class));
+        ReflectionTestUtils.setField(pipeline, "requiredOnCreateResolver", mock(RequiredOnCreateResolver.class));
+        ReflectionTestUtils.setField(pipeline, "importFailureCollector", new ImportFailureCollector());
+        ReflectionTestUtils.setField(pipeline, "importPersistenceService", persistence);
+        ImportTemplateDTO template = new ImportTemplateDTO();
+        template.setModelName("Employee");
+        template.setImportRule(ImportRule.ONLY_CREATE);
+        template.setSkipException(true);
+        template.setCustomHandler(HANDLER);
+        ImportDataDTO data = written(codes);
+        data.setEnv(Map.of());
+        try (MockedStatic<SpringContextUtils> spring = mockStatic(SpringContextUtils.class)) {
+            spring.when(() -> SpringContextUtils.getBean(HANDLER, CustomImportHandler.class)).thenReturn(handler);
+            pipeline.importData(template, data);
+        }
+        return data;
+    }
+
+    /** Says after the write that the login of {@code code} was not created. */
+    private static CustomImportHandler warningOn(String code) {
+        return new CustomImportHandler() {
+            @Override
+            public boolean supports(String modelName) {
+                return true;
+            }
+
+            @Override
+            public void handleImportData(List<Map<String, Object>> rows, Map<String, Object> env, boolean validateOnly) {
+            }
+
+            @Override
+            public void afterImportData(List<Map<String, Object>> created, List<Map<String, Object>> updated,
+                                        Map<String, Object> env) {
+                created.stream().filter(row -> row.get("code").equals(code))
+                        .forEach(row -> row.put(FileConstant.IMPORT_WARNING, "No login for " + row.get("id")));
+            }
+        };
+    }
+
+    @Test
+    void anImportShowsWhatItsAfterPassSaid() {
+        ImportDataDTO data = importing(storeRefusing(null), warningOn("E2"), "E1", "E2", "E3");
+
+        assertThat(data.getSourceRows()).extracting(row -> row.get(FileConstant.IMPORT_WARNING))
+                .containsExactly(null, "No login for id-E2", null);
+        assertThat(data.getRows()).hasSize(3);
+        assertThat(data.getFailedRows()).isNullOrEmpty();
+    }
+
+    /** A refused row leaves the written ones, so positions shift: the warning must still find its own row. */
+    @Test
+    void afterARowByRowRetryTheWarningIsStillOnItsOwnRow() {
+        ImportDataDTO data = importing(storeRefusing("E1"), warningOn("E3"), "E1", "E2", "E3");
+
+        assertThat(data.getSourceRows()).extracting(row -> row.get(FileConstant.IMPORT_WARNING))
+                .containsExactly(null, null, "No login for id-E3");
+        assertThat(data.getSourceRows()).extracting(row -> row.get(FileConstant.FAILED_REASON))
+                .containsExactly("refused E1", null, null);
+        assertThat(data.getFailedRows()).containsExactly(data.getSourceRows().get(0));
     }
 }
