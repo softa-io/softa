@@ -52,9 +52,10 @@ Under `io.softa.starter.tenant.entity`:
 
 **Tenant code.** `TenantInfo.code` is what people type to name their tenant — the first field of a password
 sign-in (tenant code, user name, password) — so it has one shape: **3 to 20 letters, digits and hyphens, stored
-upper case**, unique across tenants (`TenantCodes`). `POST /TenantInfo/createOne` and the shadowed update endpoints
-upper-case what was typed; a code with spaces or other punctuation, or too short or too long, is
-refused rather than reshaped. A caller that sends no code gets one made from the letters and digits of the name, and is asked for
+upper case**, unique across tenants (`TenantCodes`). Every write trims and upper-cases what was sent —
+`TenantCodeWriteValidator` puts it in that form at the write root, so the form, a list update, an import, a
+flow node and a direct service call all store the same thing; a code with spaces or other punctuation, or too
+short or too long, is refused rather than reshaped. A caller that sends no code gets one made from the letters and digits of the name, and is asked for
 a code when that gives fewer than three characters. `TenantInfoService.findTenantIdByCode` resolves a typed
 code (spaces and case aside) to the tenant id, whatever the tenant's status. Tenants created before this rule
 keep whatever code they have until it is edited: bring them into shape with a data update before relying on

@@ -217,7 +217,10 @@ public enum CustomerTier {
   `@Order`, run by `ModelWriteValidatorChain` at the three write roots of
   `ModelServiceImpl` (`createList` / `updateList` / `deleteByIds`) before any
   database work; `ctx.reject(field, message)` accumulates into one
-  `WriteValidationException` (400), `ctx.fail` aborts. The `sys_field` column
+  `WriteValidationException` (400), `ctx.fail` aborts, and
+  `ctx.canonicalize(field, value)` puts a value the request sent in the one
+  form it is stored in (`TenantInfo.code` in upper case) — the only change a
+  validator makes to a row. The `sys_field` column
   self-applies under a non-empty `scanner-scope`; an empty-scope environment and
   `design_field` need the column added the way that deployment adds catalog
   columns.

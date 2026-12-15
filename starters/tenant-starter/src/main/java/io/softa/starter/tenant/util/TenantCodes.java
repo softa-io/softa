@@ -8,7 +8,8 @@ import java.util.Locale;
  * <p>A tenant code is something a person types: it is the first of the three fields of a password
  * sign-in (tenant code, user name, password). So it is short and has little to get wrong — 3 to 20
  * letters, digits and hyphens — and it is stored in one case, upper. A code typed in any case, with spaces
- * around it, names the same tenant: every write and every lookup goes through {@link #normalize}.
+ * around it, names the same tenant: every write ({@code TenantCodeWriteValidator}, at the write root)
+ * and every lookup goes through {@link #normalize}.
  */
 public final class TenantCodes {
 

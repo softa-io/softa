@@ -10,7 +10,8 @@ import org.jspecify.annotations.Nullable;
 import io.softa.framework.orm.enums.AccessType;
 
 /**
- * One row as a {@link ModelWriteValidator} sees it, plus the two ways to say no.
+ * One row as a {@link ModelWriteValidator} sees it, plus the two ways to say no and the one way to
+ * change what is written ({@link #canonicalize}).
  *
  * <p>{@link #reject} accumulates: the validator names the field and the sentence, keeps checking, and
  * the framework throws once after every validator has run, so the caller learns about all the
@@ -113,6 +114,21 @@ public final class WriteContext {
      */
     public Map<String, Object> patch() {
         return Collections.unmodifiableMap(patch);
+    }
+
+    /**
+     * Replace a value the request sent with the one form it is stored in — a code typed in lower case
+     * that the model keeps in upper case. The request row is the row that is written, so this reaches
+     * every write path the chain covers; the merged row is updated too, so a validator after this one
+     * reads the stored form. Does nothing for a field the request did not send: canonicalizing is not
+     * a way to add a value, and an update that left the field alone keeps it as stored.
+     */
+    public void canonicalize(String field, @Nullable Object value) {
+        if (!patch.containsKey(field)) {
+            return;
+        }
+        patch.put(field, value);
+        row.put(field, value);
     }
 
     /** Record a field-level rejection and keep going; thrown together with the others at the end. */

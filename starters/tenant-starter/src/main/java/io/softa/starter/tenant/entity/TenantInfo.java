@@ -57,8 +57,8 @@ public class TenantInfo extends AuditableModel {
     private String name;
 
     // Typed by people: it is the first field of a password sign-in. One shape, one case — see
-    // TenantCodes. The pattern takes either case because the form applies it to what is typed; the
-    // writers (provisioning, the shadowed update endpoints, the platform tenant) store it upper case.
+    // TenantCodes. The pattern takes either case because the form applies it to what is typed; every
+    // write stores it upper case (TenantCodeWriteValidator, at the write root).
     @Field(required = true, pattern = TenantCodes.PATTERN, constraintMessage = TenantCodes.MESSAGE,
             description = "What people type to name this tenant when signing in with a password. "
                     + "3 to 20 letters, digits and hyphens, stored upper case, unique across tenants.")

@@ -309,6 +309,10 @@ rules, 200–299 collection / cross-row, 300+ batch-wide and expensive), at the 
 `ModelServiceImpl` — `createList` / `updateList` / `deleteByIds` — so the generic endpoint, a custom
 endpoint, the import, a flow write node and a direct `service.createOne` are all covered. Per validator
 the batch method runs first, then the rows; values are the caller's, before the pipeline coerces them.
+A validator leaves them as sent, with one exception: `ctx.canonicalize(field, value)` puts a value the
+request sent in the one form the model stores it in — `TenantInfo.code` is kept in upper case whatever
+case it was typed in. The request row is the row written, so this reaches every path above; a field
+the request did not send is left alone.
 
 The rejections are thrown together as one `WriteValidationException` (400). Its message names each field
 by its **label** — a nested path such as `employeeProfileId.residenceStatus` reads as the label of the
