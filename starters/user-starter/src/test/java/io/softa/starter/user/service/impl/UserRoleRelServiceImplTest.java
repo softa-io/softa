@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -86,9 +87,21 @@ class UserRoleRelServiceImplTest {
         systemRole.setCode("TENANT_ADMIN");
         systemRole.setName("Tenant Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(systemRole));
-        doReturn(0L, 0L).when(svc).count(any(Filters.class));
+        counts(svc, 0L, 1L, 0L, 1L);
 
         invokePrivateGuard(svc, List.of(1L));   // must not throw
+    }
+
+    /** Counts of the rows being removed and of the role's holders: in force, or closed accounts included. */
+    private static void counts(UserRoleRelServiceImpl svc, long removedInForce, long removed,
+                               long holdersInForce, long holders) {
+        doAnswer(inv -> {
+            String filters = inv.getArgument(0).toString();
+            boolean inForce = filters.contains("userId.status");
+            return filters.contains("roleId")
+                    ? (inForce ? holdersInForce : holders)
+                    : (inForce ? removedInForce : removed);
+        }).when(svc).count(any(Filters.class));
     }
 
     @Test
@@ -104,7 +117,7 @@ class UserRoleRelServiceImplTest {
         systemRole.setCode("TENANT_ADMIN");
         systemRole.setName("Tenant Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(systemRole));
-        doReturn(1L, 1L).when(svc).count(any(Filters.class));
+        counts(svc, 1L, 1L, 1L, 3L);
 
         assertThatThrownBy(() -> invokePrivateGuard(svc, List.of(1L)))
                 .hasCauseInstanceOf(BusinessException.class);

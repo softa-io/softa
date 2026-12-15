@@ -162,7 +162,8 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * <p>For a termination withdrawn or moved ahead before it took effect — not a re-hire, which
      * {@link #reviveAccount} reopens for whoever joins. The status goes back to what off-boarding
      * closed (read from the security log; {@code ACTIVE} for a joined account, {@code PENDING}
-     * otherwise, when it cannot be told), and the enterprise email it released comes back unless
+     * otherwise, when it cannot be told) — an invited one to {@code PENDING}, its link having been
+     * revoked, for HR to invite again — and the enterprise email it released comes back unless
      * another account took it meanwhile. The roles never left. The sessions off-boarding ended, and
      * a login mobile it released, stay ended: the person signs in again.
      *

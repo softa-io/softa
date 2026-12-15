@@ -179,13 +179,15 @@ finds it in a search (`searchName`).
 - **Off-boarding keeps the roles** (`offBoard`): a `DEACTIVATED` membership grants
   nothing — nobody signs into it and its sessions end — so its roles stay on it, as on
   a `FROZEN` one, and a termination undone (`reinstate`) hands them back as they were,
-  with the status off-boarding closed (read from the security log) and the enterprise
+  with the status off-boarding closed (read from the security log; `INVITED` comes back as
+  `PENDING`, its link having been revoked) and the enterprise
   email it released unless another account took it meanwhile. Held there, a role makes
   nobody an approver, an administrator or the last holder of a role someone must hold:
   those read the holders through `RoleHolders.inForce`. The role pages list them as
   they list a frozen account's. A dynamic role is the exception: the sync takes it off
   a closed account as off a frozen one, and gives it back on the next sync after the
-  account reopens. A re-hire (`reviveAccount`) reopens the row for whoever joins and
+  account reopens. Closing the last administrator is not refused, only logged (WARN): the
+  application ending the employment is the one to ask for a successor first. A re-hire (`reviveAccount`) reopens the row for whoever joins and
   clears them.
 - **Password/session policy is entity-driven**, not property-driven: create
   `UserSecurityPolicy` rows and assign them to accounts via `policyId`

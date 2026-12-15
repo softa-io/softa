@@ -187,6 +187,19 @@ class PlatformAdminBootstrapTest {
     }
 
     @Test
+    void aSuperAdminWhoLeftIsNoSuperAdmin() {
+        // Closed, the account keeps the role and signs nobody in: only holders that can act are asked for.
+        when(roleService.searchOne(any(Filters.class))).thenReturn(Optional.of(superAdminRole()));
+        when(userRoleRelService.exist(any(Filters.class))).thenReturn(true);
+
+        bootstrap.onApplicationReady();
+
+        ArgumentCaptor<Filters> holders = ArgumentCaptor.forClass(Filters.class);
+        verify(userRoleRelService).exist(holders.capture());
+        assertTrue(holders.getValue().toString().contains("userId.status"), holders.getValue().toString());
+    }
+
+    @Test
     void aPlatformLeftWithNoSuperAdminGetsOneBack() {
         // The role exists but nobody holds it any more: the bootstrap is the way back in.
         when(roleService.searchOne(any(Filters.class))).thenReturn(Optional.of(superAdminRole()));

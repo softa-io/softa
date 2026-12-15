@@ -5,10 +5,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.softa.starter.user.entity.UserRoleRel;
+import io.softa.framework.orm.domain.Orders;
+import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.starter.user.entity.UserAccount;
@@ -27,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -230,7 +240,7 @@ class OffBoardAndReviveTest {
     @Test
     void reinstating_reopensAsItWas_withItsEmailAndRoles() {
         UserAccount account = closed("alice@acme.com");
-        when(securityLog.searchList(any(io.softa.framework.orm.domain.FlexQuery.class))).thenReturn(List.of(closing("FROZEN")));
+        when(securityLog.searchList(any(FlexQuery.class))).thenReturn(List.of(closing("FROZEN")));
         doReturn(Optional.empty()).when(accountService).contactHolderInTenant(1L, "alice@acme.com", ACCOUNT);
         doReturn(false).when(accountService).isEmailHeldByAnotherPerson("alice@acme.com", PROFILE, ACCOUNT);
 
@@ -247,7 +257,7 @@ class OffBoardAndReviveTest {
     @Test
     void reinstating_leavesAnEmailAnotherAccountTook() {
         UserAccount account = closed("alice@acme.com");
-        when(securityLog.searchList(any(io.softa.framework.orm.domain.FlexQuery.class))).thenReturn(List.of());
+        when(securityLog.searchList(any(FlexQuery.class))).thenReturn(List.of());
         doReturn(Optional.of(new UserAccount())).when(accountService).contactHolderInTenant(1L, "alice@acme.com", ACCOUNT);
 
         assertThat(accountService.reinstate(ACCOUNT)).isTrue();
@@ -256,6 +266,97 @@ class OffBoardAndReviveTest {
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         assertThat(account.getEmail()).isNull();
         assertThat(account.getClosedEmail()).isEqualTo("alice@acme.com");
+    }
+
+    @Test
+    void reinstating_leavesAnEmailAPersonOfAnotherCompanyTook() {
+        UserAccount account = closed("alice@acme.com");
+        when(securityLog.searchList(any(FlexQuery.class))).thenReturn(List.of(closing("ACTIVE")));
+        doReturn(Optional.empty()).when(accountService).contactHolderInTenant(1L, "alice@acme.com", ACCOUNT);
+        doReturn(true).when(accountService).isEmailHeldByAnotherPerson("alice@acme.com", PROFILE, ACCOUNT);
+
+        assertThat(accountService.reinstate(ACCOUNT)).isTrue();
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(account.getEmail()).isNull();
+    }
+
+    @Test
+    void reinstating_readsTheLatestClosing() {
+        // Closed twice: what the first closing left says nothing about this one.
+        closed(null);
+        when(securityLog.searchList(any(FlexQuery.class))).thenReturn(List.of(closing("FROZEN")));
+
+        accountService.reinstate(ACCOUNT);
+
+        ArgumentCaptor<FlexQuery> asked = ArgumentCaptor.forClass(FlexQuery.class);
+        verify(securityLog).searchList(asked.capture());
+        assertThat(asked.getValue().getOrders().toString()).isEqualTo(Orders.ofDesc("id").toString());
+        assertThat(asked.getValue().getLimitSize()).isEqualTo(1);
+    }
+
+    @Test
+    void reinstating_anInvitedAccount_isPending_becauseItsLinkWasRevoked() {
+        UserAccount account = closed(null);
+        when(securityLog.searchList(any(FlexQuery.class))).thenReturn(List.of(closing("INVITED")));
+
+        assertThat(accountService.reinstate(ACCOUNT)).isTrue();
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
+    }
+
+    @Test
+    void reinstating_thatCannotBeWritten_isNotLoggedAsDone() {
+        // The log keeps its own transaction: written first, it would outlive the write that failed.
+        closed("alice@acme.com");
+        when(securityLog.searchList(any(FlexQuery.class))).thenReturn(List.of(closing("ACTIVE")));
+        doReturn(Optional.empty()).when(accountService).contactHolderInTenant(1L, "alice@acme.com", ACCOUNT);
+        doReturn(false).when(accountService).isEmailHeldByAnotherPerson("alice@acme.com", PROFILE, ACCOUNT);
+        doThrow(new IllegalStateException("refused")).when(accountService).updateOne(any(UserAccount.class), eq(false));
+
+        assertThatThrownBy(() -> accountService.reinstate(ACCOUNT)).isInstanceOf(IllegalStateException.class);
+
+        verify(securityLog, never()).record(any());
+    }
+
+    // ── the last administrator leaving ──
+
+    private List<String> warningsOfOffBoarding(boolean anotherHolder) {
+        UserAccount membership = account(AccountStatus.ACTIVE, null, null);
+        membership.setTenantId(1L);
+        workContacts(null, null);
+        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.empty());
+        doReturn(Optional.of(membership)).when(accountService).getById(ACCOUNT);
+        doReturn(true).when(accountService).updateOne(any(UserAccount.class), eq(false));
+        UserRoleRel admin = new UserRoleRel();
+        admin.setRoleId(500L);
+        when(roleRelService.searchList(any(Filters.class))).thenReturn(List.of(admin));
+        // Asked without the closed accounts left out, this one would still count as a holder.
+        when(roleRelService.exist(any(Filters.class))).thenAnswer(inv ->
+                anotherHolder || !inv.getArgument(0).toString().contains("userId.status"));
+        Logger logger = (Logger) LoggerFactory.getLogger(UserAccountServiceImpl.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            accountService.offBoard(ACCOUNT);
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(membership.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
+        return appender.list.stream().filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    @Test
+    void offBoarding_theLastAdministrator_closesTheAccount_andWarns() {
+        assertThat(warningsOfOffBoarding(false)).singleElement().asString()
+                .contains("last holder of administrator role 500", "tenant 1");
+    }
+
+    @Test
+    void offBoarding_anAdministratorAmongOthers_saysNothing() {
+        assertThat(warningsOfOffBoarding(true)).isEmpty();
     }
 
     @Test

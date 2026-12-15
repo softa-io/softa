@@ -39,10 +39,12 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
+import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.UserProfileDTO;
 import io.softa.starter.user.dto.WorkContacts;
+import io.softa.starter.user.entity.UserRoleRel;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserProfile;
@@ -676,8 +678,29 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             // updateOne(entity, false): closing clears the enterprise email, a null the default
             // overload drops.
             this.updateOne(account, false);
+            this.warnIfNobodyAdministers(account);
         }
     }
+
+    /**
+     * Say so when the account just closed was the last to hold an administrator role. Not refused: the person
+     * has left, and leaving their access open is worse. Whoever ends the employment is the one to ask for a
+     * successor first; until there is one, only the platform can appoint an administrator.
+     */
+    private void warnIfNobodyAdministers(UserAccount closed) {
+        roleRelService.searchList(new Filters().eq(UserRoleRel::getUserId, closed.getId())
+                        .in("roleId.code", ADMIN_ROLE_CODES)).stream()
+                .map(UserRoleRel::getRoleId).distinct()
+                .filter(roleId -> !roleRelService.exist(
+                        RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, roleId))))
+                .forEach(roleId -> log.warn("Account {} of tenant {} was off-boarded as the last holder of administrator"
+                        + " role {}: nobody there can administer until another is appointed",
+                        closed.getId(), closed.getTenantId(), roleId));
+    }
+
+    /** The roles somebody must always hold — see {@link RoleConstant#requiresAtLeastOneHolder}. */
+    private static final List<String> ADMIN_ROLE_CODES =
+            List.of(RoleConstant.CODE_SUPER_ADMIN, RoleConstant.CODE_TENANT_ADMIN);
 
     /**
      * What off-boarding must do, on an already-loaded membership.
@@ -764,6 +787,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         }
         AccountStatus reopened = statusBeforeClosing(account);
         String email = workContact(account.getClosedEmail());
+        UserSecurityLog restored = null;
         if (email != null) {
             // Checked as the account it is becoming again: closed, it would be refused nothing.
             boolean taken = this.contactHolderInTenant(account.getTenantId(), email, account.getId()).isPresent()
@@ -775,11 +799,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             } else {
                 account.setEmail(email);
                 account.setClosedEmail(null);
-                UserSecurityLog restored = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
+                restored = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
                         SecurityLogSource.SYSTEM, account, null);
                 restored.setNewValue(ContactMasking.email(email));
                 restored.setReason(REINSTATED);
-                securityLog.record(restored);
             }
         }
         account.setStatus(reopened);
@@ -788,8 +811,13 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         back.setOldValue(AccountStatus.DEACTIVATED.name());
         back.setNewValue(reopened.name());
         back.setReason(REINSTATED);
-        securityLog.record(back);
         this.updateOne(account, false);
+        // Once the account is written: the log keeps its own transaction, and would go on saying the
+        // account came back after a refused write had left it closed.
+        if (restored != null) {
+            securityLog.record(restored);
+        }
+        securityLog.record(back);
         return true;
     }
 
@@ -799,7 +827,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     /**
      * The status off-boarding closed: the one the last move to {@code DEACTIVATED} left. When the log
      * cannot tell — closed before it was kept, or by hand — a joined account is {@code ACTIVE} and one
-     * nobody has joined {@code PENDING}.
+     * nobody has joined {@code PENDING}. So is one that was {@code INVITED}: closing revoked its link, and
+     * Invited would tell HR the person has one to use.
      */
     private AccountStatus statusBeforeClosing(UserAccount account) {
         AccountStatus fallback = account.getProfileId() != null ? AccountStatus.ACTIVE : AccountStatus.PENDING;
@@ -814,6 +843,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 .flatMap(name -> java.util.Arrays.stream(AccountStatus.values())
                         .filter(status -> status.name().equals(name)).findFirst())
                 .filter(status -> status != AccountStatus.DEACTIVATED)
+                .map(status -> status == AccountStatus.INVITED ? AccountStatus.PENDING : status)
                 .orElse(fallback);
     }
 
