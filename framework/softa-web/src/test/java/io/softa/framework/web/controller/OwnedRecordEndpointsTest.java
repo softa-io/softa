@@ -16,6 +16,7 @@ import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Page;
 import io.softa.framework.orm.enums.FieldType;
+import io.softa.framework.orm.enums.LogicOperator;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
@@ -140,9 +141,13 @@ class OwnedRecordEndpointsTest {
                 List.of("line1"), null).getData();
 
         assertThat(values).containsEntry("line1", "1 Main St");
-        // Naming `active` keeps the default `active = true` off: the row is matched enabled or disabled.
-        assertThat(Filters.containsField(seen[0], ModelConstant.ACTIVE_CONTROL_FIELD)).isTrue();
-        assertThat(String.valueOf(seen[0])).contains("employeeId").contains("99");
+        // Naming `active` keeps the default `active = true` off, and the condition itself holds for every row:
+        // enabled, disabled or null. It is AND-ed with the row being this owner's.
+        assertThat(seen[0].getLogicOperator()).isEqualTo(LogicOperator.AND);
+        assertThat(seen[0].getChildren()).containsExactlyInAnyOrder(
+                new Filters().eq(ModelConstant.ID, "99").eq("employeeId", 7L),
+                Filters.or(new Filters().isSet(ModelConstant.ACTIVE_CONTROL_FIELD),
+                        new Filters().isNotSet(ModelConstant.ACTIVE_CONTROL_FIELD)));
     }
 
     @Test
