@@ -1512,17 +1512,6 @@ public class PermissionServiceImpl implements PermissionService {
     /**
      * {@inheritDoc}
      *
-     * <p>Judged by the same grant pairs the reads and writes are, and by fields, as the mask is. A
-     * sensitive set is <b>hidden</b> on a record when none of its fields is granted by a reading role that
-     * reaches the record; <b>read-only</b> when some are, but none by an editing role that reaches it. A
-     * field shared by two sets therefore keeps both sets visible when a role grants either — the form
-     * never hides a section whose values the read returns. An action is available where the caller holds
-     * it at all and a role holding it reaches the record. One query per role involved, whatever the
-     * number of records.
-     */
-    /**
-     * {@inheritDoc}
-     *
      * <p>A permission is available on a record where a role holding it reaches the record — the rows
      * {@link #holdsOn} answers yes for, judged by the same scope so a page never offers what the check
      * refuses. Permissions held by the same roles share one query, so asking about several costs no more than
@@ -1531,8 +1520,13 @@ public class PermissionServiceImpl implements PermissionService {
     @Override
     public List<RecordAccess> getRecordAccess(String model, Collection<? extends Serializable> ids,
                                               Collection<String> permissionIds) {
-        List<RecordAccess> access = getRecordAccess(model, ids);
         Set<String> asked = permissionIds == null ? Set.of() : new java.util.TreeSet<>(permissionIds);
+        // Before anything is read, and for an admin too: the limit is on the request, not on the answer.
+        if (asked.size() > MAX_PERMISSIONS_ASKED) {
+            throw new IllegalArgumentException("At most " + MAX_PERMISSIONS_ASKED
+                    + " permissions can be asked about at once; got " + asked.size() + ".");
+        }
+        List<RecordAccess> access = getRecordAccess(model, ids);
         if (asked.isEmpty() || access.isEmpty()) {
             return access;
         }
@@ -1541,10 +1535,6 @@ public class PermissionServiceImpl implements PermissionService {
         }
         PermissionInfo pi = currentPi();
         List<Serializable> idList = access.stream().map(RecordAccess::id).toList();
-        if (asked.size() > MAX_PERMISSIONS_ASKED) {
-            throw new IllegalArgumentException("At most " + MAX_PERMISSIONS_ASKED
-                    + " permissions can be asked about at once; got " + asked.size() + ".");
-        }
         Map<String, Set<Object>> reached = new java.util.HashMap<>();
         Map<List<Grant>, Set<Object>> byHolders = new java.util.HashMap<>();
         for (String permission : asked) {
@@ -1562,6 +1552,17 @@ public class PermissionServiceImpl implements PermissionService {
         }).toList();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Judged by the same grant pairs the reads and writes are, and by fields, as the mask is. A
+     * sensitive set is <b>hidden</b> on a record when none of its fields is granted by a reading role that
+     * reaches the record; <b>read-only</b> when some are, but none by an editing role that reaches it. A
+     * field shared by two sets therefore keeps both sets visible when a role grants either — the form
+     * never hides a section whose values the read returns. An action is available where the caller holds
+     * it at all and a role holding it reaches the record. One query per role involved, whatever the
+     * number of records.
+     */
     @Override
     public List<RecordAccess> getRecordAccess(String model, Collection<? extends Serializable> ids) {
         List<Serializable> idList = ids == null ? List.of() : ids.stream().distinct().collect(Collectors.toList());
@@ -2096,8 +2097,10 @@ public class PermissionServiceImpl implements PermissionService {
         }
     }
 
-    /** What the grants let {@code accessType} name by id on {@code model}: the union of each one's; null for all. */
-    /** The ids {@link #reachesAll} would answer yes for one by one, in one query where the model allows it. */
+    /**
+     * The ids {@link #reachesAll} would answer yes for one by one: one query, and for a timeline model with ids
+     * left over two more at most, however many they are.
+     */
     private Set<Object> idsWithin(String model, List<Serializable> idList, Filters scope) {
         if (scope == null) {
             return idList.stream().map(PermissionServiceImpl::normalizeId).collect(Collectors.toSet());
@@ -2106,15 +2109,18 @@ public class PermissionServiceImpl implements PermissionService {
                 .stream().map(PermissionServiceImpl::normalizeId).collect(Collectors.toCollection(java.util.HashSet::new));
         if (within.size() < idList.size() && ModelManager.existModel(model) && ModelManager.isTimelineModel(model)) {
             // A record with no slice today is reached where any of its slices is, as by id.
-            for (Serializable id : idList) {
-                if (!within.contains(normalizeId(id)) && reachedOnAnySlice(model, List.of(id), scope)) {
-                    within.add(normalizeId(id));
-                }
+            List<Serializable> outside = idList.stream().filter(id -> !within.contains(normalizeId(id))).toList();
+            Set<String> existNow = texts(unscoped(() -> modelService.getIds(model, byIds(model, outside))));
+            List<Serializable> withoutSlice =
+                    outside.stream().filter(id -> !existNow.contains(id.toString())).toList();
+            if (!withoutSlice.isEmpty()) {
+                within.addAll(reachedEver(model, withoutSlice, scope));
             }
         }
         return within;
     }
 
+    /** What the grants let {@code accessType} name by id on {@code model}: the union of each one's; null for all. */
     private Filters idScope(List<Grant> grants, String model, AccessType accessType) {
         return anyOf(grants.stream().map(g -> idCheckScope(g, model, accessType)).toList());
     }
@@ -2145,17 +2151,13 @@ public class PermissionServiceImpl implements PermissionService {
 
     /**
      * The grants holding one of {@code permissionIds}: the roles that decide a custom permission, as the roles
-     * holding a standard action decide that action. Every grant for a snapshot that predates per-role grants —
-     * one combined role, holding all or nothing. Empty when none of the caller's roles holds one: unlike a
+     * holding a standard action decide that action. A snapshot that predates per-role grants is one combined
+     * role, holding what its merged permissions hold. Empty when none of the caller's roles holds one: unlike a
      * standard action, a custom permission is always registered, and a caller reaching it without holding it
      * is not to be answered with every role's rows.
      */
     List<Grant> holdersOf(PermissionInfo pi, Collection<String> permissionIds) {
-        List<Grant> all = grantsOf(pi);
-        if (pi == null || pi.getRoleGrants() == null) {
-            return all;
-        }
-        return holdingAny(all, permissionIds == null ? Set.of() : Set.copyOf(permissionIds));
+        return holdingAny(grantsOf(pi), permissionIds == null ? Set.of() : Set.copyOf(permissionIds));
     }
 
     @Override
@@ -2241,11 +2243,15 @@ public class PermissionServiceImpl implements PermissionService {
         if (reachedNow.size() + withoutSlice.size() < ids.size() || withoutSlice.isEmpty()) {
             return false;
         }
+        return reachedEver(model, withoutSlice, scope).size() == withoutSlice.size();
+    }
+
+    /** Which of {@code ids} have a slice in {@code scope} at any date. */
+    private Set<String> reachedEver(String model, List<Serializable> ids, Filters scope) {
         FlexQuery anySlice = new FlexQuery(List.of(ModelConstant.ID),
-                Filters.and(byIds(model, withoutSlice), scope)).acrossTimelineData();
-        Set<String> reachedEver = texts(unscoped(() -> modelService.searchList(model, anySlice)).stream()
+                Filters.and(byIds(model, ids), scope)).acrossTimelineData();
+        return texts(unscoped(() -> modelService.searchList(model, anySlice)).stream()
                 .map(row -> row.get(ModelConstant.ID)).toList());
-        return reachedEver.size() == withoutSlice.size();
     }
 
     private static Set<String> texts(Collection<?> ids) {

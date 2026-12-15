@@ -9,14 +9,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.Logger;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -691,6 +696,54 @@ class RequirePermissionAspectTest {
         verify(permissionService, times(1)).holdsOn(eq("LeaveRequest"), eq(List.of(42L)), eq(CANCEL));
         verify(permissionService, never()).checkIdsAccessHeldBy(anyString(), anyCollection(), any(), any());
         assertThat(bodyRan).isTrue();
+    }
+
+    /** What the aspect logs while {@code run} runs. */
+    private static List<String> logged(Executable run) throws Throwable {
+        Logger logger = (Logger) LoggerFactory.getLogger(RequirePermissionAspect.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            run.execute();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    @Test
+    void report_aQueryTheHoldersWouldBoundDifferently_isLogged_andStillAnsweredAsBefore() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        Filters everyone = Filters.of("status", Operator.EQUAL, "Open");
+        Filters department = Filters.of("departmentId", Operator.EQUAL, 10L);
+        when(permissionService.appendScopeAccessFilters(eq("LeaveRequest"), any())).thenReturn(everyone);
+        when(permissionService.appendScopeAccessFiltersHeldBy(eq("LeaveRequest"), any(), eq(AccessType.READ),
+                eq(CANCEL))).thenReturn(department);
+        Method m = method(LeaveRequestController.class, "customList", Filters.class);
+        Object[] seenByBody = new Object[1];
+
+        List<String> warnings = logged(() -> admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.REPORT),
+                joinPoint(m, new Object[]{new Filters()}, args -> {
+                    seenByBody[0] = args[0];
+                    return List.of();
+                })));
+
+        assertThat(seenByBody[0]).isSameAs(everyone);
+        assertThat(warnings).singleElement().asString().contains("would change the rows of", "customList", "LeaveRequest");
+    }
+
+    @Test
+    void report_aQueryTheHoldersWouldBoundAlike_isNotLogged() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        when(permissionService.appendScopeAccessFilters(eq("LeaveRequest"), any()))
+                .thenReturn(Filters.of("departmentId", Operator.EQUAL, 10L));
+        when(permissionService.appendScopeAccessFiltersHeldBy(eq("LeaveRequest"), any(), eq(AccessType.READ),
+                eq(CANCEL))).thenReturn(Filters.of("departmentId", Operator.EQUAL, 10L));
+        Method m = method(LeaveRequestController.class, "customList", Filters.class);
+
+        assertThat(logged(() -> admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.REPORT),
+                joinPoint(m, new Object[]{new Filters()}, args -> List.of())))).isEmpty();
     }
 
     @Test

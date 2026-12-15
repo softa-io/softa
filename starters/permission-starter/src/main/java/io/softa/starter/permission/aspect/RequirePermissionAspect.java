@@ -67,7 +67,8 @@ import lombok.extern.slf4j.Slf4j;
  * {@code permission.custom-endpoint-scope} is {@code enforce}: a custom endpoint stands for an action of its
  * own, and the roles holding a standard action cannot say who may perform it. Otherwise, and on a request
  * the gate admitted on no permission (an endpoint every signed-in user may call), by the roles holding
- * {@code accessType}; under {@code report} a call the admitting roles would refuse is logged. See
+ * {@code accessType}; under {@code report} a call the admitting roles would refuse, or a query they would
+ * answer with another range, is logged. See
  * {@link CustomEndpointScope}.
  *
  * <p>Resolution (model inference, parameter lookup) is cached per method and
@@ -155,11 +156,19 @@ public class RequirePermissionAspect {
             if (scope.filterIndex() >= 0) {
                 Filters original = (Filters) args[scope.filterIndex()];
                 Filters base = original == null ? new Filters() : original;
-                args[scope.filterIndex()] = byAdmitting
-                        ? permissionService.appendScopeAccessFiltersHeldBy(scope.model(), base,
-                                scope.accessType(), admitting)
-                        : AccessScope.callAs(scope.accessType(),
-                                () -> permissionService.appendScopeAccessFilters(scope.model(), base));
+                if (byAdmitting) {
+                    args[scope.filterIndex()] = permissionService.appendScopeAccessFiltersHeldBy(scope.model(), base,
+                            scope.accessType(), admitting);
+                } else {
+                    boolean report = mode == CustomEndpointScope.REPORT && !admitting.isEmpty();
+                    Filters asked = report ? base.deepCopy() : null;
+                    Filters scoped = AccessScope.callAs(scope.accessType(),
+                            () -> permissionService.appendScopeAccessFilters(scope.model(), base));
+                    if (report) {
+                        reportFilters(method, scope, asked, scoped, admitting);
+                    }
+                    args[scope.filterIndex()] = scoped;
+                }
             }
         }
 
@@ -176,6 +185,22 @@ public class RequirePermissionAspect {
             return jp.proceed(args);
         } finally {
             ctx.setSkipPermissionCheck(previous);
+        }
+    }
+
+    /**
+     * A query is never refused, only answered with other rows, so what is logged is that the range would
+     * change: the conditions the admitting roles give differ from the ones applied. No rows are counted — a
+     * changed range may still hold the same ones today.
+     */
+    private void reportFilters(Method method, ResolvedScope scope, Filters asked, Filters applied,
+                               Set<String> admitting) {
+        Filters held = permissionService.appendScopeAccessFiltersHeldBy(scope.model(), asked,
+                scope.accessType(), admitting);
+        if (!String.valueOf(held).equals(String.valueOf(applied))) {
+            log.warn("Custom endpoint scope (report): would change the rows of {} — model={}, admitted on {};"
+                            + " the roles holding one of them reach another range",
+                    method.getDeclaringClass().getSimpleName() + "." + method.getName(), scope.model(), admitting);
         }
     }
 

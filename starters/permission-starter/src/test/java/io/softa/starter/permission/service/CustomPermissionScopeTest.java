@@ -7,17 +7,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.base.enums.BuiltinRole;
 import io.softa.framework.base.enums.Operator;
 import io.softa.framework.base.exception.PermissionException;
 import io.softa.framework.orm.domain.Filters;
+import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.RecordAccess;
 import io.softa.framework.orm.enums.AccessType;
+import io.softa.framework.orm.meta.MetaModel;
+import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.permission.index.EndpointIndex;
 import io.softa.starter.permission.scope.ScopeApplicabilityResolver;
@@ -36,6 +42,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -187,10 +195,21 @@ class CustomPermissionScopeTest {
     @DisplayName("a snapshot without per-role grants is one combined role, judged by its rows, not refused")
     void aSnapshotWithoutRoleGrantsIsOneRole() {
         pi.setRoleGrants(null);
-        pi.setPermissions(Set.of(VIEW));
+        pi.setPermissions(Set.of(VIEW, CANCEL));
         when(modelService.count(eq("Employee"), any(Filters.class))).thenReturn(1L);
 
         assertThatCode(() -> cancel(List.of(99L))).doesNotThrowAnyException();
+        assertThat(asUser(() -> service.holdsOn("Employee", List.of(), Set.of(CANCEL)))).isTrue();
+    }
+
+    @Test
+    @DisplayName("a snapshot without per-role grants holds only what its merged permissions name")
+    void aSnapshotWithoutRoleGrantsHoldsOnlyItsPermissions() {
+        pi.setRoleGrants(null);
+        pi.setPermissions(Set.of(VIEW));
+
+        assertThat(asUser(() -> service.holdsOn("Employee", List.of(), Set.of(CANCEL)))).isFalse();
+        assertThatThrownBy(() -> cancel(List.of(99L))).isInstanceOf(PermissionException.class);
     }
 
     // ──────────────────────────── holdsOn ────────────────────────────
@@ -269,6 +288,45 @@ class CustomPermissionScopeTest {
 
         assertThatThrownBy(() -> asUser(() -> service.getRecordAccess("Employee", List.of(5L), many)))
                 .isInstanceOf(IllegalArgumentException.class);
+        verify(modelService, never()).getIds(anyString(), any(Filters.class));
+
+        pi.setRoleCodes(Set.of(BuiltinRole.TENANT_ADMIN.getCode()));
+        assertThatThrownBy(() -> asUser(() -> service.getRecordAccess("Employee", List.of(5L), many)))
+                .as("an admin is asked to keep to it too")
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("on a timeline model, records out of range cost no query each, and a future one is judged by its slices")
+    void recordAccessOnATimelineModelAsksForAllAtOnce() {
+        // 1–10 are in the department today, 11–40 are outside it, 41–50 have no slice today; 41 will join it.
+        List<Long> page = LongStream.rangeClosed(1, 50).boxed().toList();
+        when(modelService.getIds(eq("Employee"), any(Filters.class))).thenAnswer(inv -> {
+            boolean scoped = inv.getArgument(1).toString().contains("departmentId");
+            return page.stream().filter(id -> id <= (scoped ? 10 : 40)).toList();
+        });
+        ArgumentCaptor<FlexQuery> anySlice = ArgumentCaptor.forClass(FlexQuery.class);
+        when(modelService.searchList(eq("Employee"), anySlice.capture())).thenReturn(List.of(Map.of("id", 41L)));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.existModel("Employee")).thenReturn(true);
+            models.when(() -> ModelManager.getModel("Employee")).thenReturn(mock(MetaModel.class));
+            models.when(() -> ModelManager.isTimelineModel("Employee")).thenReturn(true);
+            asUser(() -> service.getRecordAccess("Employee", page));
+            int without = mockingDetails(modelService).getInvocations().size();
+
+            List<RecordAccess> access = asUser(() -> service.getRecordAccess("Employee", page, List.of(CANCEL)));
+
+            assertThat(access.stream().filter(a -> a.permissions().contains(CANCEL)).map(RecordAccess::id))
+                    .containsExactlyElementsOf(LongStream.concat(LongStream.rangeClosed(1, 10), LongStream.of(41))
+                            .boxed().toList());
+            assertThat(mockingDetails(modelService).getInvocations().size() - without)
+                    .as("the plain answer's queries, and three for the permission")
+                    .isEqualTo(without + 3);
+        }
+        assertThat(anySlice.getValue().getFilters().toString())
+                .as("only the records without a slice today are asked about at any date")
+                .contains("41", "50").doesNotContain("40");
     }
 
     @Test

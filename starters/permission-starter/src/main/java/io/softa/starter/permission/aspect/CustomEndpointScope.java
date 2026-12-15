@@ -19,7 +19,7 @@ public enum CustomEndpointScope {
 
     /**
      * As {@link #OFF}, and a warning logged for every call the roles holding the admitting permission would
-     * not let through.
+     * not let through, and for every query whose rows they would bound differently.
      */
     REPORT,
 

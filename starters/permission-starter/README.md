@@ -609,7 +609,8 @@ rows — inferred, never declared on the annotation, so it cannot drift from the
   permission is never just viewing, whatever `accessType` the endpoint declares.
 
 `report` (the default) keeps judging by `accessType` and logs every call the admitting roles would
-refuse (`Custom endpoint scope (report): would refuse …`); `off` drops the log. Switching every annotated
+refuse (`Custom endpoint scope (report): would refuse …`), and every filtered query whose range they would
+change (`… would change the rows of …`, whether or not today's rows differ); `off` drops the log. Switching every annotated
 endpoint at once changes who may call them, so an app runs `report` until those warnings are accounted
 for, then `enforce`.
 
