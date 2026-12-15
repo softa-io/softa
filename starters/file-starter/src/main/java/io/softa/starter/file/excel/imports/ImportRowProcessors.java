@@ -1,6 +1,7 @@
 package io.softa.starter.file.excel.imports;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
@@ -11,10 +12,12 @@ import org.springframework.util.CollectionUtils;
 import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.constant.ModelConstant;
+import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.starter.file.dto.ImportFieldDTO;
 import io.softa.starter.file.dto.ImportTemplateDTO;
+import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.enums.ImportRule;
 
 /**
@@ -40,7 +43,9 @@ public class ImportRowProcessors {
     }
 
     /**
-     * The processors serving imports of the model, in the order the application declares them.
+     * The processors serving imports of the model, in the order the application declares them, except that
+     * one writing the rows itself comes last: a row another failed after it had written would be reported
+     * failed with its data already in place.
      *
      * @param modelName the model the import is mapped onto
      * @return the processors; empty for a model none serves
@@ -49,7 +54,8 @@ public class ImportRowProcessors {
         if (modelName == null || CollectionUtils.isEmpty(processors)) {
             return List.of();
         }
-        return processors.stream().filter(processor -> processor.supports(modelName)).toList();
+        return processors.stream().filter(processor -> processor.supports(modelName))
+                .sorted(Comparator.comparing(processor -> processor.writesRows(modelName))).toList();
     }
 
     /**
@@ -124,6 +130,21 @@ public class ImportRowProcessors {
     }
 
     /**
+     * Put the fixed settings onto a template about to be listed, downloaded or exported with, so it says
+     * the rule its import will run under. The template read is changed, not the one stored.
+     *
+     * @param importTemplate the template as read
+     */
+    public void applySettings(ImportTemplate importTemplate) {
+        ImportSettings settings = settingsOf(importTemplate.getModelName());
+        if (settings == null) {
+            return;
+        }
+        importTemplate.setImportRule(settings.importRule());
+        importTemplate.setUniqueConstraints(settings.uniqueConstraints());
+    }
+
+    /**
      * Hold an import a processor writes to the columns the model requires, as the ORM would on create.
      *
      * <p>The ORM refuses a create that leaves a required field empty, but a processor writing elsewhere
@@ -138,8 +159,10 @@ public class ImportRowProcessors {
      * </ul>
      *
      * <p>A field counts when the model requires it and the import has to supply it: not the id, the
-     * tenant, the audit or version fields, nor a read-only, computed or dynamic field, nor one the model
-     * gives a default. A column mapped through a relation ({@code employeeId.code}) supplies its root.
+     * tenant, the audit or version fields, nor a read-only, computed, dynamic or auto-numbered field, nor
+     * one the model gives a default. A column mapped through a relation ({@code employeeId.code}) supplies
+     * its root. The columns of a one-to-one sub-record ({@code profileId.gender}) supply it as well, but
+     * are not marked: that there must be a profile does not make every column of it mandatory.
      *
      * @param importTemplateDTO the import
      */
@@ -149,6 +172,7 @@ public class ImportRowProcessors {
             return;
         }
         List<String> required = new ArrayList<>();
+        List<String> subRecords = new ArrayList<>();
         List<String> missing = new ArrayList<>();
         List<ImportFieldDTO> importFields = Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
                 List.<ImportFieldDTO>of());
@@ -156,7 +180,7 @@ public class ImportRowProcessors {
             if (!mustBeSupplied(field)) {
                 continue;
             }
-            required.add(field.getFieldName());
+            (field.getFieldType() == FieldType.ONE_TO_ONE ? subRecords : required).add(field.getFieldName());
             if (importFields.stream().noneMatch(column -> field.getFieldName().equals(rootOf(column)))) {
                 missing.add(field.getLabel());
             }
@@ -166,7 +190,7 @@ public class ImportRowProcessors {
                     "The import needs a column for each required field: {0}.", String.join(", ", missing));
         }
         for (ImportFieldDTO column : importFields) {
-            if (required.contains(rootOf(column))) {
+            if (required.contains(rootOf(column)) || subRecords.contains(column.getFieldName())) {
                 column.setRequired(true);
             }
         }
@@ -187,6 +211,7 @@ public class ImportRowProcessors {
                 && !field.isReadonly()
                 && !field.isComputed()
                 && !field.isDynamic()
+                && !field.isAutoSequence()
                 && field.getDefaultValueObject() == null
                 && !ModelConstant.RESERVED_KEYWORD.contains(field.getFieldName());
     }

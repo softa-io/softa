@@ -4,13 +4,23 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import io.softa.framework.base.exception.IllegalArgumentException;
+import io.softa.framework.orm.enums.FieldType;
+import io.softa.framework.orm.meta.MetaField;
+import io.softa.framework.orm.meta.ModelManager;
+import io.softa.starter.file.dto.ImportFieldDTO;
 import io.softa.starter.file.dto.ImportTemplateDTO;
+import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.enums.ImportRule;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 /**
  * What the application's processors say about one model's import: the settings the import dialog is
@@ -107,5 +117,108 @@ class ImportRowProcessorsTest {
                 serving("ClockImport", null, true)));
 
         assertThatThrownBy(() -> processors.writesRows("ClockImport")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theOneThatWritesRunsLast() {
+        ImportRowProcessor writer = serving("ClockImport", null, true);
+        ImportRowProcessor first = serving("ClockImport", null, false);
+        ImportRowProcessor second = serving("ClockImport", null, false);
+
+        assertThat(new ImportRowProcessors(List.of(first, writer, second)).of("ClockImport"))
+                .containsExactly(first, second, writer);
+    }
+
+    @Test
+    void aTemplateSaysTheRuleItsImportRunsUnder() {
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(
+                serving("ClockImport", new ImportSettings(ImportRule.ONLY_CREATE, List.of()), true)));
+        ImportTemplate clock = template("ClockImport");
+        ImportTemplate other = template("Department");
+
+        processors.applySettings(clock);
+        processors.applySettings(other);
+
+        assertThat(clock.getImportRule()).isEqualTo(ImportRule.ONLY_CREATE);
+        assertThat(clock.getUniqueConstraints()).isEmpty();
+        assertThat(other.getImportRule()).isEqualTo(ImportRule.CREATE_OR_UPDATE);
+        assertThat(other.getUniqueConstraints()).containsExactly("code");
+    }
+
+    private static ImportTemplate template(String model) {
+        ImportTemplate template = new ImportTemplate();
+        template.setModelName(model);
+        template.setImportRule(ImportRule.CREATE_OR_UPDATE);
+        template.setUniqueConstraints(List.of("code"));
+        return template;
+    }
+
+    private static MetaField required(String name, FieldType type) {
+        MetaField field = mock(MetaField.class);
+        when(field.getFieldName()).thenReturn(name);
+        when(field.getLabel()).thenReturn(name);
+        when(field.getFieldType()).thenReturn(type);
+        when(field.isRequired()).thenReturn(true);
+        return field;
+    }
+
+    private static ImportFieldDTO column(String name) {
+        ImportFieldDTO column = new ImportFieldDTO();
+        column.setFieldName(name);
+        return column;
+    }
+
+    @Test
+    void aNumberTheSystemGivesIsNotAskedOfTheFile() {
+        MetaField code = required("code", FieldType.STRING);
+        when(code.isAutoSequence()).thenReturn(true);
+        MetaField reason = required("reason", FieldType.STRING);
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        ImportFieldDTO reasonColumn = column("reason");
+        ImportFieldDTO codeColumn = column("code");
+        dto.setImportFields(List.of(reasonColumn, codeColumn));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(code, reason));
+            ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport", null, true)));
+            processors.holdToRequiredColumns(dto);
+            assertThat(reasonColumn.getRequired()).isTrue();
+            assertThat(codeColumn.getRequired()).isNotEqualTo(Boolean.TRUE);
+
+            dto.setImportFields(List.of(reasonColumn));
+            assertThatCode(() -> processors.holdToRequiredColumns(dto)).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    void aRequiredSubRecordDoesNotMakeEachOfItsColumnsRequired() {
+        MetaField profile = required("profileId", FieldType.ONE_TO_ONE);
+        MetaField employee = required("employeeId", FieldType.MANY_TO_ONE);
+        ImportFieldDTO pass = column("profileId.passType.name");
+        ImportFieldDTO gender = column("profileId.gender");
+        ImportFieldDTO code = column("employeeId.code");
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        dto.setImportFields(List.of(pass, gender, code));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(profile, employee));
+            ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport", null, true)));
+            processors.holdToRequiredColumns(dto);
+            assertThat(code.getRequired()).isTrue();
+            assertThat(pass.getRequired()).isNotEqualTo(Boolean.TRUE);
+            assertThat(gender.getRequired()).isNotEqualTo(Boolean.TRUE);
+
+            // A column naming the profile itself is the field the model requires.
+            ImportFieldDTO whole = column("profileId");
+            dto.setImportFields(List.of(whole, code));
+            processors.holdToRequiredColumns(dto);
+            assertThat(whole.getRequired()).isTrue();
+
+            // Still a file has to say something of the profile.
+            dto.setImportFields(List.of(code));
+            assertThatThrownBy(() -> processors.holdToRequiredColumns(dto)).hasMessageContaining("profileId");
+        }
     }
 }

@@ -19,7 +19,8 @@ import java.util.Map;
  *
  * <p>Same contract on the rows as {@link CustomImportHandler}: change values in place and fail a row by
  * putting {@link io.softa.framework.orm.constant.FileConstant#FAILED_REASON} on it; never add, remove,
- * reorder or replace row objects. A thrown exception fails the whole import.
+ * reorder or replace row objects. A thrown exception fails the whole import; what a processor had already
+ * committed by then stays, so one that writes answers for its own transactions.
  */
 public interface ImportRowProcessor {
 
@@ -50,7 +51,12 @@ public interface ImportRowProcessor {
      * the processor writes them wherever they belong, and the pipeline writes nothing, runs no custom
      * handler's after-pass and does not look the rows up in the model's table. Every row is then judged
      * as one that creates, whatever the import rule: a blank required cell fails its row, and a file
-     * leaving a required column out is refused.
+     * leaving a required column out is refused. A field the model gives a default is not filled in by the
+     * pipeline: the processor finds it blank and supplies the value.
+     *
+     * <p>Such a processor runs after any other serving the model. A row naming a row of the file that has
+     * failed by then is failed before it runs. A row the processor fails itself is its own to follow up:
+     * {@link InFileReferences#targetOf} tells which row another names.
      *
      * @param modelName a model this processor supports
      * @return true when the processor does the writing

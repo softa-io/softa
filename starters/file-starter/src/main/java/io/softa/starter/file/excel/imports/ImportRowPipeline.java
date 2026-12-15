@@ -64,10 +64,11 @@ public class ImportRowPipeline {
     public void importData(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO) {
         prepare(importTemplateDTO);
         processRows(importTemplateDTO, importDataDTO, ImportMode.IMPORT);
-        if (importRowProcessors.writesRows(importTemplateDTO.getModelName())) {
-            return;
-        }
-        CreateOrUpdateResult written = importPersistenceService.persist(importTemplateDTO, importDataDTO);
+        // Nothing to write, and so no after-pass, when a processor did the writing. Not an early return: what
+        // else follows the write — marks on the rows carried to the result file — is owed to those rows too.
+        boolean processorWrote = importRowProcessors.writesRows(importTemplateDTO.getModelName());
+        CreateOrUpdateResult written = processorWrote ? CreateOrUpdateResult.empty()
+                : importPersistenceService.persist(importTemplateDTO, importDataDTO);
         runAfterPersistence(importTemplateDTO.getCustomHandler(), written, importDataDTO.getEnv());
     }
 
@@ -189,12 +190,13 @@ public class ImportRowPipeline {
         // duplicate is not looked up; before the custom handler, which never sees the transient note.
         requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, processorWrites);
         executeCustomHandler(importTemplateDTO.getCustomHandler(), importTemplateDTO.getModelName(), importDataDTO, mode);
-        // After the custom handler, so a processor that writes is the last to judge a row: a row
-        // failed after it had written would be reported failed with its data already in place.
-        executeRowProcessors(importTemplateDTO.getModelName(), importDataDTO, mode);
-        // Last, so a row a check above has refused takes the rows naming it down with it — in the
-        // preview too, where nothing is written but the reader is owed the same answer.
-        InFileReferences.settle(importDataDTO.getInFileReferences(), skipException);
+        // After the custom handler, so a processor that writes is the last to judge a row.
+        executeRowProcessors(importTemplateDTO.getModelName(), importDataDTO, mode, skipException);
+        if (!processorWrites) {
+            // Last, so a row a check above has refused takes the rows naming it down with it — in the
+            // preview too, where nothing is written but the reader is owed the same answer.
+            InFileReferences.settle(importDataDTO.getInFileReferences(), skipException);
+        }
         importFailureCollector.collect(importDataDTO);
     }
 
@@ -226,11 +228,19 @@ public class ImportRowPipeline {
     }
 
     /**
-     * Run every processor serving the model, in declaration order, under the same contract as a custom
+     * Run every processor serving the model, the one that writes last, under the same contract as a custom
      * handler: rows changed in place, failed by their Failed Reason, never added, removed or replaced.
+     *
+     * <p>The rows naming a failed row of the file are failed before the one that writes runs, not after:
+     * failed once it had written, they would be reported failed with their data already in place, and
+     * imported again.
      */
-    private void executeRowProcessors(String modelName, ImportDataDTO importDataDTO, ImportMode mode) {
+    private void executeRowProcessors(String modelName, ImportDataDTO importDataDTO, ImportMode mode,
+                                      boolean skipException) {
         for (ImportRowProcessor processor : importRowProcessors.of(modelName)) {
+            if (processor.writesRows(modelName)) {
+                InFileReferences.settle(importDataDTO.getInFileReferences(), skipException);
+            }
             List<Map<String, Object>> rows = importDataDTO.getRows();
             int originalSize = rows.size();
             List<Integer> rowIdentitySnapshot = rows.stream().map(System::identityHashCode).toList();

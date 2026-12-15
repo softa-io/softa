@@ -128,6 +128,8 @@ public class ImportServiceImpl implements ImportService {
                 .orElseThrow(() -> new IllegalArgumentException("Import template not found by ID: {0}", templateId));
         validateImportTemplate(importTemplate);
         checkImportAccess(importTemplate.getModelName());
+        // The rule its import will run under: the sheet's dropdowns depend on it.
+        importRowProcessors.applySettings(importTemplate);
         // Construct the importTemplateDTO object
         ImportTemplateDTO importTemplateDTO = this.getImportTemplateDTO(importTemplate, null);
         // The blank form of the workbook an export for re-import fills in: same sheets, no rows.

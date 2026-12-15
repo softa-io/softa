@@ -448,9 +448,10 @@ public class LeaveImportProcessor implements ImportRowProcessor {
 ```
 
 - **Order.** Processors run after the field conversion, the relation lookups, the in-file duplicate pass and
-  the custom handler, in declaration order, before failures are collected. The row contract is the custom
-  handler's: change values in place, fail a row by its Failed Reason, never add, remove, reorder or replace
-  rows. A thrown exception fails the whole import.
+  the custom handler, in declaration order — one that writes the rows itself last — before failures are
+  collected. The row contract is the custom handler's: change values in place, fail a row by its Failed
+  Reason, never add, remove, reorder or replace rows. A thrown exception fails the whole import; what a processor had already committed stays, so one
+  that writes answers for its own transactions.
 - **Fixed settings.** `settingsFor` returns the import rule and unique key every import of the model runs
   under. They replace what the template or the wizard says — on the import, on its history row, and in the
   in-file duplicate pass — so a file mapped by hand cannot be matched differently. `null` leaves them to the
@@ -463,7 +464,11 @@ public class LeaveImportProcessor implements ImportRowProcessor {
   judged as one that creates, and held to the model's required fields as the ORM write would have held it:
   a file leaving out a column the model requires is refused as a whole before any row is processed, and
   every such column is checked as required whatever the template or the wizard marks — so a blank cell
-  fails its row whatever the rule, even under `ignoreEmpty`.
+  fails its row whatever the rule, even under `ignoreEmpty`. An auto-numbered field or one with a default
+  is not asked of the file, nor is every column of a required one-to-one sub-record; the pipeline fills in
+  no default, so the processor supplies it. A row naming a row of the file that failed is failed before the
+  processor runs; the rows naming one it fails itself are its own to fail
+  (`InFileReferences.targetOf` tells which row of the file another names).
 - **One answer per model.** Two processors fixing different settings for one model, or both writing its
   rows, are refused as a misconfiguration.
 - A model no processor supports imports exactly as before.

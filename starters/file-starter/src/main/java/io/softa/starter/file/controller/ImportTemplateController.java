@@ -185,6 +185,8 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
         }
         FlexQuery flexQuery = new FlexQuery(filters).expandSubQuery(ImportTemplate::getImportFields);
         List<ImportTemplate> templates = inDisplayOrder(service.searchList(flexQuery));
+        // First the rule the import will run under: which columns the caller may write depends on it.
+        templates.forEach(importRowProcessors::applySettings);
         templates.forEach(this::withoutUnwritableFields);
         return ApiResponse.success(templates);
     }

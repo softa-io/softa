@@ -35,6 +35,7 @@ import io.softa.starter.file.entity.ExportHistory;
 import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.enums.ImportRule;
 import io.softa.starter.file.excel.export.ExcelSheetData;
+import io.softa.starter.file.excel.imports.ImportRowProcessors;
 import io.softa.starter.file.excel.imports.ImportTemplateWorkbook;
 import io.softa.starter.file.service.ImportService;
 import io.softa.starter.file.service.ImportTemplateService;
@@ -98,6 +99,10 @@ public class ImportTemplateExport {
     @Autowired
     private ExcelUploadService excelUploadService;
 
+    /** Empty until wired, so an export built by hand runs as one with no processors. */
+    @Autowired(required = false)
+    private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
+
     /**
      * The import templates of {@code modelName} a file for re-import can be exported with by the caller,
      * in display order. Only the model's own: a child model's template would need the rows of the page's
@@ -119,6 +124,7 @@ public class ImportTemplateExport {
         Map<String, Set<String>> hidden = permissionService.getHiddenSensitiveFields();
         List<ExportableImportTemplate> exportable = new ArrayList<>();
         for (ImportTemplate template : templates) {
+            importRowProcessors.applySettings(template);
             Sheet sheet = Sheet.of(template, importService.getImportTemplateDTO(template, null), hidden);
             if (sheet.refusal() == null) {
                 exportable.add(sheet.describe(template));
@@ -153,6 +159,8 @@ public class ImportTemplateExport {
             throw new IllegalArgumentException("Import template {0} is a template of {1}, not of {2}.",
                     template.getName(), template.getModelName(), modelName);
         }
+        // The rule and key its import will run under, which say whether a row can be matched back.
+        importRowProcessors.applySettings(template);
         Sheet sheet = Sheet.of(template, importService.getImportTemplateDTO(template, null),
                 permissionService.getHiddenSensitiveFields());
         if (sheet.refusal() != null) {

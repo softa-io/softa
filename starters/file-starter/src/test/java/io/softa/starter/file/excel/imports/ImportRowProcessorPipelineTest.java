@@ -25,6 +25,7 @@ import io.softa.starter.file.enums.ImportRule;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -269,6 +270,90 @@ class ImportRowProcessorPipelineTest {
         assertThat(wizard.getImportRule()).isEqualTo(ImportRule.ONLY_UPDATE);
         assertThat(wizard.getUniqueConstraints()).containsExactly("name");
         verify(wired.persistence).persist(any(), any());
+    }
+
+    /** Writes every row handed to it unfailed, except those coded REFUSED, which it fails. */
+    private static ImportRowProcessor writerInto(List<String> written) {
+        return new ImportRowProcessor() {
+            @Override
+            public boolean supports(String modelName) {
+                return MODEL.equals(modelName);
+            }
+
+            @Override
+            public boolean writesRows(String modelName) {
+                return true;
+            }
+
+            @Override
+            public void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env,
+                                boolean validateOnly) {
+                for (Map<String, Object> row : rows) {
+                    if ("REFUSED".equals(row.get("code"))) {
+                        row.put(FileConstant.FAILED_REASON, "Refused by the writer");
+                    } else if (!row.containsKey(FileConstant.FAILED_REASON)) {
+                        written.add(String.valueOf(row.get("code")));
+                    }
+                }
+            }
+        };
+    }
+
+    /** The second row of the file names the first. */
+    private static void secondRowNamesTheFirst(Wired wired, ImportDataDTO data) {
+        RelationLookupResolver lookups = mock(RelationLookupResolver.class);
+        when(lookups.detectLookupGroups(any(), any())).thenReturn(List.of(new RelationLookupResolver.LookupGroup(
+                "parentId", MODEL, List.of("code"), List.of("parentId.code"), true, false, false, null)));
+        Object first = data.getRows().getFirst().get("code");
+        when(lookups.resolveRows(any(), any(), any(), any(), anyBoolean())).thenReturn(new ArrayList<>(List.of(
+                new InFileReferences.Reference(data.getRows().get(1), "parentId", "Parent", List.of("code"),
+                        List.of(first), data.getRows().getFirst()))));
+        ReflectionTestUtils.setField(wired.pipeline, "relationLookupResolver", lookups);
+    }
+
+    @Test
+    void aRowNamingAFailedRowIsFailedBeforeTheProcessorWritesIt() {
+        // BAD is failed by a processor that only checks, declared after the one that writes.
+        List<String> written = new ArrayList<>();
+        Wired wired = wire(writerInto(written), new RecordingProcessor());
+        ImportDataDTO data = data("BAD", "CHILD", "A1");
+        secondRowNamesTheFirst(wired, data);
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data);
+        }
+
+        assertThat(written).containsExactly("A1");
+        assertThat(data.getFailedRows()).extracting(row -> row.get(FileConstant.FAILED_REASON)).containsExactly(
+                "Refused by the processor", "Parent BAD is a row of this file that was not imported.");
+    }
+
+    @Test
+    void aRowAlreadyWrittenIsNotFailedForNamingOneTheWriterRefused() {
+        List<String> written = new ArrayList<>();
+        Wired wired = wire(writerInto(written));
+        ImportDataDTO data = data("REFUSED", "CHILD");
+        secondRowNamesTheFirst(wired, data);
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data);
+        }
+
+        assertThat(written).containsExactly("CHILD");
+        assertThat(data.getRows()).extracting(row -> row.get("code")).containsExactly("CHILD");
+        assertThat(data.getFailedRows()).hasSize(1);
+    }
+
+    @Test
+    void aRowNamingAFailedRowStillFailsWhenThePipelineWrites() {
+        Wired wired = wire(new RecordingProcessor());
+        ImportDataDTO data = data("BAD", "CHILD");
+        secondRowNamesTheFirst(wired, data);
+
+        wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data);
+
+        assertThat(data.getRows()).isEmpty();
+        assertThat(data.getFailedRows()).hasSize(2);
     }
 
     // ----------------------------------------------------------------------------------------------
