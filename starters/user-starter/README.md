@@ -386,6 +386,10 @@ only the next step accepts. Every step acts on that one account, in the tenant s
   `verifyOld` first, and the tenants are named only then), `Unavailable` (the current mobile is in a
   country no SMS route serves, so it cannot take that code). `confirm` with `sync: true` and the old
   value unverified is refused with `SYNC_NEEDS_VERIFICATION`, the code for the new value unspent.
+  The ticket keeps a digest of the value the change set out from, and every later step refuses it
+  with `TICKET_EXPIRED` once the account holds another — HR's Reset User in between, say. Without
+  that, the old value verified at the start would vouch for a number put on the account afterwards,
+  and the joined accounts that number opens elsewhere, someone else's, would follow untold.
   A consultant's accounts are one identity: changing the mobile or the email of one changes the
   consultant profile and every other consultant account of theirs, asked or not (*Consultants*);
   `sync` then only decides whether their accounts as an employee elsewhere follow.

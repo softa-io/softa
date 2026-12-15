@@ -110,14 +110,17 @@ public class MyCredentialServiceImpl implements MyCredentialService {
      * lifetime it had, rather than starting a new one.
      *
      * @param contact     the mobile or the email being changed; null on a password ticket
+     * @param oldDigest   the digest of the value the change set out from — the one {@code oldVerified}
+     *                    vouches for; null when the account had none, and on a password ticket
      * @param newValue    the value named, from the confirm step on
      * @param oldVerified whether the OLD value was verified with a code in this change — what allows
      *                    carrying the change to other tenants, and what spares the notice to the old value
      */
-    record Ticket(Step step, Contact contact, Long accountId, String newValue, boolean oldVerified, long expiresAt) {
+    record Ticket(Step step, Contact contact, Long accountId, String oldDigest, String newValue, boolean oldVerified,
+                  long expiresAt) {
 
         Ticket withOldVerified() {
-            return new Ticket(step, contact, accountId, newValue, true, expiresAt);
+            return new Ticket(step, contact, accountId, oldDigest, newValue, true, expiresAt);
         }
     }
 
@@ -276,7 +279,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         UserAccount account = this.currentAccount();
         this.requirePasswordAllowed(account);
         codeGuard.verify(this.requireCurrent(account, contact), code);
-        return this.issue(new Ticket(Step.CHANGE_PASSWORD, null, account.getId(), null, false, expiry()));
+        return this.issue(new Ticket(Step.CHANGE_PASSWORD, null, account.getId(), null, null, false, expiry()));
     }
 
     private void changePasswordAsSelf(String ticket, String newPassword) {
@@ -318,7 +321,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         } else {
             throw new BusinessException("Verify with a code or with your password.");
         }
-        return this.issue(new Ticket(Step.NAME_NEW, contact, account.getId(), null, byCode, expiry()));
+        return this.issue(new Ticket(Step.NAME_NEW, contact, account.getId(), digestOf(current), null, byCode,
+                expiry()));
     }
 
     private NewValueCheck checkNewAsSelf(Contact contact, String ticket, String newValue) {
@@ -352,7 +356,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         }
         this.refuseUnusable(contact, account, value);
         this.sendCode(contact, value, account);
-        String next = this.issue(new Ticket(Step.CONFIRM_NEW, contact, account.getId(), value, oldVerified, expiry()));
+        String next = this.issue(new Ticket(Step.CONFIRM_NEW, contact, account.getId(), digestOf(current), value,
+                oldVerified, expiry()));
         List<UserAccount> elsewhere = current == null ? List.of() : accountService.listJoinedElsewhere(account, current);
         String sync = elsewhere.isEmpty() ? SYNC_NONE
                 : oldVerified ? SYNC_READY
@@ -686,6 +691,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         if (left > 0) {
             cacheService.save(ticketKey(token), String.join("|", ticket.step().name(),
                     ticket.contact() == null ? "" : ticket.contact().name(), ticket.accountId().toString(),
+                    StringUtils.defaultString(ticket.oldDigest()),
                     // An address may hold any character, the separator included.
                     ticket.newValue() == null ? "" : Base64.getUrlEncoder().withoutPadding()
                             .encodeToString(ticket.newValue().getBytes(StandardCharsets.UTF_8)),
@@ -737,7 +743,23 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             }
             throw ticketExpired();
         }
+        // The value the change set out from must still be the account's. HR can replace it in the
+        // middle (Reset User takes the mobile and the email from the employee record): the old value
+        // verified at the start would then vouch for a value nobody here has proven, and the
+        // other tenants found by it — another person's accounts — would follow the change unasked
+        // and untold. A step that takes the ticket spends it; the change starts again from the value
+        // the account has now.
+        if (contact != null && !Objects.equals(ticket.oldDigest(), digestOf(current(account, contact)))) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.TICKET_EXPIRED, contact == Contact.MOBILE
+                    ? "Your login mobile has changed since you started. Please start again."
+                    : "Your login email has changed since you started. Please start again.");
+        }
         return ticket;
+    }
+
+    /** A value as a ticket keeps it: hashed, so that the cache holds no address. Null for none. */
+    private static String digestOf(String value) {
+        return value == null ? null : HashUtils.sha256Hex(value);
     }
 
     private static BusinessException ticketExpired() {
@@ -752,14 +774,14 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         String[] parts = value.split("\\|", -1);
         // A ticket issued before the change of format — by an earlier release, minutes ago — is
         // simply expired: its holder starts the step again.
-        if (parts.length != 6) {
+        if (parts.length != 7) {
             return null;
         }
         try {
             return new Ticket(Step.valueOf(parts[0]), parts[1].isEmpty() ? null : Contact.valueOf(parts[1]),
-                    Long.valueOf(parts[2]),
-                    parts[3].isEmpty() ? null : new String(Base64.getUrlDecoder().decode(parts[3]), StandardCharsets.UTF_8),
-                    "1".equals(parts[4]), Long.parseLong(parts[5]));
+                    Long.valueOf(parts[2]), parts[3].isEmpty() ? null : parts[3],
+                    parts[4].isEmpty() ? null : new String(Base64.getUrlDecoder().decode(parts[4]), StandardCharsets.UTF_8),
+                    "1".equals(parts[5]), Long.parseLong(parts[6]));
         } catch (IllegalArgumentException e) {
             return null;
         }

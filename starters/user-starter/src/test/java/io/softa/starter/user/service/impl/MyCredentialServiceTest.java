@@ -440,6 +440,27 @@ class MyCredentialServiceTest {
     }
 
     @Test
+    void aValueReplacedAfterItWasProven_voidsTheTicket_atEveryLaterStep() {
+        // HR's Reset User puts the record's mobile on the account between two steps.
+        String toName = proved(Contact.MOBILE, "code");
+        account.setMobile("+6590000001");
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, toName, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED))
+                .hasMessageContaining("changed since you started");
+
+        account.setMobile(MOBILE);
+        NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
+        account.setMobile("+6590000001");
+        // No code goes to a number this change did not set out from.
+        assertThatThrownBy(() -> signedIn(() -> service.sendOldCode(Contact.MOBILE, check.ticket())))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThatThrownBy(() -> signedIn(() -> service.verifyOld(Contact.MOBILE, check.ticket(), "111111")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThat(codes()).extracting(Sent::to).doesNotContain("+6590000001");
+        verify(codeGuard, never()).verify(eq("+6590000001"), anyString());
+    }
+
+    @Test
     void aTicketPutBackAfterAFailedStep_keepsTheLifetimeItHadLeft() {
         String ticket = proved(Contact.MOBILE, "code");
         String key = cache.keySet().stream().filter(k -> k.startsWith("me:ticket:")).findFirst().orElseThrow();
@@ -851,6 +872,41 @@ class MyCredentialServiceTest {
         assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, 200L).getNewValue()).isEqualTo("+65 987****432");
         // The old number took a code: no notice anywhere.
         assertThat(notices()).isEmpty();
+    }
+
+    @Test
+    void aNumberResetOntoTheAccountMidway_carriesNothing_toTheOtherTenantsThatHoldIt() {
+        // HR changes their own number, the old one proven with a code. Before confirming they put
+        // someone else's number on their record and Reset User their own account, sign in again,
+        // and confirm with the box ticked: that person's accounts elsewhere must not follow.
+        NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
+        String victims = "+6590000001";
+        UserAccount victim = elsewhere(200L, GLOBEX);
+        victim.setMobile(victims);
+        account.setMobile(victims);
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+
+        assertThat(victim.getMobile()).isEqualTo(victims);
+        assertThat(account.getMobile()).isEqualTo(victims);
+        verify(accountService, never()).changeMobile(anyLong(), anyString());
+        // Spent: the same ticket does not work once the number is put back either.
+        account.setMobile(MOBILE);
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED))
+                .hasMessage("This step has expired. Please start again.");
+    }
+
+    @Test
+    void anAccountThatHadNoMobile_cannotConfirmOnceOneWasPutOnIt() {
+        account.setMobile(null);
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE));
+        account.setMobile(MOBILE);
+
+        assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        verify(accountService, never()).changeMobile(anyLong(), anyString());
     }
 
     @Test
