@@ -31,6 +31,8 @@ import io.softa.framework.orm.annotation.DataMask;
 import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.entity.ImportTemplateField;
 import io.softa.starter.file.excel.imports.ImportFieldAccess;
+import io.softa.starter.file.excel.imports.ImportRowProcessors;
+import io.softa.starter.file.excel.imports.ImportSettings;
 import io.softa.starter.file.support.ImportTemplateCountryScope;
 import io.softa.starter.file.support.ImportTemplateDisplayOrder;
 import io.softa.starter.file.support.TemplateScope;
@@ -55,6 +57,10 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
 
     @Autowired
     private ImportFieldAccess importFieldAccess;
+
+    /** Empty until wired, so a controller built by hand answers as one with no processors. */
+    @Autowired(required = false)
+    private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
 
     /**
      * Typed shadow of the generic {@code /ImportTemplate/searchPage}, narrowed to the caller's
@@ -136,6 +142,24 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
     /** The caller's filters AND the country scope; the filters alone when there is nothing to narrow by. */
     Filters withCountryScope(Filters filters) {
         return ImportTemplateCountryScope.withCountryScope(filters);
+    }
+
+    /**
+     * The import rule and unique key every import of the model runs under, when an import row processor
+     * fixes them; null when the template or the import wizard decides.
+     *
+     * <p>For the import dialog: a fixed rule and key are shown as set by the import instead of offered as
+     * choices, so a file mapped by hand cannot be matched differently from one imported by template. The
+     * answer is configuration, read by whoever may open the dialog, like the template list.
+     *
+     * @param modelName model name
+     * @return the fixed settings, or null
+     */
+    @Operation(summary = "getImportSettings", description = "The import rule and unique key an import row "
+            + "processor fixes for the model's imports; null when they are left to the template or the wizard.")
+    @PostMapping(value = "/getImportSettings")
+    public ApiResponse<ImportSettings> getImportSettings(@RequestParam String modelName) {
+        return ApiResponse.success(importRowProcessors.settingsOf(modelName));
     }
 
     /**

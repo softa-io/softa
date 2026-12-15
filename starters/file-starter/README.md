@@ -411,6 +411,63 @@ Contract:
 The two-arg `handleImportData(rows, env)` overload is `@Deprecated(forRemoval = true)` and delegates
 with `false`. It exists so an existing implementation still compiles; the pipeline never calls it.
 
+### 4.1 Import Row Processor — every import of a model
+
+`CustomImportHandler` runs only when a template or a wizard names it, so a dynamic import whose wizard
+names none writes its rows as read. For a model whose rows must not be written without its own checks,
+register an `ImportRowProcessor`: every import of the model passes through it — by template, dynamic,
+synchronous or asynchronous, real or validation-only — without being named anywhere. It is the import
+counterpart of `ExportRowProcessor`.
+
+```java
+@Component
+public class LeaveImportProcessor implements ImportRowProcessor {
+    @Override
+    public boolean supports(String modelName) {
+        return "LeaveRequestImport".equals(modelName);
+    }
+
+    // Optional: the rule and key every import of the model runs under, over the template's or wizard's.
+    @Override
+    public ImportSettings settingsFor(String modelName) {
+        return new ImportSettings(ImportRule.ONLY_CREATE, List.of());
+    }
+
+    // Optional: the processor writes the data itself; the pipeline writes nothing into the model.
+    @Override
+    public boolean writesRows(String modelName) {
+        return true;
+    }
+
+    @Override
+    public void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env,
+                        boolean validateOnly) {
+        // check each row; fail it with FileConstant.FAILED_REASON; write it unless validateOnly
+    }
+}
+```
+
+- **Order.** Processors run after the field conversion, the relation lookups, the in-file duplicate pass and
+  the custom handler, in declaration order, before failures are collected. The row contract is the custom
+  handler's: change values in place, fail a row by its Failed Reason, never add, remove, reorder or replace
+  rows. A thrown exception fails the whole import.
+- **Fixed settings.** `settingsFor` returns the import rule and unique key every import of the model runs
+  under. They replace what the template or the wizard says — on the import, on its history row, and in the
+  in-file duplicate pass — so a file mapped by hand cannot be matched differently. `null` leaves them to the
+  template or the wizard. `POST /ImportTemplate/getImportSettings?modelName=` returns them (or `null`) for
+  the import dialog to show as set by the import; like `listByModel` it does not map to a standard action,
+  so an application with endpoint permissions lists it among the endpoints any signed-in user may call.
+- **Writing elsewhere.** With `writesRows` true the model only says which columns a file may carry: the
+  rows the processor leaves unfailed are what the import counts as imported, and the pipeline does not
+  persist them, run a custom handler's after-pass, or look them up in the model's table. Every row is then
+  judged as one that creates, and held to the model's required fields as the ORM write would have held it:
+  a file leaving out a column the model requires is refused as a whole before any row is processed, and
+  every such column is checked as required whatever the template or the wizard marks — so a blank cell
+  fails its row whatever the rule, even under `ignoreEmpty`.
+- **One answer per model.** Two processors fixing different settings for one model, or both writing its
+  rows, are refused as a misconfiguration.
+- A model no processor supports imports exactly as before.
+
 ### 5. Import vs validate-only — one pipeline, two modes
 
 `/import/validateImport` is a dry run: same checks, nothing written. Both entry points funnel through

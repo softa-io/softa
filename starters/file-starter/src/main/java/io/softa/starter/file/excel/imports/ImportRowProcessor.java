@@ -1,0 +1,72 @@
+package io.softa.starter.file.excel.imports;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A rule every import of a model goes through, whichever way the file arrives — by template, mapped by
+ * hand in a dynamic import, synchronously or not, for real or as a validation run.
+ *
+ * <p>{@link CustomImportHandler} is named by a template or by an import wizard and runs only when one
+ * names it. A dynamic import whose wizard names no handler runs none, and its rows are written as read.
+ * For a model whose rows must never be written without its own checks, that is a way round them; this
+ * hook closes it, the way {@code ExportRowProcessor} does for exports.
+ *
+ * <p>A processor may also take the write over. Some imports describe something other than a row of the
+ * model they are mapped onto — a leave already approved elsewhere, to be filed, booked and approved
+ * through the leave service rather than inserted. The model then only says which columns a file may
+ * carry, and the processor writes where the data belongs: see {@link #writesRows}.
+ *
+ * <p>Same contract on the rows as {@link CustomImportHandler}: change values in place and fail a row by
+ * putting {@link io.softa.framework.orm.constant.FileConstant#FAILED_REASON} on it; never add, remove,
+ * reorder or replace row objects. A thrown exception fails the whole import.
+ */
+public interface ImportRowProcessor {
+
+    /**
+     * Whether this processor serves imports of {@code modelName}.
+     *
+     * @param modelName the model the import is mapped onto
+     * @return true when every import of the model must pass through this processor
+     */
+    boolean supports(String modelName);
+
+    /**
+     * The import rule and unique key every import of the model runs under, whatever its template or
+     * wizard says; null to leave them to the template or the wizard.
+     *
+     * @param modelName a model this processor supports
+     * @return the fixed settings, or null
+     */
+    default ImportSettings settingsFor(String modelName) {
+        return null;
+    }
+
+    /**
+     * Whether this processor writes the model's import itself, so the pipeline does not write the rows
+     * into the model.
+     *
+     * <p>When true, the rows reaching {@link #process} unfailed are what the import counts as imported:
+     * the processor writes them wherever they belong, and the pipeline writes nothing, runs no custom
+     * handler's after-pass and does not look the rows up in the model's table. Every row is then judged
+     * as one that creates, whatever the import rule: a blank required cell fails its row, and a file
+     * leaving a required column out is refused.
+     *
+     * @param modelName a model this processor supports
+     * @return true when the processor does the writing
+     */
+    default boolean writesRows(String modelName) {
+        return false;
+    }
+
+    /**
+     * Process the rows of one import, after their values are converted, their relations looked up and
+     * their duplicates within the file failed.
+     *
+     * @param modelName    the model the import is mapped onto
+     * @param rows         the rows, in file order; the ones already failed carry their reason
+     * @param env          the import's environment variables; may be null
+     * @param validateOnly true for a validation run: check, but write nothing and start nothing
+     */
+    void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env, boolean validateOnly);
+}

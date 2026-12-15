@@ -53,6 +53,7 @@ import io.softa.starter.file.excel.imports.ImportFieldAccess;
 import io.softa.starter.file.excel.imports.ImportFieldPaths;
 import io.softa.starter.file.excel.imports.ImportHeaderMatcher;
 import io.softa.starter.file.excel.imports.ImportRowPipeline;
+import io.softa.starter.file.excel.imports.ImportRowProcessors;
 import io.softa.starter.file.excel.imports.ImportTemplateWorkbook;
 import io.softa.starter.file.excel.style.ImportSheetStyleHandler;
 import io.softa.starter.file.message.AsyncImportProducer;
@@ -99,6 +100,10 @@ public class ImportServiceImpl implements ImportService {
 
     @Autowired
     private ImportFieldAccess importFieldAccess;
+
+    /** Empty until wired, so a service built by hand runs as one with no processors. */
+    @Autowired(required = false)
+    private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
 
     public void validateImportTemplate(ImportTemplate importTemplate) {
         Assert.notBlank(importTemplate.getModelName(),
@@ -431,6 +436,8 @@ public class ImportServiceImpl implements ImportService {
     @Override
     public ImportTemplateDTO getImportTemplateDTO(ImportTemplate importTemplate, Map<String, Object> env) {
         ImportTemplateDTO importTemplateDTO = this.convertToImportTemplateDTO(importTemplate, env);
+        // Before the columns are judged writable: which fields the caller may write depends on the rule.
+        importRowProcessors.applySettings(importTemplateDTO);
         // Construct the headers order by sequence of the export fields
         List<ImportTemplateField> importTemplateFields = loadTemplateFields(importTemplate.getId());
         importTemplateFields.forEach(importTemplateField -> {
@@ -549,6 +556,8 @@ public class ImportServiceImpl implements ImportService {
         // update the `ignoreEmpty` of the import fields
         importTemplateDTO.getImportFields()
                 .forEach(importFieldDTO -> importFieldDTO.setIgnoreEmpty(importTemplateDTO.getIgnoreEmpty()));
+        // A wizard is filled in by hand: the rule and the key a processor fixes are not the person's to change.
+        importRowProcessors.applySettings(importTemplateDTO);
         withholdUnwritableFields(importTemplateDTO);
         return importTemplateDTO;
     }
@@ -679,7 +688,7 @@ public class ImportServiceImpl implements ImportService {
         importHistory.setModelName(template.getModelName());
         importHistory.setOriginalFileId(fileId);
         importHistory.setImportType(importType);
-        importHistory.setImportRule(template.getImportRule());
+        importHistory.setImportRule(importRowProcessors.importRuleOf(template.getModelName(), template.getImportRule()));
         importHistory.setStatus(ImportStatus.PROCESSING);
         Long id = importHistoryService.createOne(importHistory);
         importHistory.setId(id);
@@ -692,7 +701,7 @@ public class ImportServiceImpl implements ImportService {
         importHistory.setModelName(importWizard.getModelName());
         importHistory.setOriginalFileId(fileId);
         importHistory.setImportType(importType);
-        importHistory.setImportRule(importWizard.getImportRule());
+        importHistory.setImportRule(importRowProcessors.importRuleOf(importWizard.getModelName(), importWizard.getImportRule()));
         importHistory.setStatus(ImportStatus.PROCESSING);
         Long id = importHistoryService.createOne(importHistory);
         importHistory.setId(id);

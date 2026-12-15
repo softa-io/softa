@@ -42,5 +42,9 @@
   {
     "original": "The datetime field `{0}` is incorrect: `{1}`",
     "translation": "日期时间字段`{0}`格式不正确：`{1}`"
+  },
+  {
+    "original": "The import needs a column for each required field: {0}.",
+    "translation": "导入需要为每个必填字段提供一列：{0}。"
   }
 ]
