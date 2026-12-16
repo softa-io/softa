@@ -844,21 +844,23 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with every other
-     * tenant-side write; the service refuses the caller's own account, one not joined yet, a frozen
-     * or closed one, the accounts that sign in with verification codes only, and a tenant
-     * administrator's.
+     * Reset Password. Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with
+     * every other tenant-side write; the service refuses the caller's own account, one not joined yet,
+     * a frozen or closed one, the accounts that sign in with verification codes only, a tenant
+     * administrator's, one with no Employee ID, and one a verification code reaches — its owner resets
+     * with Forgot password.
      */
-    @Operation(summary = "A link that sets this account's password, to pass on yourself — nothing is sent "
-            + "and nothing changes until it is used; using it signs the account out everywhere. Works once, "
-            + "for seven days; the earlier link stops working")
-    @PostMapping("/passwordLink")
-    public ApiResponse<AccountLinkResult> passwordLink(@RequestParam @NotNull Long id) {
-        validateNotSelf(id, "copy a password link for");
+    @Operation(summary = "Reset Password: a link that sets this account's password, for an account no "
+            + "verification code reaches, to pass on yourself — nothing is sent and nothing changes until it "
+            + "is used; using it signs the account out everywhere. Works once, for seven days; the earlier "
+            + "link stops working")
+    @PostMapping("/resetPasswordLink")
+    public ApiResponse<AccountLinkResult> resetPasswordLink(@RequestParam @NotNull Long id) {
+        validateNotSelf(id, "reset the password of");
         Long currentUserId = ContextHolder.getContext() == null ? null
                 : ContextHolder.getContext().getUserId();
         AccountLinkResult[] result = new AccountLinkResult[1];
-        onOwnRosterAccount(id, () -> result[0] = invitationService.passwordLink(id, currentUserId));
+        onOwnRosterAccount(id, () -> result[0] = invitationService.resetPasswordLink(id, currentUserId));
         return ApiResponse.success(result[0]);
     }
 

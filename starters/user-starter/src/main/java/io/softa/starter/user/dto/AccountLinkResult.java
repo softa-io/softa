@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  * @param username     the Employee ID a password sign-in asks for; null when the account has none
  * @param setsPassword the link alone lets its holder set the password and sign in — no code is
  *                     asked for: the account has no email and no mobile a code can be texted to, or
- *                     it is an administrator's password link. Passed on with the Org ID and the
+ *                     it is an administrator's reset link. Passed on with the Org ID and the
  *                     Employee ID, which are what that password signs in with
  */
 public record AccountLinkResult(String link, LocalDateTime expiresAt, String employeeName, String tenantName,

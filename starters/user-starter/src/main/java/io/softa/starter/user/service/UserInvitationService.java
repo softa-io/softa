@@ -137,16 +137,22 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     AccountLinkResult invitationLink(Long userId, Long issuedBy);
 
     /**
-     * A link that sets the password of an account already in use, for the administrator to pass on —
-     * nothing is sent, and nothing changes until the link is used: the password in use keeps working.
-     * Using it is a password reset: every session of the account ends, and its mobile and email are
-     * told. One link per account; it works once, for seven days, and replaces any earlier one.
+     * Reset Password: a link that sets the password of an account already in use, for the
+     * administrator to pass on — nothing is sent, and nothing changes until the link is used: the
+     * password in use keeps working. Using it is a password reset: every session of the account ends,
+     * and its mobile and email are told. One link per account; it works once, for seven days, and
+     * replaces any earlier one.
+     *
+     * <p>Only for an account no verification code reaches — no login email, and no mobile in a country
+     * texts go to. Anyone else resets with a code (Forgot password) and needs no administrator; a link
+     * handed over by somebody else is a way in that the code route never gives out. Checked again when
+     * the link is opened and used: a contact a code reaches added since leaves it invalid.
      *
      * <p>Refused for the administrator's own account, one not joined yet (the invitation link is its
-     * way in), a frozen or closed one, one that signs in with codes only, a tenant administrator's, and
-     * one with no Employee ID.
+     * way in), a frozen or closed one, one that signs in with codes only, a tenant administrator's, one
+     * with no Employee ID, and one a code reaches.
      */
-    AccountLinkResult passwordLink(Long userId, Long issuedBy);
+    AccountLinkResult resetPasswordLink(Long userId, Long issuedBy);
 
     /**
      * Take an account back from the wrong person who joined it, and re-invite it.
@@ -193,7 +199,7 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
 
     /**
      * Set a new password with a set-password link: a forgot-password one (its account still registered
-     * with the address it was mailed to) or an administrator's ({@link #passwordLink}). Validates the
+     * with the address it was mailed to) or an administrator's ({@link #resetPasswordLink}). Validates the
      * link (PENDING, unexpired), sets that account's password, signs the account out everywhere, marks
      * the link ACCEPTED and tells the account's contacts. Public entry point — throws a generic
      * {@code BusinessException} on any invalid link.

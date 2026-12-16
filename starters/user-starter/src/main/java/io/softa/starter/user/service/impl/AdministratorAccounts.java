@@ -29,7 +29,7 @@ import org.apache.commons.lang3.StringUtils;
  * like any other account of the tenant — with a verification code, or with a password its holder
  * set — and three rules keep both in the holder's own hands:
  * <ul>
- *   <li>its password is never one somebody else could set: no administrator's password link is
+ *   <li>its password is never one somebody else could set: no administrator's reset link is
  *       issued for it, and its invitation always asks for a code;</li>
  *   <li>it always has somewhere to send a code ({@link TenantAdminContactValidator}), which is also
  *       how a forgotten password is reset;</li>

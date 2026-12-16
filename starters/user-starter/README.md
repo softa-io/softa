@@ -111,9 +111,11 @@ app is not invited, or is frozen.
     the time a refusal takes does not tell whether the user name is anyone's.
   - **Nobody sets a password for somebody else.** An administrator never sees one: an account with
     no contact a code can reach joins through its invitation link by setting its own
-    (`/UserAccount/invitationLink`, *Joining* below), and an account in use is given a link that sets it
-    (`/UserAccount/passwordLink`). Either link is copied by the administrator and handed over; using
-    it is what sets the password.
+    (`/UserAccount/invitationLink`, *Joining* below), and an account in use that no code reaches either is
+    given a link that sets it (Reset Password, `/UserAccount/resetPasswordLink`). Either link is copied by
+    the administrator and handed over; using it is what sets the password. Everyone a code reaches resets
+    with Forgot password and needs no administrator: a link in somebody else's hands is a way into the
+    account that the code route never gives out.
   - **Every set, change or reset is told.** `user.password-changed` (mail and SMS, the platform's
     template) goes to the account's mobile and email except the one whose code proved the change —
     whoever took that code has just shown they hold it; the other contact is where a change by
@@ -228,7 +230,7 @@ An account holding the Tenant Admin role opens everything in its tenant. It sign
 account of the tenant — a verification code, or a password its holder set — and three rules keep
 both in the holder's own hands (`AdministratorAccounts`). Decided by the role held when asked.
 
-- **Its password is never set through a link somebody else holds.** `passwordLink` is refused for
+- **Its password is never set through a link somebody else holds.** `resetPasswordLink` is refused for
   it, and so is joining by password: whoever copied the link could set the password and sign in as
   the administrator. A forgotten password is reset with a code or a link to the account's own mobile
   or email, as for anyone.
@@ -247,7 +249,7 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   account is joined) meets the second rule too: the write is refused with the validator's sentence.
 
 Every account of the platform tenant, and a consultant's, signs in with a verification code only
-(`AdministratorAccounts.codeOnly`): no password link is copied for it, and forgot-password does
+(`AdministratorAccounts.codeOnly`): no reset link is copied for it, and forgot-password does
 nothing for it. The platform's first super-administrator keeps the password the bootstrap sets, for
 the day mail and SMS are what is broken.
 
@@ -281,7 +283,7 @@ to choose from, with a single-use sign-in token.
 | `sendSwitchCode` / `verifySwitchCode` | Prove the signed-in account's own mobile or email with a code; the session may then switch for as long as it lasts |
 | `leaveTenant` | Drop this tenant's session and return to the list of accounts, **still authenticated** — what the client calls on a 414 instead of signing the person out |
 | `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for. The proof names the address the code went to (as a digest): if HR corrected the account's mobile or email after the code was passed, `confirmJoin` refuses and the page is reloaded to verify the address on file now — otherwise whoever held the wrong number would join, and their session would count the corrected number as proven. When `joinEntry` answers `setsPassword: true` (with `tenantCode` and `username`), there is no code: `confirmJoin` takes `{token, newPassword}`, sets the password, enters the account and answers `prefill.channel = "password"`. `NO_SIGN_IN` is a link to an account with nothing to sign in with (see *Joining*) |
-| `inviteInfo` | What a set-password page may show for a token; a set-password link (forgot-password, or an administrator's `PasswordLink`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
+| `inviteInfo` | What a set-password page may show for a token; a set-password link (forgot-password, or an administrator's `AdminPasswordReset`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
 | `forgetPassword` / `resetPassword` | Mail a reset link for the account with this email in the tenant the code names; set the password with a set-password link — that one, or an administrator's. Every session of the account ends; the client then shows password sign-in filled in from `inviteInfo` |
 | `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts — one per organization (`tenantCode`, `tenantName`, `username`, `status`, `selectable`), the ones it can reset first, most recently entered first: joined, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. A frozen account is listed with `selectable: false`, so its holder learns where it went, and cannot be reset ("This account is frozen. Please contact your organization administrator."). The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID. A right code stays good for fifteen minutes from the check, however little it had left from its sending: the person has the new password to think of yet |
 
@@ -300,7 +302,7 @@ to lists, plus:
 | Endpoint | Purpose |
 |---|---|
 | `invitationLink` | A fresh link to a Pending or Invited account's invitation, answered to the administrator to pass on themselves (`AccountLinkResult`: `link`, `expiresAt`, `employeeName`, `tenantName`, `tenantCode`, `username`, `setsPassword`); nothing is sent, the earlier link stops working (only a hash is kept) and a Pending account becomes Invited. Joining through it needs the code the join page sends to the account's own mobile or email — or, with `setsPassword`, sets a password instead (*Joining*). Refused for any other status: "Only a pending or invited account's link can be copied." |
-| `passwordLink` | A link that sets the password of an Active (or Locked) account, answered like `invitationLink` with `setsPassword: true` and a `/set-password` link; works once, for seven days, and replaces an earlier one. Nothing changes until it is used: the password in use keeps working and nobody is signed out. Using it ends every session of the account, and its mobile and email are told. Refused for the caller's own account, one not joined yet, a frozen or closed one, one that signs in with codes only, a tenant administrator's, and one with no Employee ID. Each copy is a `PasswordLinkIssued` row in the security log |
+| `resetPasswordLink` | Reset Password: a link that sets the password of an Active (or Locked) account no verification code reaches — no login email, and no mobile in a country texts go to — answered like `invitationLink` with `setsPassword: true` and a `/set-password` link; works once, for seven days, and replaces an earlier one. Nothing changes until it is used: the password in use keeps working and nobody is signed out. Using it ends every session of the account, and its mobile and email are told. Refused for the caller's own account, one not joined yet, a frozen or closed one, one that signs in with codes only, a tenant administrator's, one with no Employee ID, and one a code reaches ("They can reset it themselves: Forgot password on the login page sends a code to their login email." / "… login mobile."). Checked again when the link is opened and used: a contact a code reaches added since leaves it invalid. Each copy is a `PasswordResetLinkIssued` row in the security log |
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
@@ -650,6 +652,9 @@ What clients change:
   and answers `{ticket, sync, tenants}`, and always takes a ticket — adding a mobile or an email is
   proved with `verifyCurrent` first (the password, or a code to the other contact, named by
   `channel`); `confirm` takes `sync` and answers `{synced, skipped}`; `sendOldCode` / `verifyOld` are new.
+- **Reset Password.** `/UserAccount/resetPasswordLink` (purpose `AdminPasswordReset`, security-log action
+  `PasswordResetLinkIssued`) is the one way an administrator helps with a password, and only for an
+  account no verification code reaches; everyone else resets with Forgot password.
 - **Reset User is called Update Login Contacts.** Only the name people read changed: the endpoint
   (`/UserAccount/resetWorkContacts`), the security-log action and login event `ResetUser`, and the
   templates `user.reset-user` keep their codes. The login event now reads "Signed Out by
@@ -667,7 +672,7 @@ Inject the service interfaces:
   moved to `closedEmail` / `closedMobile`), `syncInviteEmail` / `syncInviteMobile` (the employee
   record's contacts onto an account nobody has joined yet), `syncNames(accountId, username, fullName)` (its number and
   name onto the account's user name and name), `changeMobile` / `changeEmail`.
-- `UserInvitationService` — `invitationLink(accountId, issuedBy)` / `passwordLink(accountId, issuedBy)`
+- `UserInvitationService` — `invitationLink(accountId, issuedBy)` / `resetPasswordLink(accountId, issuedBy)`
   (a link to hand over, with what the message carrying it says; see *REST API*).
 - `LoginService` — `openSession(result)` for a resolved `AuthenticationResult`, or
   `openSession(accountId, method, provenIdentifier)` (creates the Redis session),

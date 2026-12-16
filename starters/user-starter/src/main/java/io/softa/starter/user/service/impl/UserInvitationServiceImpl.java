@@ -442,12 +442,12 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @SkipPermissionCheck
     @Override
     @Transactional
-    public AccountLinkResult passwordLink(Long userId, Long issuedBy) {
+    public AccountLinkResult resetPasswordLink(Long userId, Long issuedBy) {
         Assert.notNull(userId, "userId is required");
         UserAccount account = accountService.getById(userId)
                 .orElseThrow(() -> new BusinessException("User not found."));
         if (Objects.equals(userId, issuedBy)) {
-            throw new BusinessException("You cannot copy a password link for your own account. "
+            throw new BusinessException("You cannot reset the password of your own account. "
                     + "Change your password in Personal Settings.");
         }
         switch (account.getStatus()) {
@@ -465,17 +465,24 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // Whoever copies the link could set the password and sign in as the administrator.
         if (administrators.isTenantAdmin(account.getId())) {
             throw new BusinessException("A tenant administrator resets their own password with a verification "
-                    + "code, so a password link cannot be copied for this account.");
+                    + "code, so it cannot be reset here.");
         }
         if (StringUtils.isBlank(account.getUsername())) {
             throw new BusinessException("This account has no Employee ID to sign in with a password.");
         }
+        // Only for an account no code reaches. Anyone else resets with a code to their own mobile or
+        // email (Forgot password) and needs nobody — and a link in somebody else's hands is a way into
+        // their account that the code route never hands out.
+        if (!this.joinsByPassword(account)) {
+            throw new BusinessException("They can reset it themselves: Forgot password on the login page sends "
+                    + "a code to their login " + (StringUtils.isNotBlank(account.getEmail()) ? "email." : "mobile."));
+        }
         // Nothing changes until the link is used: the password in use keeps working, and nobody is
         // signed out. Using it is a password reset, told to the account's mobile and email.
-        IssuedLink issued = this.newLink(account, InvitationPurpose.PASSWORD_LINK, issuedBy, null, null, false);
-        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_LINK_ISSUED, SecurityLogSource.USER_ACCOUNTS,
+        IssuedLink issued = this.newLink(account, InvitationPurpose.ADMIN_PASSWORD_RESET, issuedBy, null, null, false);
+        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET_LINK_ISSUED, SecurityLogSource.USER_ACCOUNTS,
                 account));
-        log.info("Password link for account {} issued to {} to pass on.", userId, issuedBy);
+        log.info("Reset link for account {} issued to {} to pass on.", userId, issuedBy);
         return this.linkResult(account, issued, true);
     }
 
@@ -555,9 +562,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // (sent / bounced / retried) stays in message-starter's send records; duplicating it here
         // would give two answers that drift. With an explicit address, that address is the only
         // channel — and acceptToken reads it back as the proof the link was mailed to the person.
-        // An administrator's password link is addressed to nobody: it is handed over, not sent.
+        // An administrator's reset link is addressed to nobody: it is handed over, not sent.
         boolean pinned = deliverTo != null;
-        boolean addressed = purpose != InvitationPurpose.PASSWORD_LINK;
+        boolean addressed = purpose != InvitationPurpose.ADMIN_PASSWORD_RESET;
         invitation.setEmail(pinned ? deliverTo : addressed ? account.getEmail() : null);
         invitation.setMobile(pinned || !addressed ? null : account.getMobile());
         invitation.setPurpose(purpose);
@@ -750,11 +757,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // link was handed over, not sent, and stands for the administrator: it holds while the account
         // could have been given one now. Either is worth nothing once the account is frozen or closed,
         // or signs in with codes only.
-        boolean byAdministrator = invitation.getPurpose() == InvitationPurpose.PASSWORD_LINK;
+        boolean byAdministrator = invitation.getPurpose() == InvitationPurpose.ADMIN_PASSWORD_RESET;
         boolean stillGood = byAdministrator
-                ? (account.getStatus() == AccountStatus.ACTIVE || account.getStatus() == AccountStatus.LOCKED)
-                        && StringUtils.isNotBlank(account.getUsername())
-                        && !administrators.isTenantAdmin(account.getId())
+                ? this.adminResetHolds(account)
                 : account.getStatus() == AccountStatus.ACTIVE && this.addressedToIt(invitation, account);
         if (!stillGood || administrators.codeOnly(account)) {
             throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
@@ -774,7 +779,21 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         passwordNotices.afterCommit(account, securityLog.entry(SecurityAction.PASSWORD_RESET, SecurityLogSource.WEB,
                 account), byAdministrator ? null : Contact.EMAIL);
         log.info("Account {} set its password with a {} link (invitation {}).", invitation.getUserId(),
-                byAdministrator ? "password" : "reset", invitation.getId());
+                byAdministrator ? "administrator's reset" : "mailed reset", invitation.getId());
+    }
+
+    /**
+     * Whether an administrator's reset link still stands for the account: it could be given one now.
+     * Open (Active or Locked), an Employee ID to sign in with, not a tenant administrator's, not one
+     * that signs in with codes only — and still no contact a code reaches. A login email or a routed
+     * mobile added since means the person resets with a code, and the link is worth nothing.
+     */
+    private boolean adminResetHolds(UserAccount account) {
+        return (account.getStatus() == AccountStatus.ACTIVE || account.getStatus() == AccountStatus.LOCKED)
+                && StringUtils.isNotBlank(account.getUsername())
+                && !administrators.isTenantAdmin(account.getId())
+                && !administrators.codeOnly(account)
+                && this.joinsByPassword(account);
     }
 
     /** Whether the address a reset link was mailed to is still the account's email. */
@@ -990,6 +1009,12 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         boolean usable = invitation.getStatus() == InvitationStatus.PENDING
                 && (invitation.getExpiresAt() == null || invitation.getExpiresAt().isAfter(LocalDateTime.now()));
         if (!usable) {
+            return InvitationInfo.invalid();
+        }
+        // An administrator's reset link the account could no longer be given — a contact a code reaches
+        // was added since, say — is said to be invalid before the person types a password, not after.
+        if (invitation.getPurpose() == InvitationPurpose.ADMIN_PASSWORD_RESET
+                && !accountService.getById(invitation.getUserId()).map(this::adminResetHolds).orElse(false)) {
             return InvitationInfo.invalid();
         }
         InvitationInfo info = InvitationInfo.valid(invitation.getEmail(), invitation.getPurpose());

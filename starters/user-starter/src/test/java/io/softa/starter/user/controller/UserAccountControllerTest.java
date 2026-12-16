@@ -527,35 +527,35 @@ class UserAccountControllerTest {
     }
 
     @Test
-    void passwordLink_onTheCallersOwnTenantsRow_returnsWhatTheServiceIssued() {
+    void resetPasswordLink_onTheCallersOwnTenantsRow_returnsWhatTheServiceIssued() {
         rosterSeesTheRow();
         accountServiceHolding(7L, 2L);
         UserInvitationService invitationService = mock(UserInvitationService.class);
         ReflectionTestUtils.setField(controller, "invitationService", invitationService);
         AccountLinkResult issued = linkFor("https://hcm.example/set-password?token=t", true);
-        when(invitationService.passwordLink(7L, 1L)).thenReturn(issued);
+        when(invitationService.resetPasswordLink(7L, 1L)).thenReturn(issued);
         AtomicReference<AccountLinkResult> answer = new AtomicReference<>();
 
-        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.passwordLink(7L).getData()));
+        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.resetPasswordLink(7L).getData()));
 
         assertThat(answer.get()).isEqualTo(issued);
     }
 
     @Test
-    void passwordLink_onAnotherTenantsRow_orOnesOwn_isRefused_andNoLinkIsIssued() {
+    void resetPasswordLink_onAnotherTenantsRow_orOnesOwn_isRefused_andNoLinkIsIssued() {
         accountServiceHolding(7L, 9L);
         UserInvitationService invitationService = mock(UserInvitationService.class);
         ReflectionTestUtils.setField(controller, "invitationService", invitationService);
 
-        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.passwordLink(7L)))
+        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.resetPasswordLink(7L)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("User not found.");   // same answer as a nonexistent id: no existence leak
         // The caller is account 1.
-        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.passwordLink(1L)))
+        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.resetPasswordLink(1L)))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("You cannot copy a password link for your own account.");
+                .hasMessage("You cannot reset the password of your own account.");
 
-        verify(invitationService, never()).passwordLink(any(), any());
+        verify(invitationService, never()).resetPasswordLink(any(), any());
     }
 
     @Test

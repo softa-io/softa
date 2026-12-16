@@ -166,13 +166,20 @@ class ResetLinkTest {
         verify(notices()).afterCommit(eq(account), any(UserSecurityLog.class), eq(Contact.EMAIL));
     }
 
-    // ── an administrator's password link ─────────────────────────────
+    // ── an administrator's reset link (Reset Password) ───────────────
+
+    /** An administrator's link is for an account no code reaches: no login email, no routed mobile. */
+    private void adminResetLinkForAnAccountNoCodeReaches() {
+        invitation.setPurpose(InvitationPurpose.ADMIN_PASSWORD_RESET);
+        invitation.setEmail(null);
+        account.setEmail(null);
+        account.setMobile(null);
+    }
 
     @Test
     void anAdministratorsLink_setsThePassword_endsEverySession_andTellsBothContacts() {
         // Handed over, not mailed: the row names no address, and none has to match.
-        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
-        invitation.setEmail(null);
+        adminResetLinkForAnAccountNoCodeReaches();
 
         service.acceptToken(LINK, "N3w-Passw0rd!");
 
@@ -184,7 +191,7 @@ class ResetLinkTest {
 
     @Test
     void anAdministratorsLink_alsoSetsALockedAccountsPassword() {
-        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        adminResetLinkForAnAccountNoCodeReaches();
         account.setStatus(AccountStatus.LOCKED);
 
         service.acceptToken(LINK, "N3w-Passw0rd!");
@@ -194,7 +201,7 @@ class ResetLinkTest {
 
     @Test
     void anAdministratorsLink_isWorthless_onceTheAccountCouldNotBeGivenOne() {
-        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        adminResetLinkForAnAccountNoCodeReaches();
 
         account.setStatus(AccountStatus.FROZEN);
         assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).isInstanceOf(BusinessException.class);
@@ -209,14 +216,40 @@ class ResetLinkTest {
     }
 
     @Test
+    void anAdministratorsLink_isWorthless_onceACodeReachesTheAccount_atUseAndWhenOpened() {
+        adminResetLinkForAnAccountNoCodeReaches();
+
+        // A login email added since the link was copied: the person resets with a code now.
+        account.setEmail("ada@acme.com");
+        assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("no longer valid");
+        assertThat(service.inspectToken(LINK).isValid()).isFalse();
+
+        // So does a mobile in a country texts go to.
+        account.setEmail(null);
+        account.setMobile("+6591234567");
+        when(messageService.canSendSms("+6591234567")).thenReturn(true);
+        assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).isInstanceOf(BusinessException.class);
+        assertThat(service.inspectToken(LINK).isValid()).isFalse();
+
+        // A mobile no text reaches is no way to reset: the link still holds.
+        when(messageService.canSendSms("+6591234567")).thenReturn(false);
+        assertThat(service.inspectToken(LINK).isValid()).isTrue();
+        service.acceptToken(LINK, "N3w-Passw0rd!");
+
+        verify(credentials()).setPassword(account, "N3w-Passw0rd!");
+    }
+
+    @Test
     void aSetPasswordLink_tellsThePageWhatTheNewPasswordSignsInWith() {
-        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        adminResetLinkForAnAccountNoCodeReaches();
         when(tenants.getTenantName(ACME)).thenReturn("Acme Pte Ltd");
 
         InvitationInfo info = service.inspectToken(LINK);
 
         assertThat(info.isValid()).isTrue();
-        assertThat(info.getPurpose()).isEqualTo(InvitationPurpose.PASSWORD_LINK);
+        assertThat(info.getPurpose()).isEqualTo(InvitationPurpose.ADMIN_PASSWORD_RESET);
         assertThat(info.getTenantName()).isEqualTo("Acme Pte Ltd");
         assertThat(info.getTenantCode()).isEqualTo("ACME");
         assertThat(info.getUsername()).isEqualTo("E0042");
@@ -224,7 +257,7 @@ class ResetLinkTest {
 
     @Test
     void anAdministratorsLink_isNotAJoinLink() {
-        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        invitation.setPurpose(InvitationPurpose.ADMIN_PASSWORD_RESET);
         account.setStatus(AccountStatus.INVITED);
 
         assertThat(service.inspectJoinToken(LINK).reason()).isEqualTo(JoinEntry.Reason.LINK_INVALID);

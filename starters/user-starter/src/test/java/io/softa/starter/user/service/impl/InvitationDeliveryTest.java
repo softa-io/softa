@@ -270,14 +270,17 @@ class InvitationDeliveryTest {
         assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
     }
 
-    // ── a link that sets a joined account's password ─────────────────
+    // ── Reset Password: a link that sets a joined account's password ──
 
     @Test
-    void aPasswordLink_leadsToTheSetPasswordPage_addressedToNobody_andChangesNothingYet() {
+    void aResetLink_leadsToTheSetPasswordPage_addressedToNobody_andChangesNothingYet() {
         account.setStatus(AccountStatus.ACTIVE);
         account.setUsername("E0042");
+        // No login email, and a mobile in a country no text goes to (canSendSms is false): no code
+        // reaches the account, so only a link can.
+        account.setEmail(null);
 
-        AccountLinkResult result = service.passwordLink(USER_ID, 7L);
+        AccountLinkResult result = service.resetPasswordLink(USER_ID, 7L);
 
         assertThat(result.link()).startsWith("https://app.example.test/set-password?token=");
         assertThat(result.setsPassword()).isTrue();
@@ -285,7 +288,7 @@ class InvitationDeliveryTest {
         assertThat(result.username()).isEqualTo("E0042");
         ArgumentCaptor<UserInvitation> written = ArgumentCaptor.forClass(UserInvitation.class);
         verify(service).createOne(written.capture());
-        assertThat(written.getValue().getPurpose()).isEqualTo(InvitationPurpose.PASSWORD_LINK);
+        assertThat(written.getValue().getPurpose()).isEqualTo(InvitationPurpose.ADMIN_PASSWORD_RESET);
         // Handed over, not sent: the row names no address, and nothing goes out.
         assertThat(written.getValue().getEmail()).isNull();
         assertThat(written.getValue().getMobile()).isNull();
@@ -294,7 +297,7 @@ class InvitationDeliveryTest {
         verify(messageService, never()).sendSms(any());
         ArgumentCaptor<UserSecurityLog> logged = ArgumentCaptor.forClass(UserSecurityLog.class);
         verify(securityLog).record(logged.capture());
-        assertThat(logged.getValue().getAction()).isEqualTo(SecurityAction.PASSWORD_LINK_ISSUED);
+        assertThat(logged.getValue().getAction()).isEqualTo(SecurityAction.PASSWORD_RESET_LINK_ISSUED);
         // The password in use keeps working, and nobody is signed out, until the link is used.
         UserCredentialService credentials = (UserCredentialService) ReflectionTestUtils.getField(service,
                 "credentialService");
@@ -304,30 +307,67 @@ class InvitationDeliveryTest {
     }
 
     @Test
-    void aPasswordLink_isRefused_whereSomebodyElseCouldUseItToGetIn_orThereIsNothingToSignInWith() {
+    void aResetLink_isRefused_whereSomebodyElseCouldUseItToGetIn_orThereIsNothingToSignInWith() {
         account.setStatus(AccountStatus.ACTIVE);
         account.setUsername("E0042");
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, USER_ID)).hasMessageContaining("your own account");
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, USER_ID)).hasMessageContaining("your own account");
 
         account.setStatus(AccountStatus.INVITED);
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L))
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L))
                 .hasMessageContaining("Send the invitation or copy the invitation link instead.");
         account.setStatus(AccountStatus.FROZEN);
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("Unfreeze it first.");
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessageContaining("Unfreeze it first.");
         account.setStatus(AccountStatus.DEACTIVATED);
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessage("This account is closed.");
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessage("This account is closed.");
 
         account.setStatus(AccountStatus.ACTIVE);
         when(administrators.codeOnly(account)).thenReturn(true);
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("verification code");
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessageContaining("verification code");
         when(administrators.codeOnly(account)).thenReturn(false);
         when(administrators.isTenantAdmin(USER_ID)).thenReturn(true);
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("tenant administrator");
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessageContaining("tenant administrator");
         when(administrators.isTenantAdmin(USER_ID)).thenReturn(false);
         account.setUsername(null);
-        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("no Employee ID");
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessageContaining("no Employee ID");
 
         verify(service, never()).createOne(any(UserInvitation.class));
         verify(securityLog, never()).record(any());
+    }
+
+    @Test
+    void aResetLink_isRefused_whereACodeReachesTheAccount_theyResetItThemselves() {
+        account.setStatus(AccountStatus.ACTIVE);
+        account.setUsername("E0042");
+
+        // A login email: Forgot password sends a code there.
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessage(
+                "They can reset it themselves: Forgot password on the login page sends a code to their login email.");
+
+        // No email, but a mobile in a country texts go to.
+        account.setEmail(null);
+        when(messageService.canSendSms("+6591234567")).thenReturn(true);
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessage(
+                "They can reset it themselves: Forgot password on the login page sends a code to their login mobile.");
+
+        // With no Employee ID a password signs in with nothing: that is said first.
+        account.setEmail("ada@acme.com");
+        account.setUsername(null);
+        assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessageContaining("no Employee ID");
+
+        verify(service, never()).createOne(any(UserInvitation.class));
+        verify(securityLog, never()).record(any());
+    }
+
+    @Test
+    void aResetLink_isGiven_toAnAccountWithNoContactAtAll() {
+        account.setStatus(AccountStatus.LOCKED);
+        account.setUsername("E0042");
+        account.setEmail(null);
+        account.setMobile(null);
+
+        AccountLinkResult result = service.resetPasswordLink(USER_ID, 7L);
+
+        assertThat(result.setsPassword()).isTrue();
+        assertThat(result.link()).startsWith("https://app.example.test/set-password?token=");
     }
 }
