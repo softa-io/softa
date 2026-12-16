@@ -201,6 +201,14 @@ public class ImportRowPipeline {
                     lookupGroups, skipException);
             importDataDTO.setInFileReferences(inFile == null ? new ArrayList<>() : inFile);
         }
+        // When every row surely creates — a processor writes them, or the rule creates only — a blank
+        // required column fails its row with no lookup, so it is settled before the duplicate pass: a row
+        // failing anyway must not hold its key against a later, valid row of the same key. Otherwise it
+        // is settled below, once the lookup can tell a row that updates.
+        boolean everyRowCreates = processorWrites || ImportRule.ONLY_CREATE.equals(importTemplateDTO.getImportRule());
+        if (everyRowCreates) {
+            requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, true);
+        }
         // Keep only the first of any rows in this file sharing a unique key. Before the database
         // check, so that only sees first occurrences; after the lookup resolution, because a unique
         // key can be a foreign key that step is what produces. Runs for every rule — any of them can
@@ -215,7 +223,9 @@ public class ImportRowPipeline {
         // Required columns left blank under ignoreEmpty fail only the rows that create a record. After
         // the lookups and the duplicate marking, so the key it matches on is the resolved one and a
         // duplicate is not looked up; before the custom handler, which never sees the transient note.
-        requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, processorWrites);
+        if (!everyRowCreates) {
+            requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, false);
+        }
         ImportRowProcessor processor = importRowProcessors.of(importTemplateDTO.getModelName());
         if (processor == null) {
             executeCustomHandler(importTemplateDTO.getCustomHandler(), importTemplateDTO.getModelName(), importDataDTO, mode);

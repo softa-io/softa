@@ -364,6 +364,38 @@ class ImportRowProcessorPipelineTest {
         verify(wired.persistence).persist(any(), any());
     }
 
+    @Test
+    void aRowMissingARequiredCellDoesNotHoldItsKeyAgainstAValidRow() {
+        // Both rows carry code A1; the first left a required column blank, which the field handler noted.
+        List<String> written = new ArrayList<>();
+        Wired wired = wire(writerInto(written));
+        ImportDataDTO data = data("A1", "A1");
+        RequiredOnCreateResolver.record(data.getRows().getFirst(), "Check In Time");
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of("code")), data);
+        }
+
+        assertThat(written).containsExactly("A1");
+        assertThat(data.getFailedRows()).extracting(row -> String.valueOf(row.get(FileConstant.FAILED_REASON)))
+                .singleElement().asString().contains("Check In Time").doesNotContain("An earlier row");
+    }
+
+    @Test
+    void underOnlyCreateTooABlankRequiredRowDoesNotHoldItsKey() {
+        Wired wired = wire();
+        ImportTemplateDTO wizard = wizard(ImportRule.ONLY_CREATE, List.of("code"));
+        wizard.setModelName("Department");
+        ImportDataDTO data = data("A1", "A1");
+        RequiredOnCreateResolver.record(data.getRows().getFirst(), "Name");
+
+        wired.pipeline.importData(wizard, data);
+
+        assertThat(data.getRows()).hasSize(1);
+        assertThat(data.getFailedRows()).extracting(row -> String.valueOf(row.get(FileConstant.FAILED_REASON)))
+                .singleElement().asString().contains("Name");
+    }
+
     /** Writes every row handed to it unfailed, except those coded REFUSED, which it fails. */
     private static ImportRowProcessor writerInto(List<String> written) {
         return new ImportRowProcessor() {
