@@ -93,6 +93,9 @@ public class LoginHistoryRecorder {
         row.setFailureReason(switch (event.reason()) {
             case PASSWORD_RESET -> "Password reset";
             case LOGIN_IDENTIFIER_CHANGED -> "Login email or mobile changed";
+            // One event for both: the note says which administrator action it was.
+            case RESET_USER -> "Login contacts updated";
+            case UNBOUND -> "Unbound by administrator";
             default -> null;
         });
         this.write(row);

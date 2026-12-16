@@ -124,6 +124,20 @@ class LoginHistoryRecorderTest {
     }
 
     @Test
+    void anAdministratorSignOut_notesWhichActionItWas() {
+        SessionRecord session = new SessionRecord(100L, 1L, "PASSWORD", null, "android", "2.0.0", "Pixel", "15",
+                LocalDateTime.now());
+
+        recorder.onSessionRevoked(new SessionRevokedEvent("sid", session, SessionRevokeReason.RESET_USER));
+        recorder.onSessionRevoked(new SessionRevokedEvent("sid", session, SessionRevokeReason.UNBOUND));
+
+        assertThat(rows).extracting(UserLoginHistory::getEvent)
+                .containsExactly(LoginEvent.RESET_USER, LoginEvent.RESET_USER);
+        assertThat(rows).extracting(UserLoginHistory::getFailureReason)
+                .containsExactly("Login contacts updated", "Unbound by administrator");
+    }
+
+    @Test
     void aRowThatCannotBeWritten_neverFailsTheSignIn() {
         doThrow(new IllegalStateException("db down")).when(historyService).record(any(UserLoginHistory.class));
 
