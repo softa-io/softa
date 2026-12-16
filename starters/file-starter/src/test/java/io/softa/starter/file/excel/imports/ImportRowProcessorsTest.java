@@ -6,7 +6,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
-import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
@@ -31,8 +30,8 @@ class ImportRowProcessorsTest {
     private static ImportRowProcessor serving(String model, ImportSettings settings, boolean writes) {
         return new ImportRowProcessor() {
             @Override
-            public boolean supports(String modelName) {
-                return model.equals(modelName);
+            public String modelName() {
+                return model;
             }
 
             @Override
@@ -92,41 +91,34 @@ class ImportRowProcessorsTest {
     }
 
     @Test
-    void twoProcessorsFixingDifferentSettingsAreRefused() {
-        ImportRowProcessors processors = new ImportRowProcessors(List.of(
-                serving("ClockImport", new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("a")), false),
-                serving("ClockImport", new ImportSettings(ImportRule.ONLY_CREATE, List.of()), false)));
-
-        assertThatThrownBy(() -> processors.settingsOf("ClockImport")).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void twoProcessorsAgreeingOnTheSettingsAreFine() {
-        ImportSettings settings = new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("a"));
-        ImportRowProcessors processors = new ImportRowProcessors(List.of(
-                serving("ClockImport", settings, false),
-                serving("ClockImport", new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("a")), false)));
-
-        assertThat(processors.settingsOf("ClockImport")).isEqualTo(settings);
-    }
-
-    @Test
-    void twoProcessorsBothWritingAreRefused() {
-        ImportRowProcessors processors = new ImportRowProcessors(List.of(
-                serving("ClockImport", null, true),
-                serving("ClockImport", null, true)));
-
-        assertThatThrownBy(() -> processors.writesRows("ClockImport")).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void theOneThatWritesRunsLast() {
-        ImportRowProcessor writer = serving("ClockImport", null, true);
+    void twoProcessorsBoundToOneModelStopTheApplication_namingBoth() {
         ImportRowProcessor first = serving("ClockImport", null, false);
-        ImportRowProcessor second = serving("ClockImport", null, false);
+        ImportRowProcessor second = serving("ClockImport", null, true);
 
-        assertThat(new ImportRowProcessors(List.of(first, writer, second)).of("ClockImport"))
-                .containsExactly(first, second, writer);
+        assertThatThrownBy(() -> new ImportRowProcessors(List.of(first, second)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ClockImport")
+                .hasMessageContaining(first.getClass().getName())
+                .hasMessageContaining(second.getClass().getName());
+    }
+
+    @Test
+    void aProcessorBoundToNoModelStopsTheApplication() {
+        assertThatThrownBy(() -> new ImportRowProcessors(List.of(serving(" ", null, false))))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void eachModelGetsItsOwnProcessor() {
+        ImportRowProcessor clock = serving("ClockImport", null, true);
+        ImportRowProcessor leave = serving("LeaveImport", null, false);
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(clock, leave));
+
+        assertThat(processors.of("ClockImport")).isSameAs(clock);
+        assertThat(processors.of("LeaveImport")).isSameAs(leave);
+        assertThat(processors.of("Employee")).isNull();
+        assertThat(processors.writesRows("ClockImport")).isTrue();
+        assertThat(processors.writesRows("LeaveImport")).isFalse();
     }
 
     @Test

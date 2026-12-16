@@ -48,8 +48,8 @@ class ImportTemplateSaysTheFixedRuleTest {
 
     private static final ImportRowProcessors CREATES_ONLY = new ImportRowProcessors(List.of(new ImportRowProcessor() {
         @Override
-        public boolean supports(String modelName) {
-            return "ClockImport".equals(modelName);
+        public String modelName() {
+            return "ClockImport";
         }
 
         @Override

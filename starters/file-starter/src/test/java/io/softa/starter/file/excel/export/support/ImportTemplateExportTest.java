@@ -387,8 +387,8 @@ class ImportTemplateExportTest {
     private ImportTemplateExport wiredWithFixed(ImportRule rule, String... uniqueKeys) {
         ImportRowProcessor processor = new ImportRowProcessor() {
             @Override
-            public boolean supports(String modelName) {
-                return "Position".equals(modelName);
+            public String modelName() {
+                return "Position";
             }
 
             @Override

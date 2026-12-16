@@ -23,6 +23,7 @@ import io.softa.starter.file.dto.ImportTemplateDTO;
 import io.softa.starter.file.enums.ImportRule;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -49,12 +50,13 @@ class ImportRowProcessorPipelineTest {
     private static class RecordingProcessor implements ImportRowProcessor {
         final List<Boolean> validateOnlyCalls = new ArrayList<>();
         final List<List<String>> seenCodes = new ArrayList<>();
+        final List<List<Map<String, Object>>> afterImports = new ArrayList<>();
         ImportSettings settings;
         boolean writes;
 
         @Override
-        public boolean supports(String modelName) {
-            return MODEL.equals(modelName);
+        public String modelName() {
+            return MODEL;
         }
 
         @Override
@@ -77,6 +79,13 @@ class ImportRowProcessorPipelineTest {
                     row.put(FileConstant.FAILED_REASON, "Refused by the processor");
                 }
             }
+        }
+
+        @Override
+        public void afterImport(List<Map<String, Object>> created, List<Map<String, Object>> updated,
+                                Map<String, Object> env) {
+            afterImports.add(created);
+            afterImports.add(updated);
         }
     }
 
@@ -220,8 +229,8 @@ class ImportRowProcessorPipelineTest {
     void aProcessorThrowingFailsTheWholeImport() {
         ImportRowProcessor throwing = new ImportRowProcessor() {
             @Override
-            public boolean supports(String modelName) {
-                return true;
+            public String modelName() {
+                return MODEL;
             }
 
             @Override
@@ -241,8 +250,8 @@ class ImportRowProcessorPipelineTest {
     void aProcessorRemovingARowBreaksTheContract() {
         ImportRowProcessor removing = new ImportRowProcessor() {
             @Override
-            public boolean supports(String modelName) {
-                return true;
+            public String modelName() {
+                return MODEL;
             }
 
             @Override
@@ -272,12 +281,95 @@ class ImportRowProcessorPipelineTest {
         verify(wired.persistence).persist(any(), any());
     }
 
+    @Test
+    void afterThePipelineWritesTheProcessorIsHandedWhatWasWritten() {
+        RecordingProcessor processor = new RecordingProcessor();
+        Wired wired = wire(processor);
+        Map<String, Object> inserted = new LinkedHashMap<>(Map.of("code", "A1", "id", 7L));
+        Map<String, Object> matched = new LinkedHashMap<>(Map.of("code", "A2", "id", 8L));
+        when(wired.persistence.persist(any(), any()))
+                .thenReturn(new CreateOrUpdateResult(List.of(inserted), List.of(matched)));
+
+        wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data("A1", "A2"));
+
+        assertThat(processor.afterImports).containsExactly(List.of(inserted), List.of(matched));
+    }
+
+    @Test
+    void afterImportIsNotCalledOnAValidationRunNorWhenNothingWasWritten() {
+        RecordingProcessor processor = new RecordingProcessor();
+        Wired wired = wire(processor);
+
+        wired.pipeline.validateData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data("A1"));
+        wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data("A1"));
+
+        assertThat(processor.afterImports).isEmpty();
+    }
+
+    @Test
+    void afterImportIsNotCalledWhenTheProcessorWritesTheRowsItself() {
+        RecordingProcessor processor = new RecordingProcessor();
+        processor.writes = true;
+        Wired wired = wire(processor);
+        when(wired.persistence.persist(any(), any()))
+                .thenReturn(new CreateOrUpdateResult(List.of(new LinkedHashMap<>(Map.of("id", 7L))), List.of()));
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data("A1"));
+        }
+
+        assertThat(processor.afterImports).isEmpty();
+        verify(wired.persistence, never()).persist(any(), any());
+    }
+
+    @Test
+    void aFailingAfterImportDoesNotFailTheImport() {
+        ImportRowProcessor failing = new ImportRowProcessor() {
+            @Override
+            public String modelName() {
+                return MODEL;
+            }
+
+            @Override
+            public void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env,
+                                boolean validateOnly) {
+            }
+
+            @Override
+            public void afterImport(List<Map<String, Object>> created, List<Map<String, Object>> updated,
+                                    Map<String, Object> env) {
+                throw new BusinessException("The account service is unavailable.");
+            }
+        };
+        Wired wired = wire(failing);
+        when(wired.persistence.persist(any(), any()))
+                .thenReturn(new CreateOrUpdateResult(List.of(new LinkedHashMap<>(Map.of("id", 7L))), List.of()));
+
+        assertThatCode(() -> wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data("A1")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void aHandlerNamedForAModelWithAProcessorIsNotRun() {
+        // The name resolves to no bean: had the pipeline looked it up, the import would have been refused.
+        RecordingProcessor processor = new RecordingProcessor();
+        Wired wired = wire(processor);
+        ImportTemplateDTO wizard = wizard(ImportRule.CREATE_OR_UPDATE, List.of());
+        wizard.setCustomHandler("employeeImportHandler");
+
+        wired.pipeline.importData(wizard, data("A1"));
+        wired.pipeline.validateData(wizard, data("A1"));
+
+        assertThat(processor.validateOnlyCalls).containsExactly(false, true);
+        verify(wired.persistence).persist(any(), any());
+    }
+
     /** Writes every row handed to it unfailed, except those coded REFUSED, which it fails. */
     private static ImportRowProcessor writerInto(List<String> written) {
         return new ImportRowProcessor() {
             @Override
-            public boolean supports(String modelName) {
-                return MODEL.equals(modelName);
+            public String modelName() {
+                return MODEL;
             }
 
             @Override
@@ -313,10 +405,11 @@ class ImportRowProcessorPipelineTest {
 
     @Test
     void aRowNamingAFailedRowIsFailedBeforeTheProcessorWritesIt() {
-        // BAD is failed by a processor that only checks, declared after the one that writes.
+        // BAD was failed by a check before the processor: CHILD, naming it, must not reach the writer.
         List<String> written = new ArrayList<>();
-        Wired wired = wire(writerInto(written), new RecordingProcessor());
+        Wired wired = wire(writerInto(written));
         ImportDataDTO data = data("BAD", "CHILD", "A1");
+        data.getRows().getFirst().put(FileConstant.FAILED_REASON, "Refused by the processor");
         secondRowNamesTheFirst(wired, data);
 
         try (MockedStatic<ModelManager> models = noRequiredFields()) {

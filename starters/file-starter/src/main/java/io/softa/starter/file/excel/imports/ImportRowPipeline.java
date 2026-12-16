@@ -53,23 +53,50 @@ public class ImportRowPipeline {
      * 2. Relation lookup resolution (dotted-path fields -> FK ids)
      * 3. In-file duplicate suppression (first row with a given unique key wins)
      * 4. Unique constraint pre-check against the database (for ONLY_CREATE rule)
-     * 5. Custom handler, then the model's {@link ImportRowProcessor}s
+     * 5. The model's {@link ImportRowProcessor}, or, for a model without one, the custom handler named
      * 6. Failure collection (when skipException=true) or fail-fast (when skipException=false)
      * 7. Persistence — in layers when rows name other rows of the file, see {@link InFileReferences}
-     * 8. Custom handler, again, for whatever needed the rows to exist
+     * 8. The processor's {@link ImportRowProcessor#afterImport}, or the custom handler again, for whatever
+     *    needed the rows to exist
      *
-     * <p>Steps 7 and 8 are skipped when a processor writes the model's rows itself
+     * <p>Steps 7 and 8 are skipped when the processor writes the model's rows itself
      * ({@link ImportRowProcessor#writesRows}): the rows it left unfailed are the ones imported.
      */
     public void importData(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO) {
         prepare(importTemplateDTO);
         processRows(importTemplateDTO, importDataDTO, ImportMode.IMPORT);
-        // Nothing to write, and so no after-pass, when a processor did the writing. Not an early return: what
+        String modelName = importTemplateDTO.getModelName();
+        ImportRowProcessor processor = importRowProcessors.of(modelName);
+        // Nothing to write, and so no after-pass, when the processor did the writing. Not an early return: what
         // else follows the write — marks on the rows carried to the result file — is owed to those rows too.
-        boolean processorWrote = importRowProcessors.writesRows(importTemplateDTO.getModelName());
+        boolean processorWrote = processor != null && processor.writesRows(modelName);
         CreateOrUpdateResult written = processorWrote ? CreateOrUpdateResult.empty()
                 : importPersistenceService.persist(importTemplateDTO, importDataDTO);
-        runAfterPersistence(importTemplateDTO.getCustomHandler(), written, importDataDTO.getEnv());
+        if (processor == null) {
+            runAfterPersistence(importTemplateDTO.getCustomHandler(), written, importDataDTO.getEnv());
+        } else if (!processorWrote) {
+            runProcessorAfterImport(processor, written, importDataDTO.getEnv());
+        }
+    }
+
+    /**
+     * The processor's pass after the pipeline wrote the rows, as {@link #runAfterPersistence} is a custom
+     * handler's: only the rows written, the two sides apart, and a failure logged rather than reported — the
+     * rows are committed, so the import has succeeded whatever happens here.
+     *
+     * <p>Package-private for the test that pins it.
+     */
+    void runProcessorAfterImport(ImportRowProcessor processor, CreateOrUpdateResult written, Map<String, Object> env) {
+        if (CollectionUtils.isEmpty(written.created()) && CollectionUtils.isEmpty(written.updated())) {
+            return;
+        }
+        try {
+            processor.afterImport(written.created(), written.updated(), env);
+        } catch (RuntimeException e) {
+            log.warn("Import after-pass of processor {} failed; the {} inserted and {} updated rows stay "
+                    + "committed.", processor.getClass().getSimpleName(), written.created().size(),
+                    written.updated().size(), e);
+        }
     }
 
     /**
@@ -189,9 +216,18 @@ public class ImportRowPipeline {
         // the lookups and the duplicate marking, so the key it matches on is the resolved one and a
         // duplicate is not looked up; before the custom handler, which never sees the transient note.
         requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, processorWrites);
-        executeCustomHandler(importTemplateDTO.getCustomHandler(), importTemplateDTO.getModelName(), importDataDTO, mode);
-        // After the custom handler, so a processor that writes is the last to judge a row.
-        executeRowProcessors(importTemplateDTO.getModelName(), importDataDTO, mode, skipException);
+        ImportRowProcessor processor = importRowProcessors.of(importTemplateDTO.getModelName());
+        if (processor == null) {
+            executeCustomHandler(importTemplateDTO.getCustomHandler(), importTemplateDTO.getModelName(), importDataDTO, mode);
+        } else {
+            if (StringUtils.isNotBlank(importTemplateDTO.getCustomHandler())) {
+                // The processor replaces it: run both and the same work is done twice.
+                log.warn("Import of {} names the custom handler {}, ignored: the model's import row processor {} "
+                        + "serves it.", importTemplateDTO.getModelName(), importTemplateDTO.getCustomHandler(),
+                        processor.getClass().getSimpleName());
+            }
+            executeRowProcessor(processor, importTemplateDTO.getModelName(), importDataDTO, mode, skipException);
+        }
         if (!processorWrites) {
             // Last, so a row a check above has refused takes the rows naming it down with it — in the
             // preview too, where nothing is written but the reader is owed the same answer.
@@ -228,26 +264,24 @@ public class ImportRowPipeline {
     }
 
     /**
-     * Run every processor serving the model, the one that writes last, under the same contract as a custom
-     * handler: rows changed in place, failed by their Failed Reason, never added, removed or replaced.
+     * Run the model's processor under the same contract as a custom handler: rows changed in place, failed
+     * by their Failed Reason, never added, removed or replaced.
      *
-     * <p>The rows naming a failed row of the file are failed before the one that writes runs, not after:
-     * failed once it had written, they would be reported failed with their data already in place, and
-     * imported again.
+     * <p>When it writes the rows itself, the rows naming a failed row of the file are failed before it runs,
+     * not after: failed once it had written, they would be reported failed with their data already in place,
+     * and imported again.
      */
-    private void executeRowProcessors(String modelName, ImportDataDTO importDataDTO, ImportMode mode,
-                                      boolean skipException) {
-        for (ImportRowProcessor processor : importRowProcessors.of(modelName)) {
-            if (processor.writesRows(modelName)) {
-                InFileReferences.settle(importDataDTO.getInFileReferences(), skipException);
-            }
-            List<Map<String, Object>> rows = importDataDTO.getRows();
-            int originalSize = rows.size();
-            List<Integer> rowIdentitySnapshot = rows.stream().map(System::identityHashCode).toList();
-            InFileReferences.exposedTo(importDataDTO.getInFileReferences(),
-                    () -> processor.process(modelName, rows, importDataDTO.getEnv(), mode.isValidateOnly()));
-            validateCustomHandlerContract(processor.getClass().getSimpleName(), rows, originalSize, rowIdentitySnapshot);
+    private void executeRowProcessor(ImportRowProcessor processor, String modelName, ImportDataDTO importDataDTO,
+                                     ImportMode mode, boolean skipException) {
+        if (processor.writesRows(modelName)) {
+            InFileReferences.settle(importDataDTO.getInFileReferences(), skipException);
         }
+        List<Map<String, Object>> rows = importDataDTO.getRows();
+        int originalSize = rows.size();
+        List<Integer> rowIdentitySnapshot = rows.stream().map(System::identityHashCode).toList();
+        InFileReferences.exposedTo(importDataDTO.getInFileReferences(),
+                () -> processor.process(modelName, rows, importDataDTO.getEnv(), mode.isValidateOnly()));
+        validateCustomHandlerContract(processor.getClass().getSimpleName(), rows, originalSize, rowIdentitySnapshot);
     }
 
     void validateCustomHandlerContract(String handlerName, List<Map<String, Object>> rows, int originalSize,

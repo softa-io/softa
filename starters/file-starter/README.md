@@ -422,9 +422,10 @@ counterpart of `ExportRowProcessor`.
 ```java
 @Component
 public class LeaveImportProcessor implements ImportRowProcessor {
+    // The one model this processor is bound to.
     @Override
-    public boolean supports(String modelName) {
-        return "LeaveRequestImport".equals(modelName);
+    public String modelName() {
+        return "LeaveRequestImport";
     }
 
     // Optional: the rule and key every import of the model runs under, over the template's or wizard's.
@@ -444,12 +445,22 @@ public class LeaveImportProcessor implements ImportRowProcessor {
                         boolean validateOnly) {
         // check each row; fail it with FileConstant.FAILED_REASON; write it unless validateOnly
     }
+
+    // Optional, when the pipeline writes the rows (writesRows false): the work that needs them to exist.
+    @Override
+    public void afterImport(List<Map<String, Object>> created, List<Map<String, Object>> updated,
+                            Map<String, Object> env) {
+    }
 }
 ```
 
-- **Order.** Processors run after the field conversion, the relation lookups, the in-file duplicate pass and
-  the custom handler, in declaration order — one that writes the rows itself last — before failures are
-  collected. The row contract is the custom handler's: change values in place, fail a row by its Failed
+- **One per model.** A processor is bound to the model `modelName()` returns, and a model has at most one:
+  two bound to the same model, or one bound to none, stop the application from starting, naming them.
+- **Replaces the custom handler.** For a model with a processor, a `customHandler` a template or a wizard
+  names is not run, and a WARN says so — the processor does that work, and running both would do it twice.
+  A model without a processor runs the handler it is named as before.
+- **Order.** The processor runs after the field conversion, the relation lookups and the in-file duplicate
+  pass, before failures are collected. The row contract is the custom handler's: change values in place, fail a row by its Failed
   Reason, never add, remove, reorder or replace rows. A thrown exception fails the whole import; what a processor had already committed stays, so one
   that writes answers for its own transactions.
 - **Fixed settings.** `settingsFor` returns the import rule and unique key every import of the model runs
@@ -469,9 +480,12 @@ public class LeaveImportProcessor implements ImportRowProcessor {
   no default, so the processor supplies it. A row naming a row of the file that failed is failed before the
   processor runs; the rows naming one it fails itself are its own to fail
   (`InFileReferences.targetOf` tells which row of the file another names).
-- **One answer per model.** Two processors fixing different settings for one model, or both writing its
-  rows, are refused as a misconfiguration.
-- A model no processor supports imports exactly as before.
+- **After the write.** When the pipeline writes the rows, `afterImport(created, updated, env)` follows, as
+  a custom handler's `afterImportData` does: the inserted and the matched rows apart, each carrying its id.
+  It is called on a real import only, once the write has succeeded and wrote something — not on a
+  validation run, and not when the processor writes the rows itself. The rows are committed by then, so a
+  failure there is logged and does not fail the import: make it idempotent.
+- A model no processor is bound to imports exactly as before.
 
 ### 5. Import vs validate-only — one pipeline, two modes
 

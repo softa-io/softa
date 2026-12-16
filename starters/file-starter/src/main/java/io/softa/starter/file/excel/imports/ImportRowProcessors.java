@@ -1,15 +1,16 @@
 package io.softa.starter.file.excel.imports;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+
+import org.apache.commons.lang3.StringUtils;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.util.CollectionUtils;
 
-import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.enums.FieldType;
@@ -21,85 +22,82 @@ import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.enums.ImportRule;
 
 /**
- * The {@link ImportRowProcessor}s of the application, asked per model.
+ * The {@link ImportRowProcessor}s of the application, one per model.
  *
  * <p>One place answers the three questions every entry point asks about a model's import — which
- * processors run, which settings are fixed, and whether a processor does the writing — so the service
+ * processor runs, which settings are fixed, and whether the processor does the writing — so the service
  * that builds an import, the pipeline that runs it and the endpoint the import dialog reads all give the
  * same answer.
+ *
+ * <p>Built once, when the processors are wired: two bound to the same model, or one bound to none, stop
+ * the application from starting, naming them. Settled by bean order instead, one of the two would
+ * silently never run.
  */
 @Component
 public class ImportRowProcessors {
 
-    @Autowired(required = false)
-    private List<ImportRowProcessor> processors = List.of();
+    private Map<String, ImportRowProcessor> byModel = Map.of();
 
     public ImportRowProcessors() {
     }
 
     /** For tests and for an application wiring the processors itself. */
     public ImportRowProcessors(List<ImportRowProcessor> processors) {
-        this.processors = processors == null ? List.of() : List.copyOf(processors);
+        setProcessors(processors);
+    }
+
+    @Autowired(required = false)
+    void setProcessors(List<ImportRowProcessor> processors) {
+        Map<String, ImportRowProcessor> index = new HashMap<>();
+        for (ImportRowProcessor processor : processors == null ? List.<ImportRowProcessor>of() : processors) {
+            String modelName = processor.modelName();
+            if (StringUtils.isBlank(modelName)) {
+                throw new IllegalStateException(
+                        "The import row processor " + nameOf(processor) + " is bound to no model.");
+            }
+            ImportRowProcessor bound = index.putIfAbsent(modelName, processor);
+            if (bound != null) {
+                throw new IllegalStateException("Two import row processors are bound to " + modelName + ": "
+                        + nameOf(bound) + " and " + nameOf(processor) + ". A model has at most one.");
+            }
+        }
+        this.byModel = Map.copyOf(index);
+    }
+
+    private static String nameOf(ImportRowProcessor processor) {
+        return processor.getClass().getName();
     }
 
     /**
-     * The processors serving imports of the model, in the order the application declares them, except that
-     * one writing the rows itself comes last: a row another failed after it had written would be reported
-     * failed with its data already in place.
+     * The processor bound to the model.
      *
      * @param modelName the model the import is mapped onto
-     * @return the processors; empty for a model none serves
+     * @return the processor, or null for a model none is bound to
      */
-    public List<ImportRowProcessor> of(String modelName) {
-        if (modelName == null || CollectionUtils.isEmpty(processors)) {
-            return List.of();
-        }
-        return processors.stream().filter(processor -> processor.supports(modelName))
-                .sorted(Comparator.comparing(processor -> processor.writesRows(modelName))).toList();
+    public ImportRowProcessor of(String modelName) {
+        return modelName == null ? null : byModel.get(modelName);
     }
 
     /**
      * The settings fixed for the model's imports, or null when none are.
      *
-     * <p>Two processors fixing different settings for one model is a misconfiguration, refused rather
-     * than settled by bean order: whichever won, the other's rows would be matched on a key it did not
-     * ask for.
-     *
      * @param modelName the model the import is mapped onto
      * @return the fixed settings, or null
      */
     public ImportSettings settingsOf(String modelName) {
-        ImportSettings fixed = null;
-        for (ImportRowProcessor processor : of(modelName)) {
-            ImportSettings settings = processor.settingsFor(modelName);
-            if (settings == null) {
-                continue;
-            }
-            if (fixed != null && !fixed.equals(settings)) {
-                throw new IllegalArgumentException(
-                        "More than one import row processor fixes the import settings of {0}, differently.", modelName);
-            }
-            fixed = settings;
-        }
-        return fixed;
+        ImportRowProcessor processor = of(modelName);
+        return processor == null ? null : processor.settingsFor(modelName);
     }
 
     /**
-     * Whether a processor writes the model's import itself, so the pipeline writes nothing.
-     *
-     * <p>Two processors both claiming the write is a misconfiguration: each would believe it alone
-     * puts the rows where they belong.
+     * Whether the model's processor writes its import itself, so the pipeline writes nothing.
      *
      * @param modelName the model the import is mapped onto
      * @return true when a processor does the writing
      */
     public boolean writesRows(String modelName) {
-        long writers = of(modelName).stream().filter(processor -> processor.writesRows(modelName)).count();
-        if (writers > 1) {
-            throw new IllegalArgumentException(
-                    "More than one import row processor writes the rows of {0}.", modelName);
-        }
-        return writers == 1;
+        ImportRowProcessor processor = of(modelName);
+        return processor != null && processor.writesRows(modelName);
     }
 
     /**

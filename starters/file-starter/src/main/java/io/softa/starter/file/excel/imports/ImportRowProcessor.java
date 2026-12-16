@@ -12,6 +12,11 @@ import java.util.Map;
  * For a model whose rows must never be written without its own checks, that is a way round them; this
  * hook closes it, the way {@code ExportRowProcessor} does for exports.
  *
+ * <p>A processor is bound to one model ({@link #modelName}), and a model has at most one: the application
+ * refuses to start with two bound to the same model, naming both. Once a model has a processor, a custom
+ * handler a template or a wizard names for it is not run — the processor replaces it, so the same work
+ * would otherwise be done twice. A model without a processor keeps running the handler it is given.
+ *
  * <p>A processor may also take the write over. Some imports describe something other than a row of the
  * model they are mapped onto — a leave already approved elsewhere, to be filed, booked and approved
  * through the leave service rather than inserted. The model then only says which columns a file may
@@ -25,18 +30,17 @@ import java.util.Map;
 public interface ImportRowProcessor {
 
     /**
-     * Whether this processor serves imports of {@code modelName}.
+     * The model this processor is bound to: every import mapped onto it passes through this processor.
      *
-     * @param modelName the model the import is mapped onto
-     * @return true when every import of the model must pass through this processor
+     * @return the model name; never blank
      */
-    boolean supports(String modelName);
+    String modelName();
 
     /**
      * The import rule and unique key every import of the model runs under, whatever its template or
      * wizard says; null to leave them to the template or the wizard.
      *
-     * @param modelName a model this processor supports
+     * @param modelName the model this processor is bound to
      * @return the fixed settings, or null
      */
     default ImportSettings settingsFor(String modelName) {
@@ -54,11 +58,11 @@ public interface ImportRowProcessor {
      * leaving a required column out is refused. A field the model gives a default is not filled in by the
      * pipeline: the processor finds it blank and supplies the value.
      *
-     * <p>Such a processor runs after any other serving the model. A row naming a row of the file that has
-     * failed by then is failed before it runs. A row the processor fails itself is its own to follow up:
-     * {@link InFileReferences#targetOf} tells which row another names.
+     * <p>A row naming a row of the file that has failed by then is failed before the processor runs. A row
+     * the processor fails itself is its own to follow up: {@link InFileReferences#targetOf} tells which row
+     * another names. {@link #afterImport} is not called: there is no write of the pipeline's to follow.
      *
-     * @param modelName a model this processor supports
+     * @param modelName the model this processor is bound to
      * @return true when the processor does the writing
      */
     default boolean writesRows(String modelName) {
@@ -75,4 +79,21 @@ public interface ImportRowProcessor {
      * @param validateOnly true for a validation run: check, but write nothing and start nothing
      */
     void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env, boolean validateOnly);
+
+    /**
+     * Called once after the pipeline has written the rows, on a real import only — the counterpart of
+     * {@link CustomImportHandler#afterImportData}, for the work that needs the rows to exist: a record hung
+     * off the new id, an account to open, a segment of history.
+     *
+     * <p>Not called on a validation run, when the write failed, when nothing was written, nor when this
+     * processor writes the rows itself ({@link #writesRows}). The rows are committed by now: a failure here
+     * is logged and does not undo the import, so an implementation should be idempotent and forgiving.
+     *
+     * @param created rows that matched nothing stored and were inserted, each carrying its new id
+     * @param updated rows that matched a stored row and were written onto it, each carrying the stored id
+     * @param env     the import's environment variables, the map {@link #process} was given; may be null
+     */
+    default void afterImport(List<Map<String, Object>> created, List<Map<String, Object>> updated,
+                             Map<String, Object> env) {
+    }
 }
