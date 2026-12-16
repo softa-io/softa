@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.web.session.SessionErrorCodes;
+import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.entity.UserAccount;
@@ -235,6 +236,9 @@ class PasswordLoginTest {
 
         verify(world.credentialService).setPassword(ada, "N3w-Passw0rd!");
         verify(world.history).record(LoginEvent.PASSWORD_SET, 100L, ACME, null, null, null);
+        // Every session the account has ends, as on any password its holder sets; the one this opens
+        // comes after.
+        verify(world.sessionService).revokeAccount(100L, null, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
         assertThat(entered.userInfo().getUserId()).isEqualTo(100L);
         assertThat(entered.proof().identifier()).isNull();
         // Spent: the same token does not set a second password.

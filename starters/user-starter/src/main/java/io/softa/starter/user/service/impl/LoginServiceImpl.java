@@ -624,6 +624,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             }
             credentialService.setPassword(account, newPassword);
             history.record(LoginEvent.PASSWORD_SET, account.getId(), account.getTenantId(), null, null, null);
+            // As whenever a holder sets or changes their password: every session the account has ends.
+            // None is this one — it opens only once this returns, after the commit that signs them out.
+            sessionService.revokeAccount(account.getId(), null, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
             AccountOption option = this.optionOf(account, false, false);
             if (!option.selectable()) {
                 throw orgUnavailable(deniedMessage(option));

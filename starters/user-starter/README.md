@@ -119,7 +119,7 @@ app is not invited, or is frozen.
     show what the password signs in with — and `/login/setFirstPassword` replaces it — with a different
     password: the initial one typed back in is refused, or it would stay known to whoever set it — and enters
     the account the way the person signed in (a code's proof still switches tenant afterwards; a
-    switch ends the session it came from). `LoginService.openSession` refuses such an account
+    switch ends the session it came from), every other session of the account ended first. `LoginService.openSession` refuses such an account
     (`PASSWORD_REQUIRED`), so a way in that skipped the step opens nothing. An account never given an initial
     password is not asked for one. It works for password sign-in for `softa.user.initial-password.valid-days`
     from when it was set (see *Configuration*); after that the right password is refused with
@@ -356,7 +356,11 @@ the cached snapshot. A field hidden only on some records is not in `modelHiddenF
 
 The same controller lets the holder of the signed-in account change its password, its mobile and
 its email, each a chain of steps over `MyCredentialService` in which every step hands back a ticket
-only the next step accepts. Every step acts on that one account, in the tenant signed in to.
+only the next step accepts. Every step acts on that one account, in the tenant signed in to. Whatever
+the holder sets here — a password, first or changed, a mobile or an email, added or replaced — ends
+every other session of the account; the device making the change stays signed in. A first password
+set at sign-in (`/login/setFirstPassword`) does the same, ending every session the account has before
+it opens its own.
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
