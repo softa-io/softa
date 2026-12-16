@@ -870,7 +870,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "The work contacts this account's employee record holds — what Reset User "
+    @Operation(summary = "The work contacts this account's employee record holds — what Update Login Contacts "
             + "and Unbind & Re-invite will carry onto the account")
     @GetMapping("/archiveWorkContacts")
     public ApiResponse<WorkContacts> archiveWorkContacts(@RequestParam @NotNull Long id) {
@@ -882,7 +882,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 () -> service.archiveContactsForAccount(id)));
     }
 
-    @Operation(summary = "Reset User: a joined account's mobile and email become the personal mobile "
+    @Operation(summary = "Update Login Contacts: a joined account's mobile and email become the personal mobile "
             + "and the Work Email on its employee record — signs out its devices and notifies the old ones")
     @PostMapping("/resetWorkContacts")
     public ApiResponse<Void> resetWorkContacts(@RequestParam @NotNull Long id,

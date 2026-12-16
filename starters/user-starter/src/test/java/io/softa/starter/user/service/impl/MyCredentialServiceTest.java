@@ -462,7 +462,7 @@ class MyCredentialServiceTest {
 
     @Test
     void aValueReplacedAfterItWasProven_voidsTheTicket_atEveryLaterStep() {
-        // HR's Reset User puts the record's mobile on the account between two steps.
+        // HR's Update Login Contacts puts the record's mobile on the account between two steps.
         String toName = proved(Contact.MOBILE, "code");
         account.setMobile("+6590000001");
         assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, toName, NEW_MOBILE)))
@@ -949,7 +949,7 @@ class MyCredentialServiceTest {
     @Test
     void aNumberResetOntoTheAccountMidway_carriesNothing_toTheOtherTenantsThatHoldIt() {
         // HR changes their own number, the old one proven with a code. Before confirming they put
-        // someone else's number on their record and Reset User their own account, sign in again,
+        // someone else's number on their record and run Update Login Contacts on their own account, sign in again,
         // and confirm with the box ticked: that person's accounts elsewhere must not follow.
         NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
         String victims = "+6590000001";

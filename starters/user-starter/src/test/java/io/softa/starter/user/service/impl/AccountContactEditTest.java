@@ -23,7 +23,7 @@ import static org.mockito.Mockito.verify;
  *
  * <p>Until the account is joined they are where the invitation goes, and the form may correct them.
  * After that they are what its holder signs in with: the email follows the employee record, the
- * mobile is the holder's to change (or Reset User's), and a value typed into a form must not move
+ * mobile is the holder's to change (or HR's, with Update Login Contacts), and a value typed into a form must not move
  * either — a code sent to it would open the account.
  */
 class AccountContactEditTest {

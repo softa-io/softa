@@ -6,10 +6,10 @@ import io.softa.framework.base.annotation.TemplateVariableSet;
 
 /**
  * What the {@code user.reset-user} mail and SMS are filled with: the notice sent when an
- * administrator resets someone's login mobile (Reset User). The new number is masked — the old number, where the
- * SMS goes, may be in a stranger's hands.
+ * administrator replaces someone's login mobile (Update Login Contacts). The new number is masked —
+ * the old number, where the SMS goes, may be in a stranger's hands.
  */
-@TemplateVariableSet(name = "user.reset-user", label = "Login reset by an administrator")
+@TemplateVariableSet(name = "user.reset-user", label = "Login mobile replaced by an administrator")
 public record ResetUserVariables(
         @Schema(title = "Employee name", example = "Alex Chen")
         String employeeName,

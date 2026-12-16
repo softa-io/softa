@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
 /**
  * Reading the work contacts from the employee record.
  *
- * <p>Where they are read from is the whole point. Reset User notifies the address it is REPLACING,
+ * <p>Where they are read from is the whole point. Update Login Contacts notifies the address it is REPLACING,
  * so the account has to still hold the old value when it runs — which is only true because nothing
  * pushes the record's value onto the account ahead of time. Read the new value from the record and
  * the old one from the account, at the same moment, and both are available; propagate on the

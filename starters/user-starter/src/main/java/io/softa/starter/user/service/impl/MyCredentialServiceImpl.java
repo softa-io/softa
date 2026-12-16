@@ -775,7 +775,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             throw ticketExpired();
         }
         // The value the change set out from must still be the account's. HR can replace it in the
-        // middle (Reset User takes the mobile and the email from the employee record): the old value
+        // middle (Update Login Contacts takes the mobile and the email from the employee record): the old value
         // verified at the start would then vouch for a value nobody here has proven, and the
         // other tenants found by it — another person's accounts — would follow the change unasked
         // and untold. A step that takes the ticket spends it; the change starts again from the value

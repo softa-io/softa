@@ -46,7 +46,7 @@ public class UserSecurityLog extends AuditableModel {
     @Field(label = "Operator ID", description = "Who made the change; empty when the system did")
     private Long operatorId;
 
-    @Field(length = 500, description = "Required for Reset User, unbind-and-reinvite and freezing")
+    @Field(length = 500, description = "Required for Update Login Contacts, Unbind & Re-invite and freezing")
     private String reason;
 
     @Field(length = 255, description = "Masked for numbers and addresses; the status name for status changes")

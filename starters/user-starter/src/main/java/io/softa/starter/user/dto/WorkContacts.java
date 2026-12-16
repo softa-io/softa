@@ -5,14 +5,14 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * The work contacts an employee record currently holds.
  *
- * <p>The employee record is the single source of these, so Reset User and Unbind &amp;
+ * <p>The employee record is the single source of these, so Update Login Contacts and Unbind &amp;
  * Re-invite both read them from there rather than taking them from the caller — and both echo them
  * read-only first, because the way to change a number is to edit the record, not the account.
  *
- * @param email          the record's work email — what Reset User makes the account's email; null
+ * @param email          the record's work email — what Update Login Contacts makes the account's email; null
  *                       when it has none
  * @param mobile         the record's work mobile, or null when it has none
- * @param personalMobile the record's personal mobile — what Reset User makes the account's mobile and
+ * @param personalMobile the record's personal mobile — what Update Login Contacts makes the account's mobile and
  *                       Unbind &amp; Re-invite invites on; null when not asked for or none
  * @param loginMobile    the mobile the account is signed in to with now; null when not asked
  *                       for, or the account has none

@@ -135,7 +135,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * The work contacts this account's EMPLOYEE RECORD currently holds.
      *
      * <p>The record is the single source of contact details, so the two operations that move them —
-     * Reset User and Unbind &amp; Re-invite — read them from here rather than from their caller, and
+     * Update Login Contacts and Unbind &amp; Re-invite — read them from here rather than from their caller, and
      * their dialogs echo these read-only. To change a number, HR edits the record and comes back;
      * that is what makes "the account follows the record" true without a second writer.
      *
@@ -145,7 +145,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * with no {@code Employee} model at all.
      *
      * <p>The ACCOUNT's own contacts are deliberately not consulted: they still hold the value being
-     * replaced, which is what Reset User notifies. Reading the new value from the record and the old
+     * replaced, which is what Update Login Contacts notifies. Reading the new value from the record and the old
      * one from the account is the whole reason both are available at once.
      *
      * @return the record's contacts, or {@link WorkContacts#none()} when there is no record
@@ -154,13 +154,13 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * {@link #archiveWorkContacts} with the personal mobile on the record and the account's
-     * current mobile and email: what the Reset User and Unbind &amp; Re-invite dialogs show.
+     * current mobile and email: what the Update Login Contacts and Unbind &amp; Re-invite dialogs show.
      */
     WorkContacts archiveContactsForAccount(Long userId);
 
     /**
      * The personal mobile on the employee record behind this account — what the invitation is sent
-     * to and what Reset User makes the account's mobile. Null when there is no record or none.
+     * to and what Update Login Contacts makes the account's mobile. Null when there is no record or none.
      */
     String archivePersonalMobile(Long userId);
 
@@ -275,7 +275,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void unfreezeAccounts(List<Long> userIds, String reason);
 
     /**
-     * Reset User: replace the mobile and the email of a joined account with the personal mobile and
+     * Update Login Contacts: replace the mobile and the email of a joined account with the personal mobile and
      * the Work Email on the employee record, for a holder whose number or address changed and who
      * can no longer get a code. A value the record does not have leaves the account's as it is;
      * refused with {@code CONTACTS_UNCHANGED} when neither would change.

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
+import io.softa.framework.base.annotation.OptionItem;
 import io.softa.framework.base.annotation.OptionSet;
 
 /**
@@ -20,7 +21,12 @@ public enum LoginEvent {
     PASSWORD_SET("PasswordSet"),
     /** A request found the account Frozen or Deactivated and ended its session. */
     ORG_UNAVAILABLE("OrgUnavailable"),
-    /** Reset User or unbind-and-reinvite ended the session. */
+    /**
+     * An administrator's Update Login Contacts or Unbind &amp; Re-invite, or a re-hire reopening the
+     * account, ended the session. The code is from when the first was called Reset User; rows written
+     * under it are already in the history.
+     */
+    @OptionItem(label = "Signed Out by Administrator")
     RESET_USER("ResetUser"),
     TENANT_SWITCHED("TenantSwitched"),
     LOGOUT("Logout"),

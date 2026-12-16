@@ -5,7 +5,7 @@ import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
- * The audit reason for Reset User (W9) — and nothing else.
+ * The audit reason for Update Login Contacts (W9) — and nothing else.
  *
  * <p>It carries no contacts: the employee record is the single source of those (S-B / D23), so the
  * service reads them from there. What a client posts cannot decide where somebody's sign-in lands,

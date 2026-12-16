@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 /**
  * Who is a tenant administrator, and who may move where an administrator's codes go.
  *
- * <p>An administrator's account is entered with a verification code and nothing else. Reset User
+ * <p>An administrator's account is entered with a verification code and nothing else. Update Login Contacts
  * and Unbind &amp; Re-invite both point an account at the mobile on the employee record — which HR
  * edits. So on an administrator's account they are an administrator's to do: otherwise whoever may
  * edit that record and reset accounts writes their own number there, resets the administrator, and

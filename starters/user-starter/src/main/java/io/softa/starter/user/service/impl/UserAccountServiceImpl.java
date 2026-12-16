@@ -546,7 +546,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     static final String TEMPLATE_EMAIL_CHANGED = "user.enterprise-email-changed";
 
     /**
-     * Reset User: replace a joined account's mobile and email with the personal mobile and the Work
+     * Update Login Contacts: replace a joined account's mobile and email with the personal mobile and the Work
      * Email on the employee record, for a holder who can no longer get a code at what the account
      * has.
      *
@@ -1065,7 +1065,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     private static final Set<AccountStatus> CONTACTS_EDITABLE = EnumSet.of(AccountStatus.PENDING, AccountStatus.INVITED);
 
     static final String RESET_INSTEAD = "This account is already in use. Its mobile and email are its "
-            + "holder's to change — or use Reset User.";
+            + "holder's to change — or use Update Login Contacts.";
 
     @Override
     @Transactional

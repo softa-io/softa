@@ -220,7 +220,7 @@ app is not invited, or is frozen.
   name, a code for a mobile or an email no joined account has — is kept once, without a tenant,
   for the platform. A switch between tenants writes one row naming both accounts.
   `UserSecurityLog` keeps, the same way, the changes to how an account is signed in to: its
-  mobile, its email, its password, its status, Reset User, Unbind & Re-invite.
+  mobile, its email, its password, its status, Update Login Contacts, Unbind & Re-invite.
 
 ### Administrator accounts
 
@@ -237,7 +237,7 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and `UserAccount`, so the
   role wizard, a bulk grant, a dynamic role rule, an import and the account form are all covered).
   Closing an account is not that: off-boarding moves both aside and takes the roles with them.
-- **Only an administrator moves an administrator's codes.** Reset User (`resetWorkContacts`) and
+- **Only an administrator moves an administrator's codes.** Update Login Contacts (`resetWorkContacts`) and
   Unbind & Re-invite on an account holding Tenant Admin are refused unless the caller holds Tenant
   Admin too, or is the platform's super-administrator — whatever the caller's permissions say
   (`AdministratorAccounts.requireAdministratorFor`). Both take the new mobile and email from the
@@ -304,7 +304,7 @@ to lists, plus:
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
-| `resetWorkContacts` | Reset User: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
+| `resetWorkContacts` | Update Login Contacts: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
 | `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do |
 | `logout`, `getMyAccount`, `changeMyPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
@@ -390,7 +390,7 @@ every other session of the account; the device making the change stays signed in
   country no SMS route serves, so it cannot take that code). `confirm` with `sync: true` and the old
   value unverified is refused with `SYNC_NEEDS_VERIFICATION`, the code for the new value unspent.
   The ticket keeps a digest of the value the change set out from, and every later step refuses it
-  with `TICKET_EXPIRED` once the account holds another — HR's Reset User in between, say. Without
+  with `TICKET_EXPIRED` once the account holds another — HR's Update Login Contacts in between, say. Without
   that, the old value verified at the start would vouch for a number put on the account afterwards,
   and the joined accounts that number opens elsewhere, someone else's, would follow untold.
   A consultant's accounts are one identity: changing the mobile or the email of one changes the
@@ -415,7 +415,7 @@ They act on the caller only and carry no business permission: the application li
 ## Push devices
 
 The APP's push-device registrations (`AppPushDevice`, `/app/devices`) live in message-starter (its README, *Push
-devices*). The account flows here drop them: logout naming its token (`unregisterDevice`), Reset User and password
+devices*). The account flows here drop them: logout naming its token (`unregisterDevice`), Update Login Contacts and password
 reset (`unregisterPerson`), an account frozen or closed (`unregisterAccount`); a revoked session drops its own.
 
 ## Consultants
@@ -650,6 +650,10 @@ What clients change:
   and answers `{ticket, sync, tenants}`, and always takes a ticket — adding a mobile or an email is
   proved with `verifyCurrent` first (the password, or a code to the other contact, named by
   `channel`); `confirm` takes `sync` and answers `{synced, skipped}`; `sendOldCode` / `verifyOld` are new.
+- **Reset User is called Update Login Contacts.** Only the name people read changed: the endpoint
+  (`/UserAccount/resetWorkContacts`), the security-log action and login event `ResetUser`, and the
+  templates `user.reset-user` keep their codes. The login event now reads "Signed Out by
+  Administrator", since Unbind & Re-invite and a re-hire end a session under it too.
 - **`UserAccount.nickname`** is `preferredName`, on the generic model API as everywhere else.
 
 ## Programmatic API
@@ -678,7 +682,7 @@ Inject the service interfaces:
   `LoginService.authenticateByThirdParty`, which answers it as any sign-in.
 
 An account's own mobile and email are the account's. A change its holder makes
-(`/me/{contact}/confirm`) or HR's Reset User writes the account and nothing else — no event is
+(`/me/{contact}/confirm`) or HR's Update Login Contacts writes the account and nothing else — no event is
 published for the application to copy the value onto its records. The other direction is the
 application's to call, and only until the account is joined: `syncInviteEmail` and
 `syncInviteMobile` carry what HR wrote on the employee record onto an account nobody has joined yet,

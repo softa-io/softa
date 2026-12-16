@@ -19,7 +19,7 @@ public enum SessionRevokeReason {
     PASSWORD_RESET,
     /** An administrator changed the email or mobile the person signs in with. */
     LOGIN_IDENTIFIER_CHANGED,
-    /** HR ran Reset User on the person. */
+    /** HR ran Update Login Contacts on the person (named Reset User before 4.0.0). */
     RESET_USER,
     /** The account was handed back to be joined again: an Unbind & Re-invite, or a re-hire reopening it. */
     UNBOUND

@@ -36,10 +36,10 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.spy;
 
 /**
- * Reset User replaces a joined account's mobile and email with the personal mobile and the Work
+ * Update Login Contacts replaces a joined account's mobile and email with the personal mobile and the Work
  * Email on the employee record — that account's, in its own tenant — and nothing else.
  */
-class ResetUserTest {
+class UpdateLoginContactsTest {
 
     private static final Long ACCOUNT = 100L;
     private static final Long ACME = 1L;
@@ -53,7 +53,7 @@ class ResetUserTest {
     private final UserSecurityLogService securityLog = AccountServiceTestSupport.quiet(accountService);
     private final UserAccount account;
 
-    ResetUserTest() {
+    UpdateLoginContactsTest() {
         ReflectionTestUtils.setField(accountService, "messageService", messageService);
         ReflectionTestUtils.setField(accountService, "pushDeviceService", devices);
         account = accounts.add(ACCOUNT, ACME, AccountStatus.ACTIVE, row -> {

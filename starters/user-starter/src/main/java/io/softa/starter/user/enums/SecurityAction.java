@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
+import io.softa.framework.base.annotation.OptionItem;
 import io.softa.framework.base.annotation.OptionSet;
 
 /**
@@ -14,6 +15,11 @@ import io.softa.framework.base.annotation.OptionSet;
 @OptionSet
 public enum SecurityAction {
     ENTERPRISE_EMAIL_CHANGED("EnterpriseEmailChanged"),
+    /**
+     * HR's Update Login Contacts. Called Reset User before 4.0.0, and the code keeps that name:
+     * rows written under it are already in the log.
+     */
+    @OptionItem(label = "Update Login Contacts")
     RESET_USER("ResetUser"),
     UNBIND_AND_REINVITE("UnbindAndReinvite"),
     FROZEN("Frozen"),
