@@ -72,6 +72,12 @@ public class RelationLookupResolver {
      */
     @Autowired(required = false)
     private CompanyCountryResolver companyCountryResolver;
+    /**
+     * Optional: rewrites the cells of the related models an application widens the matching of; see
+     * {@link RelationLookupValueAdapter}. Absent, every to-one lookup matches exactly as typed.
+     */
+    @Autowired(required = false)
+    private List<RelationLookupValueAdapter> valueAdapters;
 
     /**
      * Describes a group of dotted-path lookup fields sharing the same root FK field.
@@ -376,7 +382,7 @@ public class RelationLookupResolver {
                                      List<String> lookupFields, Filters relationFilters,
                                      List<Map<String, Object>> rows,
                                      java.util.function.Function<Map<String, Object>, Collection<List<Object>>> keysOf) {
-        boolean partitioned = ModelManager.existModel(relatedModel) && ModelManager.getModel(relatedModel).isMultiCountry();
+        boolean partitioned = isPartitionedByCountry(relatedModel);
         Map<String, Set<List<Object>>> keysByCountry = new LinkedHashMap<>();
         // Identity-keyed: rows are mutable maps whose hash changes as ids are written back.
         Map<Map<String, Object>, String> countryByRow = new IdentityHashMap<>();
@@ -401,6 +407,10 @@ public class RelationLookupResolver {
             resolved.put(country, modelService.getIdsByBusinessKeys(relatedModel, lookupFields, bucket.getValue(), scope));
         }
         return new Bucketed(resolved, countryByRow);
+    }
+
+    private static boolean isPartitionedByCountry(String relatedModel) {
+        return ModelManager.existModel(relatedModel) && ModelManager.getModel(relatedModel).isMultiCountry();
     }
 
     /** The per-country lookup results plus, per row, which bucket it was resolved in. */
@@ -516,6 +526,9 @@ public class RelationLookupResolver {
             handleEmptyAndCleanup(rows, group);
             return;
         }
+        RelationLookupValueAdapter adapter = adapterFor(group);
+        Map<Map<String, Object>, List<Object>> typedKeys = adapter == null ? Map.of()
+                : canonicalize(modelName, templateCountry, rows, group, adapter);
 
         // Step 2: Batch query related model to get businessKey -> id mapping, per row country when the
         // target is partitioned by country (see the class comment).
@@ -558,13 +571,77 @@ public class RelationLookupResolver {
                     inFile.add(new InFileReferences.Reference(row, group.rootField(),
                             subject, group.lookupFields(), key, target));
                 } else if (outsideGrant.contains(keyValues)) {
-                    markFailure(row, buildOutsideGrantMessage(subject, keyValues), skipException);
+                    markFailure(row, buildOutsideGrantMessage(subject, typedKeys.getOrDefault(row, keyValues)), skipException);
                 } else {
-                    markFailure(row, buildNotFoundMessage(subject, group, keyValues), skipException);
+                    List<Object> typed = typedKeys.getOrDefault(row, keyValues);
+                    String message = adapter == null ? null : adapter.notFoundMessage(subject, typed);
+                    markFailure(row, message != null ? message : buildNotFoundMessage(subject, group, typed), skipException);
                 }
             }
             removeDottedPaths(row, group);
         }
+    }
+
+    /** The first adapter that widens the matching of this group's related model, or null. */
+    private RelationLookupValueAdapter adapterFor(LookupGroup group) {
+        if (valueAdapters == null) {
+            return null;
+        }
+        for (RelationLookupValueAdapter adapter : valueAdapters) {
+            if (adapter.supports(group.relatedModel(), group.lookupFields())) {
+                return adapter;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Writes the adapter's stored values over the cells it can map, before the lookup reads them. Asked per
+     * country of a partitioned target, as the lookup is: a number one country gives a group may be another
+     * group's elsewhere.
+     *
+     * @return each rewritten row's tuple as typed, so a miss is still reported in the file's own words
+     */
+    private Map<Map<String, Object>, List<Object>> canonicalize(String modelName, String templateCountry,
+                                                                List<Map<String, Object>> rows, LookupGroup group,
+                                                                RelationLookupValueAdapter adapter) {
+        boolean partitioned = isPartitionedByCountry(group.relatedModel());
+        Map<String, Map<Map<String, Object>, List<Object>>> rowsByCountry = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            List<Object> keyValues = row.containsKey(FileConstant.FAILED_REASON) ? null : extractKeyValues(row, group);
+            if (keyValues != null) {
+                String country = partitioned ? countryOfRow(modelName, row, templateCountry) : null;
+                rowsByCountry.computeIfAbsent(country, ignored -> new IdentityHashMap<>()).put(row, keyValues);
+            }
+        }
+        Map<Map<String, Object>, List<Object>> typedKeys = new IdentityHashMap<>();
+        rowsByCountry.forEach((country, typedByRow) -> {
+            Map<List<Object>, List<Object>> canonical = adapter.canonicalKeys(group.relatedModel(), group.lookupFields(),
+                    country, Collections.unmodifiableSet(new LinkedHashSet<>(typedByRow.values())));
+            if (canonical == null || canonical.isEmpty()) {
+                return;
+            }
+            Set<List<Object>> malformed = new LinkedHashSet<>();
+            typedByRow.forEach((row, typed) -> {
+                List<Object> mapped = canonical.get(typed);
+                if (mapped == null) {
+                    return;
+                }
+                if (mapped.size() != group.dottedPaths().size()) {
+                    malformed.add(typed);
+                    return;
+                }
+                typedKeys.put(row, typed);
+                for (int i = 0; i < group.dottedPaths().size(); i++) {
+                    row.put(group.dottedPaths().get(i), mapped.get(i));
+                }
+            });
+            if (!malformed.isEmpty()) {
+                log.warn("{} mapped {} value(s) of {} to a tuple that does not fit the columns {}; they are matched as typed.",
+                        adapter.getClass().getSimpleName(), malformed.size(), group.relatedModel(), group.dottedPaths());
+            }
+        });
+        return typedKeys;
     }
 
     /**
