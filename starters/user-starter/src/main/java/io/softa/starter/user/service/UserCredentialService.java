@@ -1,6 +1,5 @@
 package io.softa.starter.user.service;
 
-import java.time.LocalDateTime;
 
 import java.util.Collection;
 import java.util.Optional;
@@ -47,18 +46,9 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
     /**
      * Store the account's own password, chosen by its owner. Enforces the strength rules here, so no
      * caller can forget them; ends any lock and any run of wrong passwords, which were against the old
-     * one; and marks the password as no longer an initial one.
+     * one.
      */
     void setPassword(UserAccount account, String rawPassword);
-
-    /**
-     * Store a password generated for the account on an administrator's request. Like
-     * {@link #setPassword}, except that it is marked initial — signing in with it leads to setting
-     * one's own first — and that the strength rules are not applied: they are rules for a password a
-     * person chooses, and this one is generated. It stops working for password sign-in at
-     * {@code expiresAt}.
-     */
-    void setInitialPassword(UserAccount account, String rawPassword, LocalDateTime expiresAt);
 
     /**
      * Remove the account's password, lock and failure count: the account is closed, reopened for a
@@ -72,25 +62,6 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
 
     /** Of these accounts, the ones whose password sign-in is locked right now. */
     Set<Long> findPasswordLockedAccounts(Collection<Long> accountIds);
-
-    /** Of these accounts, the ones still on a password an administrator set. */
-    Set<Long> findInitialPasswordAccounts(Collection<Long> accountIds);
-
-    /**
-     * Every account still on a password an administrator set, in the tenants the caller's read
-     * reaches now — its own, or all of them inside a cross-tenant window. For the account list's
-     * filter on that mark, which is not a column of the account.
-     */
-    Set<Long> findInitialPasswordAccounts();
-
-    /** Of these accounts, the ones still on an initial password that has expired. */
-    Set<Long> findExpiredInitialPasswordAccounts(Collection<Long> accountIds);
-
-    /**
-     * Every account still on an initial password that has expired, in the tenants the caller's read
-     * reaches now. For the account list's filter on that mark, as {@link #findInitialPasswordAccounts()}.
-     */
-    Set<Long> findExpiredInitialPasswordAccounts();
 
     /**
      * Count a wrong password against the account, and lock it on the {@link #FAILURES_BEFORE_LOCK}-th

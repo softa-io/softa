@@ -53,6 +53,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -98,6 +99,7 @@ class MyCredentialServiceTest {
     private final UserSecurityLogService securityLog = mock(UserSecurityLogService.class);
     private final LoginHistoryRecorder history = mock(LoginHistoryRecorder.class);
     private final TenantInfoService tenants = mock(TenantInfoService.class);
+    private final PasswordChangeNotices passwordNotices = mock(PasswordChangeNotices.class);
     private final MyCredentialServiceImpl service = new MyCredentialServiceImpl();
     private final UserAccount account = new UserAccount();
     private final UserCredential credential = new UserCredential();
@@ -118,6 +120,7 @@ class MyCredentialServiceTest {
         ReflectionTestUtils.setField(service, "history", history);
         ReflectionTestUtils.setField(service, "mobileFormat", InvitationServiceTestSupport.mobileFormat());
         ReflectionTestUtils.setField(service, "tenantInfoService", tenants);
+        ReflectionTestUtils.setField(service, "passwordNotices", passwordNotices);
         // No transaction is open in a unit test: each "new transaction" runs its work at once, and
         // what waits for a commit runs at once too.
         ReflectionTestUtils.setField(service, "transactionManager", mock(PlatformTransactionManager.class));
@@ -262,8 +265,8 @@ class MyCredentialServiceTest {
 
     private String proved(Contact contact, String method) {
         return "password".equals(method)
-                ? signedIn(() -> service.verifyCurrent(contact, "password", null, "right"))
-                : signedIn(() -> service.verifyCurrent(contact, "code", "123456", null));
+                ? signedIn(() -> service.verifyCurrent(contact, "password", null, "right", null))
+                : signedIn(() -> service.verifyCurrent(contact, "code", "123456", null, null));
     }
 
     private NewValueCheck named(Contact contact, String method, String newValue) {
@@ -363,9 +366,27 @@ class MyCredentialServiceTest {
         verify(codeGuard).verify(EMAIL, "123456");
         verify(credentialService).setPassword(account, "N3w-password");
         verify(sessions).revokeAccount(ACCOUNT, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-        assertThat(logged(SecurityAction.PASSWORD_CHANGED, ACCOUNT)).isNotNull();
+        // Logged with the notice, which goes to the contact the code did not: the email took it here.
+        verify(passwordNotices).afterCommit(eq(account),
+                argThat(row -> row.getAction() == SecurityAction.PASSWORD_CHANGED), eq(Contact.EMAIL));
         // Spent: the same ticket does not change it twice.
         assertThatThrownBy(() -> signedIn(() -> service.changePassword(ticket, "An0ther-password")))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+    }
+
+    @Test
+    void aPasswordChangedByTheMobilesCode_isToldToTheEmail() {
+        String ticket = signedIn(() -> service.verifyCodeForPassword(Contact.MOBILE, "123456"));
+        signedIn(() -> service.changePassword(ticket, "N3w-password"));
+
+        verify(passwordNotices).afterCommit(eq(account), any(UserSecurityLog.class), eq(Contact.MOBILE));
+    }
+
+    @Test
+    void aPasswordTicket_isNotOneForChangingTheMobile() {
+        String ticket = signedIn(() -> service.verifyCodeForPassword(Contact.MOBILE, "123456"));
+
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
     }
 
@@ -480,12 +501,12 @@ class MyCredentialServiceTest {
     void aWrongPassword_countsTowardTheSameLockAsSigningIn() {
         when(credentialService.recordPasswordFailure(credential)).thenReturn(2L);
 
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong")))
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong", null)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT));
         verify(credentialService).recordPasswordFailure(credential);
 
         when(credentialService.recordPasswordFailure(credential)).thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong")))
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong", null)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED));
         verify(history).record(LoginEvent.LOCKED, ACCOUNT, ACME, null, null, null);
     }
@@ -494,7 +515,7 @@ class MyCredentialServiceTest {
     void aLockedPassword_cannotProveItIsThem() {
         when(credentialService.isPasswordLocked(credential)).thenReturn(true);
 
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "right")))
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "right", null)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED));
     }
 
@@ -502,7 +523,7 @@ class MyCredentialServiceTest {
     void anAccountWithNoPassword_provesItWithACode() {
         when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
 
-        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "right")))
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "right", null)))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("no password");
         assertThat(proved(Contact.MOBILE, "code")).isNotBlank();
         verify(codeGuard).verify(MOBILE, "123456");
@@ -715,18 +736,69 @@ class MyCredentialServiceTest {
     // ── the first mobile, the first email ───────────────────────────
 
     @Test
-    void anAccountWithNoMobileYet_addsOneWithTheNewNumbersCodeAlone() {
+    void anAccountWithNoMobileYet_cannotAddOne_withoutProvingItIsThem() {
+        // A way in that outlives the session: an unattended session must not be able to add one.
         account.setMobile(null);
 
-        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE));
+        assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE)))
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
+        assertThat(codes()).isEmpty();
+    }
+
+    @Test
+    void anAccountWithNoMobileYet_addsOne_provedByACodeToItsEmail() {
+        account.setMobile(null);
+
+        String ticket = signedIn(() -> service.verifyCurrent(Contact.MOBILE, "code", "123456", null, Contact.EMAIL));
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE));
         signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", true));
 
+        verify(codeGuard).verify(EMAIL, "123456");
         assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_NONE);
         assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
         // Nothing was replaced: nobody to tell, and no other tenant holds "the old value".
         assertThat(notices()).isEmpty();
         verify(accountService, never()).listJoinedElsewhere(any(), any());
         assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT).getOldValue()).isNull();
+    }
+
+    @Test
+    void anAccountWithNoEmailYet_addsOne_provedByItsPassword_andTheCodeNeedNotBeNamed() {
+        account.setEmail(null);
+
+        String ticket = proved(Contact.EMAIL, "password");
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.EMAIL, ticket, NEW_EMAIL));
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+        assertThat(account.getEmail()).isEqualTo(NEW_EMAIL);
+
+        // A code with no channel named goes to the other contact when adding: the mobile here.
+        account.setEmail(null);
+        assertThat(proved(Contact.EMAIL, "code")).isNotBlank();
+        verify(codeGuard).verify(MOBILE, "123456");
+    }
+
+    @Test
+    void theCodeMustBeTheOneTheStepAsksFor() {
+        // Replacing: the code went to the value replaced, not to the other contact.
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "code", "123456", null,
+                Contact.EMAIL))).hasMessage("Verify with the code sent to your current login mobile, or with your password.");
+        // Adding: the contact being added has no value to have taken one.
+        account.setMobile(null);
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "code", "123456", null,
+                Contact.MOBILE))).hasMessage("Verify with the code sent to your login email, or with your password.");
+        verify(codeGuard, never()).verify(anyString(), anyString());
+    }
+
+    @Test
+    void anAccountWithNothingToProveItWith_isSentToItsAdministrator() {
+        account.setMobile(null);
+        account.setEmail(null);
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
+
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "code", "123456", null, null)))
+                .hasMessage("Ask your organization administrator to add your login mobile.");
+        assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.EMAIL, "password", null, "x", null)))
+                .hasMessage("Ask your organization administrator to add your login email.");
     }
 
     @Test
@@ -901,7 +973,8 @@ class MyCredentialServiceTest {
     @Test
     void anAccountThatHadNoMobile_cannotConfirmOnceOneWasPutOnIt() {
         account.setMobile(null);
-        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE));
+        String ticket = proved(Contact.MOBILE, "password");
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE));
         account.setMobile(MOBILE);
 
         assertThatThrownBy(() -> signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false)))

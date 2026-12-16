@@ -43,6 +43,11 @@ public class VerificationCodeGuard {
     /** Codes are 6 digits and live 5 minutes. */
     public static final int CODE_LENGTH = 6;
     public static final int CODE_TTL_SECONDS = 300;
+    /**
+     * How long a code that passed {@link #check} stays good for the step that spends it, from that
+     * check: the person still has the next screen to fill in (a new password to think of).
+     */
+    public static final int CHECKED_TTL_SECONDS = 900;
 
     /** One send per channel per minute. */
     private static final int SEND_INTERVAL_SECONDS = 60;
@@ -101,6 +106,8 @@ public class VerificationCodeGuard {
     /** Store a freshly issued code, resetting this code's attempt budget. */
     public void store(String identifier, String code) {
         cacheService.save(key("code", identifier), code, CODE_TTL_SECONDS);
+        // A new code has not been checked yet: the hold an earlier one earned is not its to keep.
+        cacheService.clear(key("checked", identifier));
         // A new code gets a full budget. The CONSECUTIVE counter is deliberately NOT reset —
         // resetting it here would make "request a new code" the way to clear a ban.
         cacheService.clear(key("attempts", identifier));
@@ -122,6 +129,9 @@ public class VerificationCodeGuard {
      * Check a submitted code without spending it — for a flow that asks for the code on one screen
      * and acts on it on the next (forgot password: the code, then the new password), so a wrong code
      * is caught where it was typed. The action itself then calls {@link #verify}, which spends it.
+     *
+     * <p>The first right check keeps the code for {@link #CHECKED_TTL_SECONDS} from then, however
+     * little it had left from its sending. Only the first: checking again does not push it further.
      *
      * <p>Not a cheaper oracle than {@link #verify}: a check draws on the same attempt budget and the
      * same ban, a wrong check counts exactly as a wrong verify does, and a right check resets nothing —
@@ -145,14 +155,19 @@ public class VerificationCodeGuard {
             throw untried(AccountErrorCodes.CODE_EXPIRED, "This code has expired. Please request a new one.");
         }
         if (expected.equals(submitted)) {
-            // A check leaves everything as it was. Clearing the counters while the code stays alive
+            // A check leaves the counters as they were. Clearing them while the code stays alive
             // would hand a fresh budget against that same code to whoever keeps guessing at it.
             if (!spend) {
+                if (cacheService.get(key("checked", identifier)) == null) {
+                    cacheService.save(key("checked", identifier), "1", CHECKED_TTL_SECONDS);
+                    cacheService.save(key("code", identifier), expected, CHECKED_TTL_SECONDS);
+                }
                 return;
             }
             // Spent: the code goes, and both counters with it — the consecutive one exists to catch
             // a run of failures, and this run ended.
             cacheService.clear(key("code", identifier));
+            cacheService.clear(key("checked", identifier));
             cacheService.clear(key("attempts", identifier));
             cacheService.clear(key("consecutive", identifier));
             return;

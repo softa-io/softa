@@ -47,10 +47,6 @@ public final class AccountErrorCodes {
     public static final String SYNC_NEEDS_VERIFICATION = "SYNC_NEEDS_VERIFICATION";
     /** The invitation's account has been joined already. */
     public static final String ALREADY_JOINED = "ALREADY_JOINED";
-    /** A password is already set, so the first-password step does not apply. */
-    public static final String PASSWORD_ALREADY_SET = "PASSWORD_ALREADY_SET";
-    /** The APP asked to enter a company before setting the first password it owes. */
-    public static final String PASSWORD_REQUIRED = "PASSWORD_REQUIRED";
     /** A step ticket of a self-service change (password, mobile, email) expired, was used, or is not this step's. */
     public static final String TICKET_EXPIRED = "TICKET_EXPIRED";
     /** The account has no mobile, so no code can be sent to it. */
@@ -90,13 +86,8 @@ public final class AccountErrorCodes {
     public static final String SWITCH_NEEDS_VERIFICATION = "SWITCH_NEEDS_VERIFICATION";
     /** The account has neither a mobile number nor an email, so there is nothing to prove: it cannot switch. */
     public static final String SWITCH_UNAVAILABLE = "SWITCH_UNAVAILABLE";
-    /**
-     * This password does not open the account: the account signs in with verification codes only, or
-     * it is a tenant administrator's and the password is an initial one somebody else set.
-     */
+    /** This password does not open the account: the account signs in with verification codes only. */
     public static final String PASSWORD_LOGIN_NOT_ALLOWED = "PASSWORD_LOGIN_NOT_ALLOWED";
-    /** The initial password was right but its time is up: an administrator sets a new one. */
-    public static final String INITIAL_PASSWORD_EXPIRED = "INITIAL_PASSWORD_EXPIRED";
 
     private AccountErrorCodes() {
     }

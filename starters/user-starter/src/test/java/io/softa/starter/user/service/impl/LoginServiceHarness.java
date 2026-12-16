@@ -15,6 +15,7 @@ import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.framework.web.session.SessionStore;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.message.service.MessageService;
+import io.softa.starter.user.dto.JoinEntry;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.entity.UserSecurityLog;
@@ -62,6 +63,7 @@ final class LoginServiceHarness {
     final LoginHistoryRecorder history = mock(LoginHistoryRecorder.class);
     final UserSecurityLogService securityLog = mock(UserSecurityLogService.class);
     final AppPushDeviceService pushDeviceService = mock(AppPushDeviceService.class);
+    final PasswordChangeNotices passwordNotices = mock(PasswordChangeNotices.class);
 
     private final List<UserAccount> accounts = new ArrayList<>();
     private final Map<String, Long> tenantIds = new HashMap<>();
@@ -107,10 +109,14 @@ final class LoginServiceHarness {
             return row;
         });
         when(sessionStore.create(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn("session-new");
+        // A join link whose page asks for a code, unless a test says it sets a password.
+        when(invitationService.inspectJoinToken(any())).thenReturn(
+                JoinEntry.usable("Acme", null, null, null, null, null, false, true));
 
         for (String field : List.of("cacheService", "accountService", "accountInfoService", "credentialService",
                 "administrators", "invitationService", "codeGuard", "consultantService", "proofGuard",
-                "messageService", "sessionStore", "sessionService", "history", "securityLog", "pushDeviceService")) {
+                "messageService", "sessionStore", "sessionService", "history", "securityLog", "pushDeviceService",
+                "passwordNotices")) {
             ReflectionTestUtils.setField(service, field, ReflectionTestUtils.getField(this, field));
         }
         ReflectionTestUtils.setField(service, "tenantInfoService", tenants);

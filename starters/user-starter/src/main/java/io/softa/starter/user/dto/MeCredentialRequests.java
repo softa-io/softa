@@ -30,14 +30,16 @@ public final class MeCredentialRequests {
 
     /**
      * Proof it is the account's holder: {@code method} is {@code code} or {@code password}, with
-     * {@code verificationCode} or {@code password} filled in.
+     * {@code verificationCode} or {@code password} filled in. {@code channel} names the contact the
+     * code was sent to ({@code mobile} or {@code email}) — needed when adding a contact, whose code
+     * goes to the other one; omitted, it is the contact being replaced.
      */
-    public record VerifyCurrentBody(String method, String verificationCode, String password) {
+    public record VerifyCurrentBody(String method, String verificationCode, String password, String channel) {
     }
 
     /**
-     * The new mobile (with its country code) or the new email. {@code ticket} is the one from
-     * proving the current value; none when the account has no current value to prove.
+     * The new mobile (with its country code) or the new email, with the ticket from proving it is the
+     * holder ({@code verifyCurrent}) — adding a contact as much as replacing one.
      */
     public record CheckNewBody(String ticket, String newValue) {
     }

@@ -36,7 +36,6 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
-import io.softa.starter.user.config.InitialPasswordProperties;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.WorkContacts;
@@ -53,8 +52,6 @@ import io.softa.starter.user.util.LoginIdentifiers;
 import io.softa.starter.user.template.ResetUserVariables;
 import io.softa.starter.user.template.EnterpriseEmailChangedVariables;
 import io.softa.starter.user.service.UserCredentialService;
-import io.softa.starter.user.dto.InitialPasswordResult;
-import io.softa.starter.user.template.InitialPasswordSetVariables;
 
 /**
  * UserAccount Model Service Implementation
@@ -128,12 +125,12 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @Autowired(required = false)
     private TenantInfoService tenantInfoService;
 
+    @Autowired
+    private PasswordChangeNotices passwordNotices;
+
     /** The legal entity's calendar, for the time a security notice prints. */
     @Autowired(required = false)
     private CompanyClock companyClock;
-
-    @Autowired
-    private InitialPasswordProperties initialPasswordProperties;
 
     /** Tells a tenant's records of an account's new mobile or email — see changeMobile, changeEmail. */
     /** @Lazy: the consultant service reads and writes accounts through this one. */
@@ -791,7 +788,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      * legal entity on the employee record: the notice tells the person when to look back to, on the
      * clock they work by, and seconds only make it read like a log line.
      */
-    String noticeTimeOf(UserAccount account) {
+    @Override
+    public String noticeTimeOf(UserAccount account) {
         return LocalDateTime.now(this.noticeZoneOf(account)).format(NOTICE_TIME);
     }
 
@@ -1208,8 +1206,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // Every other device signed into this account is signed out; this one stays.
         sessionService.revokeAccount(userId, sessionService.currentSessionId(),
                 SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED,
-                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, user));
+        // Proved with the current password, not a code: both the mobile and the email are told.
+        passwordNotices.afterCommit(user, securityLog.entry(SecurityAction.PASSWORD_CHANGED,
+                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, user), null);
         log.info("User ID {} changed their password successfully.", userId);
     }
 
@@ -1229,130 +1228,6 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         Context context = ContextHolder.cloneContext();
         context.setSkipPermissionCheck(true);
         return ContextHolder.callWith(context, () -> this.getById(userId));
-    }
-
-    @Override
-    public boolean canSetMyFirstPassword() {
-        Long userId = ContextHolder.getContext().getUserId();
-        if (userId == null) {
-            return false;
-        }
-        // The precondition setMyFirstPassword enforces, asked ahead of time so a screen can offer
-        // the right form. Nothing is being done, only answered: an account that cannot be read is
-        // a false, not an error.
-        return this.getMyOwnAccount(userId)
-                .filter(account -> !credentialService.hasPassword(userId)
-                        && administrators.ownPasswordAllowed(account, false))
-                .isPresent();
-    }
-
-    @Override
-    @Transactional
-    public void setMyFirstPassword(String newPassword) {
-        Assert.notBlank(newPassword, "New password cannot be empty.");
-        Long userId = ContextHolder.getContext().getUserId();
-        Assert.notNull(userId, "Cannot set a password without logged-in user context.");
-
-        UserAccount user = this.getMyOwnAccount(userId)
-                .orElseThrow(() -> new BusinessException("Current user not found."));
-        if (credentialService.hasPassword(userId)) {
-            // Whoever holds this session already had a way in that they must prove again. Letting
-            // the call through here would turn "I forgot my password" into "I am already inside",
-            // which is the one thing the change-password flow exists to prevent.
-            throw new BusinessException(
-                    "A password is already set — use change password instead.");
-        }
-        this.requireOwnPasswordAllowed(user);
-        // Strength is enforced inside setPassword.
-        credentialService.setPassword(user, newPassword);
-
-        log.info("User ID {} set their first password.", userId);
-    }
-
-    /** The notice to an account's holder that an administrator set an initial password for it. */
-    static final String TEMPLATE_INITIAL_PASSWORD = "user.initial-password-set";
-
-    @Override
-    @Transactional
-    public InitialPasswordResult setInitialPassword(Long accountId) {
-        Assert.notNull(accountId, "accountId is required");
-        UserAccount account = this.getById(accountId).orElseThrow(() -> new BusinessException("User not found."));
-        if (accountId.equals(ContextHolder.getContext().getUserId())) {
-            throw new BusinessException("You cannot set an initial password for your own account.");
-        }
-        AccountStatus status = account.getStatus();
-        if (status == AccountStatus.INVITED) {
-            throw new BusinessException("This account has an invitation out. Revoke the invitation first.");
-        }
-        if (status == AccountStatus.FROZEN) {
-            throw new BusinessException("This account is frozen. Unfreeze it first.");
-        }
-        if (status != AccountStatus.PENDING && status != AccountStatus.ACTIVE && status != AccountStatus.LOCKED) {
-            throw new BusinessException("An initial password cannot be set for a closed account.");
-        }
-        if (administrators.codeOnly(account)) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
-                    "This account signs in with a verification code, so it has no password to set.");
-        }
-        // Whoever sets an initial password has seen it, and could sign in as the administrator.
-        if (administrators.isTenantAdmin(account.getId())) {
-            throw new BusinessException("A tenant administrator sets their own password, so an initial "
-                    + "password cannot be set for this account.");
-        }
-        if (StringUtils.isBlank(account.getUsername())) {
-            throw new BusinessException("This account has no user name to sign in with a password.");
-        }
-
-        boolean wasLocked = credentialService.findByAccount(accountId)
-                .map(credentialService::isPasswordLocked).orElse(false);
-        String password = InitialPasswords.generate();
-        LocalDateTime expiresAt = LocalDateTime.now().plusDays(initialPasswordProperties.getValidDays());
-        // Replaces whatever password there was, and with it the lock and the failure count.
-        credentialService.setInitialPassword(account, password, expiresAt);
-        if (wasLocked) {
-            loginHistory.record(LoginEvent.UNLOCKED, accountId, account.getTenantId(), null, null, null);
-        }
-        if (status == AccountStatus.PENDING) {
-            // Its holder can sign in from now on: that is what Active means. No invitation is sent.
-            account.setStatus(AccountStatus.ACTIVE);
-            account.setActivationTime(LocalDateTime.now());
-            this.updateOne(account);
-            this.logStatusChange(account, AccountStatus.PENDING, AccountStatus.ACTIVE,
-                    SecurityLogSource.USER_ACCOUNTS, "Initial password set");
-        }
-        // A reset link mailed before this would set yet another password behind the administrator's back.
-        invitationService.revokeOutstandingLinks(accountId);
-        // Whoever knew the old password may be signed in; this account only — its password is its own.
-        sessionService.revokeAccount(accountId, null, SessionRevokeReason.PASSWORD_RESET);
-        this.unregisterDevices(accountId);
-
-        // The holder is told, at their own mobile and email: an administrator who set a password for
-        // an account can sign in to it, and the person it belongs to should know that it happened.
-        // The password is not in the notice. A failed send does not undo the change; it is recorded.
-        Long tenantId = account.getTenantId();
-        InitialPasswordSetVariables vars = new InitialPasswordSetVariables(this.noticeNameOf(account),
-                this.companyNameOf(tenantId), this.noticeTimeOf(account));
-        List<String> channels = new ArrayList<>();
-        List<String> results = new ArrayList<>();
-        if (StringUtils.isNotBlank(account.getMobile()) && messageService.canSendSms(account.getMobile())) {
-            channels.add("sms");
-            results.add("sms:" + this.remind(tenantId, () -> messageService.sendSms(SendSmsDTO.ofTemplate(
-                    account.getMobile(), TEMPLATE_INITIAL_PASSWORD, vars, MessageScope.PLATFORM))));
-        }
-        if (StringUtils.isNotBlank(account.getEmail())) {
-            channels.add("email");
-            results.add("email:" + this.remind(tenantId, () -> messageService.sendMail(SendMailDTO.ofTemplate(
-                    List.of(account.getEmail()), TEMPLATE_INITIAL_PASSWORD, vars, MessageScope.PLATFORM))));
-        }
-        UserSecurityLog row = securityLog.entry(SecurityAction.INITIAL_PASSWORD_SET,
-                SecurityLogSource.USER_ACCOUNTS, account);
-        row.setReminderChannels(String.join(",", channels));
-        row.setReminderResult(String.join(",", results));
-        securityLog.record(row);
-        log.info("Initial password set for account {} by {}.", accountId, ContextHolder.getContext().getUserId());
-        return new InitialPasswordResult(this.noticeNameOf(account),
-                tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
-                account.getUsername(), password, expiresAt);
     }
 
     @Override

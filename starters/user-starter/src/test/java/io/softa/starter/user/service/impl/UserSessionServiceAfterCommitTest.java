@@ -6,20 +6,15 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,12 +25,10 @@ import static org.mockito.Mockito.when;
 class UserSessionServiceAfterCommitTest {
 
     private final SessionStore store = mock(SessionStore.class);
-    private final CacheService cache = mock(CacheService.class);
     private final UserSessionServiceImpl service = new UserSessionServiceImpl();
 
     UserSessionServiceAfterCommitTest() {
         ReflectionTestUtils.setField(service, "sessionStore", store);
-        ReflectionTestUtils.setField(service, "cacheService", cache);
     }
 
     @AfterEach
@@ -63,13 +56,10 @@ class UserSessionServiceAfterCommitTest {
         service.revokeAccount(100L, SessionRevokeReason.UNBOUND);
         service.revokeAccount(200L, "keep", SessionRevokeReason.PASSWORD_RESET);
         verify(store, never()).revokeAccount(any(), any(), any());
-        // The account's pending sign-in step is voided at once, and again at commit.
-        verify(cache).save(eq("login:credentials-changed:account:200"), anyString(), anyInt());
 
         commit();
         verify(store).revokeAccount(100L, null, SessionRevokeReason.UNBOUND);
         verify(store).revokeAccount(200L, "keep", SessionRevokeReason.PASSWORD_RESET);
-        verify(cache, times(2)).save(eq("login:credentials-changed:account:200"), anyString(), anyInt());
     }
 
     @Test

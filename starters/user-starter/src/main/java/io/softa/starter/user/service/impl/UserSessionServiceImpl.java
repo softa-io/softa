@@ -8,9 +8,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import org.apache.commons.lang3.math.NumberUtils;
 
-import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
 import io.softa.starter.user.service.UserSessionService;
@@ -26,17 +24,8 @@ import io.softa.framework.web.session.SessionRecord;
 @Service
 public class UserSessionServiceImpl implements UserSessionService {
 
-    /**
-     * How long a person-wide revocation is remembered for the sign-in tokens it voids: longer than
-     * any such token lives, so none issued before it can outlast the mark.
-     */
-    static final int CREDENTIAL_MARK_TTL_SECONDS = 15 * 60;
-
     @Autowired
     private SessionStore sessionStore;
-
-    @Autowired
-    private CacheService cacheService;
 
     @Override
     public String currentSessionId() {
@@ -70,18 +59,7 @@ public class UserSessionServiceImpl implements UserSessionService {
         if (accountId == null) {
             return 0;
         }
-        // Marked now, so a sign-in step racing this change is refused, and again after the commit, so
-        // the mark covers the whole time a token issued before the change could still be spent.
-        this.markCredentialsChanged(accountId);
-        return afterCommit(() -> {
-            this.markCredentialsChanged(accountId);
-            return sessionStore.revokeAccount(accountId, keepSessionId, reason);
-        });
-    }
-
-    private void markCredentialsChanged(Long accountId) {
-        cacheService.save(credentialMarkKey(accountId), String.valueOf(System.currentTimeMillis()),
-                CREDENTIAL_MARK_TTL_SECONDS);
+        return afterCommit(() -> sessionStore.revokeAccount(accountId, keepSessionId, reason));
     }
 
     /**
@@ -104,18 +82,5 @@ public class UserSessionServiceImpl implements UserSessionService {
             }
         });
         return 0;
-    }
-
-    @Override
-    public boolean credentialsChangedSince(Long accountId, long issuedAtMillis) {
-        if (accountId == null) {
-            return false;
-        }
-        long changedAt = NumberUtils.toLong(cacheService.get(credentialMarkKey(accountId)), -1L);
-        return changedAt >= issuedAtMillis;
-    }
-
-    private static String credentialMarkKey(Long accountId) {
-        return "login:credentials-changed:account:" + accountId;
     }
 }

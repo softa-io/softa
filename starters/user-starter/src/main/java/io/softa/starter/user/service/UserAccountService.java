@@ -11,7 +11,6 @@ import io.softa.framework.orm.service.EntityService;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.dto.InitialPasswordResult;
 
 /**
  * UserAccount Model Service Interface
@@ -109,7 +108,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     /**
      * Re-hire: reopen a closed account as {@code PENDING}, with the contacts on its employee record
      * (else the ones it closed with), keeping its user name and name. Sends nothing — HR follows
-     * with the ordinary Send Invitation, or sets an initial password.
+     * with the ordinary Send Invitation, or copies the invitation link.
      *
      * @throws io.softa.framework.base.exception.BusinessException unless the row is DEACTIVATED
      */
@@ -176,6 +175,12 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     String noticeNameOf(UserAccount account);
 
     /**
+     * Now, as a security notice about this account prints it: to the minute, in the time zone of the
+     * legal entity on its employee record ({@code 2026-11-12 13:00}).
+     */
+    String noticeTimeOf(UserAccount account);
+
+    /**
      * Why the employee record's new Work Email cannot go on this account, or null when it can: the
      * account is not joined yet ({@link #syncInviteEmail}) and another account of the same tenant
      * holds the address. The same address in another tenant is another account, and no obstacle.
@@ -212,8 +217,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
 
     /**
      * Reopen a closed account for somebody taken on again: Pending, with the contacts given, no
-     * roles and no password — they accept a new invitation, or an administrator sets an initial
-     * password. The account keeps its id, so the records that point at it still do.
+     * roles and no password — they accept a new invitation. The account keeps its id, so the records that point at it still do.
      *
      * <p>Refused when the user name, the email or the mobile names another account of its tenant.
      *
@@ -233,27 +237,6 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     void changeMyPassword(String currentPassword, String newPassword);
 
     /**
-     * Sets a FIRST password for the signed-in account, which has none: its holder joined with a
-     * verification code and never chose one.
-     *
-     * <p>Separate from {@link #changeMyPassword} because that method demands the current password,
-     * which is precisely what this account does not have.
-     *
-     * <p>Refuses when a password already exists. Without that check this would be an
-     * authenticated password reset with no proof of the old one — any hijacked session could
-     * silently take the account over. Refused, too, for an account that signs in with verification
-     * codes only, and for one with no user name to sign in with.
-     */
-    void setMyFirstPassword(String newPassword);
-
-    /**
-     * Whether {@link #setMyFirstPassword} would be accepted for the signed-in account: it has no
-     * password yet, and may have one. For a screen deciding which form to offer — a form that
-     * cannot succeed must not be shown.
-     */
-    boolean canSetMyFirstPassword();
-
-    /**
      * The caller's own account, read past row scope. UserAccount carries no employee or department
      * anchor, so a role without a grant on it reads no row at all — not even its own — and every
      * self-service call (personal settings, change or set password) failed for such a role. The row
@@ -263,23 +246,6 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * @return the account, empty when there is none
      */
     Optional<UserAccount> getMyOwnAccount(Long userId);
-
-    /**
-     * Set an initial password for an account, on an administrator's request.
-     *
-     * <p>The password is generated here and returned this once; only its hash is kept. The account's
-     * password lock is cleared, its sessions end and its devices stop receiving notifications; an
-     * account not yet invited becomes active, since its holder can now sign in. Signing in with the
-     * password does not enter the account: its holder must replace it first.
-     *
-     * <p>Setting one again is how an administrator resets a password — the earlier one stops working.
-     *
-     * <p>Refused for the caller's own account, for an account that is invited (withdraw the
-     * invitation first), frozen (unfreeze it first) or closed, for one without a user name, for
-     * the accounts that sign in with verification codes only (the platform tenant's, a
-     * consultant's), and for a tenant administrator's, whose holder sets their own.
-     */
-    InitialPasswordResult setInitialPassword(Long accountId);
 
     /**
      * Suspend an account: it keeps its password, its roles and its record, and nobody gets in

@@ -1,6 +1,5 @@
 package io.softa.starter.user.service.impl;
 
-import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.web.session.SessionErrorCodes;
-import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.entity.UserAccount;
@@ -161,47 +159,6 @@ class PasswordLoginTest {
         assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").isResolved()).isTrue();
     }
 
-    /**
-     * Whoever set an initial password has seen it. An employee given one and then made an
-     * administrator must not be an account HR can walk into: the initial password opens nothing,
-     * and its holder signs in with a code and sets their own.
-     */
-    @Test
-    void anInitialPassword_opensNothingOnATenantAdministratorsAccount() {
-        when(world.administrators.isTenantAdmin(100L)).thenReturn(true);
-        when(world.credentialService.recordPasswordFailure(adasPassword)).thenReturn(1L);
-        adasPassword.setInitialPassword(true);
-
-        // Someone guessing learns nothing: a wrong password is a wrong password.
-        assertThat(refused("ACME", "E0042", "wrong").getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-        BusinessException refusal = refused("ACME", "E0042", "Right-Passw0rd");
-        assertThat(refusal.getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED);
-        assertThat(refusal).hasMessageContaining("verification code").hasMessageContaining("set your own password");
-    }
-
-    /**
-     * An initial password handed over and never used should not stay a way in. Past its time the
-     * right password is refused, and said so only to whoever typed it right; a wrong one is still a
-     * wrong one. A password set before initial passwords expired has no expiry and keeps working.
-     */
-    @Test
-    void anExpiredInitialPassword_isRefused_onlyToWhoeverTypedItRight() {
-        when(world.credentialService.recordPasswordFailure(adasPassword)).thenReturn(1L);
-        adasPassword.setInitialPassword(true);
-        adasPassword.setInitialPasswordExpiresAt(LocalDateTime.now().minusMinutes(1));
-
-        assertThat(refused("ACME", "E0042", "wrong").getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-        BusinessException refusal = refused("ACME", "E0042", "Right-Passw0rd");
-        assertThat(refusal.getErrorCode()).isEqualTo(AccountErrorCodes.INITIAL_PASSWORD_EXPIRED);
-        assertThat(refusal).hasMessage(LoginServiceImpl.INITIAL_PASSWORD_EXPIRED_MESSAGE);
-
-        adasPassword.setInitialPasswordExpiresAt(LocalDateTime.now().plusMinutes(1));
-        assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").mustSetPassword()).isTrue();
-
-        adasPassword.setInitialPasswordExpiresAt(null);
-        assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").mustSetPassword()).isTrue();
-    }
-
     @Test
     void aFrozenAccount_orAnInactiveTenant_isRefusedAsUnavailable() {
         ada.setStatus(AccountStatus.FROZEN);
@@ -212,78 +169,6 @@ class PasswordLoginTest {
         when(world.tenants.isTenantActive(ACME)).thenReturn(false);
         assertThat(refused("ACME", "E0042", "Right-Passw0rd").getErrorCode())
                 .isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
-    }
-
-    @Test
-    void anAdministratorSetPassword_mustBeReplacedBeforeTheAccountIsEntered() {
-        adasPassword.setInitialPassword(true);
-        ada.setPreferredName("Ada Lovelace");
-
-        AuthenticationResult pending = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd");
-
-        assertThat(pending.isResolved()).isFalse();
-        assertThat(pending.mustSetPassword()).isTrue();
-        // The page that asks for the new password greets its holder by name.
-        assertThat(pending.accountName()).isEqualTo("Ada Lovelace");
-        assertThat(pending.accountUsername()).isEqualTo("E0042");
-        assertThat(pending.authToken()).isNotBlank();
-        // The token opens nothing until the password is replaced.
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.selectTenant(pending.authToken(), 100L)).getErrorCode())
-                .isEqualTo(AccountErrorCodes.PASSWORD_REQUIRED);
-
-        AuthenticationResult entered = world.service.setFirstPassword(pending.authToken(), "N3w-Passw0rd!");
-
-        verify(world.credentialService).setPassword(ada, "N3w-Passw0rd!");
-        verify(world.history).record(LoginEvent.PASSWORD_SET, 100L, ACME, null, null, null);
-        // Every session the account has ends, as on any password its holder sets; the one this opens
-        // comes after.
-        verify(world.sessionService).revokeAccount(100L, null, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-        assertThat(entered.userInfo().getUserId()).isEqualTo(100L);
-        assertThat(entered.proof().identifier()).isNull();
-        // Spent: the same token does not set a second password.
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.setFirstPassword(pending.authToken(), "An0ther-Passw0rd!")).getErrorCode())
-                .isEqualTo(AccountErrorCodes.AUTH_TOKEN_EXPIRED);
-    }
-
-    @Test
-    void aPasswordTheRulesRefuse_leavesTheTokenUsable() {
-        adasPassword.setInitialPassword(true);
-        String token = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").authToken();
-        org.mockito.Mockito.doThrow(new BusinessException("Password is too weak."))
-                .doNothing().when(world.credentialService).setPassword(eq(ada), anyString());
-
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.setFirstPassword(token, "weak"))).hasMessage("Password is too weak.");
-
-        assertThat(world.service.setFirstPassword(token, "N3w-Passw0rd!").isResolved()).isTrue();
-    }
-
-    @Test
-    void theInitialPasswordTypedBackIn_isRefused_andTheTokenStaysUsable() {
-        // Kept, it would stop being initial and stay known to whoever set it.
-        adasPassword.setInitialPassword(true);
-        String token = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").authToken();
-
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.setFirstPassword(token, "Right-Passw0rd")))
-                .hasMessage("New password cannot be the same as the initial password.");
-        verify(world.credentialService, org.mockito.Mockito.never()).setPassword(eq(ada), anyString());
-
-        assertThat(world.service.setFirstPassword(token, "N3w-Passw0rd!").isResolved()).isTrue();
-    }
-
-    @Test
-    void theTokenDies_whenTheAdministratorSetsThePasswordAgain() {
-        adasPassword.setInitialPassword(true);
-        String token = world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").authToken();
-        when(world.sessionService.credentialsChangedSince(eq(100L), org.mockito.ArgumentMatchers.anyLong()))
-                .thenReturn(true);
-
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.setFirstPassword(token, "N3w-Passw0rd!")).getErrorCode())
-                .isEqualTo(AccountErrorCodes.AUTH_TOKEN_EXPIRED);
     }
 
     @Test

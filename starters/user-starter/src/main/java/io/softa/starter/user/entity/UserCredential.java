@@ -67,15 +67,4 @@ public class UserCredential extends AuditableModel {
             description = "While set and in the future, password sign-in to this account is refused. "
                     + "A verification code still signs in")
     private LocalDateTime passwordLockedUntil;
-
-    @Field(copyable = false, defaultValue = "false",
-            description = "Whether an administrator set this password and its owner has not replaced "
-                    + "it yet. Signing in with it leads to setting one's own before going any further")
-    private Boolean initialPassword;
-
-    @Field(copyable = false,
-            description = "When the initial password stops working for password sign-in. Kept from when "
-                    + "it was set; empty on a password its owner chose, and on an initial password set "
-                    + "before initial passwords expired, which keeps working until it is replaced")
-    private LocalDateTime initialPasswordExpiresAt;
 }

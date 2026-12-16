@@ -23,9 +23,7 @@ import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.meta.ModelManager;
-import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.enums.ResponseCode;
-import io.softa.framework.base.enums.Operator;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.exception.UserNotFoundException;
 import io.softa.framework.base.utils.Assert;
@@ -33,7 +31,6 @@ import io.softa.framework.orm.annotation.DataMask;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.*;
 import io.softa.framework.orm.enums.ConvertType;
-import io.softa.framework.orm.enums.FilterType;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.utils.IdUtils;
 import io.softa.framework.web.controller.EntityController;
@@ -70,8 +67,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
             "Accounts are not deleted. Do not invite the person, or freeze the account, to keep them out.";
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
-    private static final String INITIAL_PASSWORD_FIELD = "initialPassword";
-    private static final String INITIAL_PASSWORD_EXPIRED_FIELD = "initialPasswordExpired";
     /** {@link UserAccount#getConsultantId()} — set when the platform mints a consultant's account,
      *  never by a write that arrives here. See {@link #dropConsultantId}. */
     private static final String CONSULTANT_ID_FIELD = "consultantId";
@@ -144,7 +139,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * {@link UserAccountService#registerInvitedUser}, rather than as a bare row insert: that is
      * where a new account's rules live — Pending, no password, names unique in the tenant, a
      * leaver's closed account reopened. An admin then sends the invitation with the Invite action,
-     * or sets an initial password.
+     * or copies the invitation link.
      *
      * <p>{@code username} / {@code email} / {@code mobile} / {@code preferredName} are read from the row.
      * tenant_id is auto-stamped by that insert — for every caller, super-admin included — so a
@@ -240,7 +235,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         boolean perRow = !flexQuery.isAggregate();
         Page<Map<String, Object>> page = Page.of(queryParams.getPageNumber(), queryParams.getPageSize());
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(byCredentialMarks(flexQuery.getFilters())));
+            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
             Page<Map<String, Object>> result = modelService.searchPage(MODEL, flexQuery, page);
             // An aggregate read returns grouped rows, not accounts: nothing to stamp.
             if (perRow) {
@@ -264,7 +259,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         FlexQuery flexQuery = SearchListParams.convertParamsToFlexQuery(searchListParams);
         boolean perRow = !flexQuery.isAggregate();
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(byCredentialMarks(flexQuery.getFilters())));
+            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
             List<Map<String, Object>> rows = modelService.searchList(MODEL, flexQuery);
             return perRow ? stampDerived(rows) : rows;
         }));
@@ -518,7 +513,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         CountParams params = countParams == null ? new CountParams() : countParams;
         ContextHolder.getContext().setEffectiveDate(params.getEffectiveDate());
         return ApiResponse.success(rosterScope.call(() -> {
-            Filters scoped = rosterScope.scopeByTenant(byCredentialMarks(params.getFilters()));
+            Filters scoped = rosterScope.scopeByTenant(params.getFilters());
             CountResult result = new CountResult();
             List<String> groupBy = params.getGroupBy();
             if (!CollectionUtils.isEmpty(groupBy)) {
@@ -536,57 +531,12 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * The filters with each condition on {@code initialPassword} or {@code initialPasswordExpired}
-     * replaced, where it stands, by the accounts it names; the rest as they are.
+     * Fill the derived columns on account rows: the employee record, and {@code locked}, true while
+     * password sign-in is locked.
      *
-     * <p>Both marks live on the account's credential, so the account table has no column to compare:
-     * the list, the search and the count turn the condition into the ids it selects. Called inside
-     * the roster window, so the ids come from the tenants this read reaches. {@code locked} gets no
-     * such filter — it expires on a clock, and the list badges it without needing to select by it.
-     * An expired initial password expires on a clock too, but it stays expired until someone acts,
-     * and the administrators chasing it need the list of them.
-     */
-    private Filters byCredentialMarks(Filters filters) {
-        if (Filters.containsField(filters, INITIAL_PASSWORD_FIELD)) {
-            filters = replaceMark(filters, INITIAL_PASSWORD_FIELD, credentialService.findInitialPasswordAccounts());
-        }
-        if (Filters.containsField(filters, INITIAL_PASSWORD_EXPIRED_FIELD)) {
-            filters = replaceMark(filters, INITIAL_PASSWORD_EXPIRED_FIELD,
-                    credentialService.findExpiredInitialPasswordAccounts());
-        }
-        return filters;
-    }
-
-    private static Filters replaceMark(Filters filters, String field, Set<Long> marked) {
-        if (FilterType.TREE.equals(filters.getType())) {
-            filters.getChildren().replaceAll(child -> replaceMark(child, field, marked));
-            return filters;
-        }
-        FilterUnit unit = filters.getFilterUnit();
-        if (!FilterType.LEAF.equals(filters.getType()) || unit.isTuple() || !field.equals(unit.getField())) {
-            return filters;
-        }
-        boolean wanted = Boolean.parseBoolean(String.valueOf(unit.getValue()));
-        if (unit.getOperator() == Operator.NOT_EQUAL) {
-            wanted = !wanted;
-        } else if (unit.getOperator() != Operator.EQUAL) {
-            throw new BusinessException("Filter by '" + field + "' with = or !=.");
-        }
-        // Empty → sentinel -1L, which names no account: an empty IN is ill-defined.
-        Collection<Long> ids = marked.isEmpty() ? List.of(-1L) : marked;
-        return wanted ? new Filters().in(ModelConstant.ID, ids) : new Filters().notIn(ModelConstant.ID, ids);
-    }
-
-    /**
-     * Fill the derived columns on account rows: the employee record, and what the account's
-     * password says about it — {@code locked}, true while password sign-in is locked,
-     * {@code initialPassword}, true while the password is one an administrator set and its holder
-     * has not replaced, and {@code initialPasswordExpired}, true once that password has expired.
-     *
-     * <p>None is a status value: the row keeps reading Active, and the list badges these next
-     * to it. All live on the account's credential and are read here rather than copied onto the
-     * account, so there are not two copies to disagree — the lock and the initial password both
-     * expire on a clock nothing writes to.
+     * <p>The lock is not a status value: the row keeps reading Active, and the list badges it next
+     * to it. It lives on the account's credential and is read here rather than copied onto the
+     * account, so there are not two copies to disagree — it expires on a clock nothing writes to.
      *
      * <p>A fixed number of queries per response, not per row: the page's accounts are collected first
      * and resolved together.
@@ -600,14 +550,10 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Set<Long> accountIds = rows.stream().map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         Set<Long> locked = credentialService.findPasswordLockedAccounts(accountIds);
-        Set<Long> initial = credentialService.findInitialPasswordAccounts(accountIds);
-        Set<Long> expired = credentialService.findExpiredInitialPasswordAccounts(accountIds);
         for (Map<String, Object> row : rows) {
             Long accountId = idOf(row.get(ModelConstant.ID));
             // false, never null: the badge reads a boolean and a missing key would render as "unknown".
             row.put(LOCKED_FIELD, accountId != null && locked.contains(accountId));
-            row.put(INITIAL_PASSWORD_FIELD, accountId != null && initial.contains(accountId));
-            row.put(INITIAL_PASSWORD_EXPIRED_FIELD, accountId != null && expired.contains(accountId));
         }
         return rows;
     }
@@ -719,8 +665,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private static void dropDerivedLock(Map<String, Object> row) {
         row.remove(LOCKED_FIELD);
-        row.remove(INITIAL_PASSWORD_FIELD);
-        row.remove(INITIAL_PASSWORD_EXPIRED_FIELD);
         // The employee columns are derived the same way, and a write of them has nowhere to go.
         row.remove(EMPLOYEE_NAME_FIELD);
         row.remove(EMPLOYEE_CODE_FIELD);
@@ -887,15 +831,35 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "A fresh link to an invited account's invitation, to pass on yourself — nothing "
-            + "is sent, and the earlier link stops working. For someone whose invitation text could not "
-            + "carry a link (carriers that block links) and who has no email")
+    @Operation(summary = "A fresh link to a pending or invited account's invitation, to pass on yourself — "
+            + "nothing is sent, the earlier link stops working, and a pending account becomes Invited. With "
+            + "no email and no mobile a code can reach, the link alone joins by setting a password "
+            + "(setsPassword): pass the Org ID and Employee ID on with it")
     @PostMapping("/invitationLink")
-    public ApiResponse<String> invitationLink(@RequestParam @NotNull Long id) {
+    public ApiResponse<AccountLinkResult> invitationLink(@RequestParam @NotNull Long id) {
         Long currentUserId = ContextHolder.getContext() == null ? null
                 : ContextHolder.getContext().getUserId();
         return ApiResponse.success(
                 onRosterAccounts(List.of(id), () -> invitationService.invitationLink(id, currentUserId)));
+    }
+
+    /**
+     * Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with every other
+     * tenant-side write; the service refuses the caller's own account, one not joined yet, a frozen
+     * or closed one, the accounts that sign in with verification codes only, and a tenant
+     * administrator's.
+     */
+    @Operation(summary = "A link that sets this account's password, to pass on yourself — nothing is sent "
+            + "and nothing changes until it is used; using it signs the account out everywhere. Works once, "
+            + "for seven days; the earlier link stops working")
+    @PostMapping("/passwordLink")
+    public ApiResponse<AccountLinkResult> passwordLink(@RequestParam @NotNull Long id) {
+        validateNotSelf(id, "copy a password link for");
+        Long currentUserId = ContextHolder.getContext() == null ? null
+                : ContextHolder.getContext().getUserId();
+        AccountLinkResult[] result = new AccountLinkResult[1];
+        onOwnRosterAccount(id, () -> result[0] = invitationService.passwordLink(id, currentUserId));
+        return ApiResponse.success(result[0]);
     }
 
     @Operation(summary = "Re-hire a former employee — reopens their closed account as Pending with "
@@ -940,21 +904,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         onOwnRosterAccount(id, () -> invitationService.unbindAndReinvite(
                 id, dto.getReason(), currentUserId));
         return ApiResponse.success();
-    }
-
-    /**
-     * Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with every other
-     * tenant-side write; the service refuses the caller's own account, the accounts that sign in
-     * with verification codes only, and a tenant administrator's.
-     */
-    @Operation(summary = "Set an initial password for an account — generated here and returned this once; "
-            + "its holder must replace it at the next sign-in")
-    @PostMapping("/setInitialPassword")
-    public ApiResponse<InitialPasswordResult> setInitialPassword(@RequestParam @NotNull Long id) {
-        validateNotSelf(id, "set an initial password for");
-        InitialPasswordResult[] result = new InitialPasswordResult[1];
-        onOwnRosterAccount(id, () -> result[0] = service.setInitialPassword(id));
-        return ApiResponse.success(result[0]);
     }
 
     @Operation(summary = "Revoke the outstanding invitation — invalidates the link and returns "
@@ -1098,19 +1047,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
     @PostMapping("/changeMyPassword")
     public ApiResponse<Void> changeMyPassword(@RequestBody @Valid ChangePasswordDTO changePasswordDTO) {
         service.changeMyPassword(changePasswordDTO.getCurrentPassword(), changePasswordDTO.getNewPassword());
-        return ApiResponse.success();
-    }
-
-    @Operation(summary = "Whether the logged-in person could still set a first password")
-    @GetMapping("/canSetMyFirstPassword")
-    public ApiResponse<Boolean> canSetMyFirstPassword() {
-        return ApiResponse.success(service.canSetMyFirstPassword());
-    }
-
-    @Operation(summary = "setMyFirstPassword")
-    @PostMapping("/setMyFirstPassword")
-    public ApiResponse<Void> setMyFirstPassword(@RequestBody @Valid SetFirstPasswordDTO dto) {
-        service.setMyFirstPassword(dto.getNewPassword());
         return ApiResponse.success();
     }
 

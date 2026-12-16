@@ -49,10 +49,6 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
     private static final String PASSWORD_SALT = LambdaUtils.getAttributeName(UserCredential::getPasswordSalt);
     private static final String PASSWORD_LOCKED_UNTIL =
             LambdaUtils.getAttributeName(UserCredential::getPasswordLockedUntil);
-    private static final String INITIAL_PASSWORD =
-            LambdaUtils.getAttributeName(UserCredential::getInitialPassword);
-    private static final String INITIAL_PASSWORD_EXPIRES_AT =
-            LambdaUtils.getAttributeName(UserCredential::getInitialPasswordExpiresAt);
 
     private final CacheService cacheService;
 
@@ -127,21 +123,6 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
     @Override
     @Transactional
     public void setPassword(UserAccount account, String rawPassword) {
-        this.store(account, rawPassword, null);
-    }
-
-    @Override
-    @Transactional
-    public void setInitialPassword(UserAccount account, String rawPassword, LocalDateTime expiresAt) {
-        if (expiresAt == null) {
-            throw new BusinessException("An initial password needs an expiry.");
-        }
-        this.store(account, rawPassword, expiresAt);
-    }
-
-    /** {@code initialExpiresAt} is null for a password its owner chose, and set for an initial one. */
-    private void store(UserAccount account, String rawPassword, LocalDateTime initialExpiresAt) {
-        boolean initial = initialExpiresAt != null;
         // No tenant is no error: a deployment without tenants has none, and the model layer adds no
         // tenant condition there.
         if (account == null || account.getId() == null) {
@@ -149,24 +130,16 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
         }
         // Enforced HERE rather than at each call site: every way a person sets a password lands in
         // this method, and a rule each caller must remember is a rule one of them eventually will not.
-        // An initial password is generated, not chosen, and is not held to the rules for a choice.
-        if (!initial) {
-            PasswordPolicy.validate(rawPassword);
-        } else if (StringUtils.isBlank(rawPassword)) {
-            throw new BusinessException("An initial password is required.");
-        }
+        PasswordPolicy.validate(rawPassword);
         String hash = PasswordUtils.hash(rawPassword);
         UserCredential existing = this.findByAccount(account.getId()).orElse(null);
-        // In the account's own tenant, whoever is asking: a reset has no session, an administrator
-        // setting an initial password is in the right tenant already.
+        // In the account's own tenant, whoever is asking: a reset or a join has no session.
         ContextUtils.inTenantContext(account.getTenantId(), () -> {
             if (existing == null) {
                 UserCredential credential = new UserCredential();
                 credential.setTenantId(account.getTenantId());
                 credential.setAccountId(account.getId());
                 credential.setPassword(hash);
-                credential.setInitialPassword(initial);
-                credential.setInitialPasswordExpiresAt(initialExpiresAt);
                 this.createOne(credential);
                 return;
             }
@@ -177,8 +150,6 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
             fields.put(PASSWORD, hash);
             fields.put(PASSWORD_SALT, null);
             fields.put(PASSWORD_LOCKED_UNTIL, null);
-            fields.put(INITIAL_PASSWORD, initial);
-            fields.put(INITIAL_PASSWORD_EXPIRES_AT, initialExpiresAt);
             modelService.updateOne(modelName, fields);
         });
         this.clearPasswordFailures(account.getId());
@@ -206,60 +177,6 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
         // `password_locked_until > now()` in SQL here: two spellings of one rule eventually disagree,
         // and the rows are bounded by the page the caller is rendering.
         return this.accountsWhere(accountIds, this::isPasswordLocked);
-    }
-
-    @Override
-    public Set<Long> findInitialPasswordAccounts(Collection<Long> accountIds) {
-        return this.accountsWhere(accountIds, credential -> Boolean.TRUE.equals(credential.getInitialPassword())
-                && StringUtils.isNotBlank(credential.getPassword()));
-    }
-
-    @Override
-    public Set<Long> findInitialPasswordAccounts() {
-        return stillInitial().stream()
-                .map(UserCredential::getAccountId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-    }
-
-    @Override
-    public Set<Long> findExpiredInitialPasswordAccounts(Collection<Long> accountIds) {
-        LocalDateTime now = LocalDateTime.now();
-        return this.accountsWhere(accountIds, credential -> initialPasswordExpired(credential, now));
-    }
-
-    @Override
-    public Set<Long> findExpiredInitialPasswordAccounts() {
-        // The clock in Java, not a second `expires_at <= now()` in SQL: one spelling of the rule, which
-        // the sign-in refusal reads too. The rows are the credentials still on an initial password.
-        LocalDateTime now = LocalDateTime.now();
-        return stillInitial().stream()
-                .filter(credential -> initialPasswordExpired(credential, now))
-                .map(UserCredential::getAccountId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-    }
-
-    /**
-     * Whether the credential holds an initial password past its expiry: refused at password sign-in, and
-     * shown as Expired on the account list. One without an expiry — set before expiry existed — never is.
-     */
-    static boolean initialPasswordExpired(UserCredential credential, LocalDateTime now) {
-        return credential != null && Boolean.TRUE.equals(credential.getInitialPassword())
-                && StringUtils.isNotBlank(credential.getPassword())
-                && credential.getInitialPasswordExpiresAt() != null
-                && !credential.getInitialPasswordExpiresAt().isAfter(now);
-    }
-
-    /** The credentials still on a password an administrator set, in the tenants the caller's read reaches. */
-    private List<UserCredential> stillInitial() {
-        // The caller's own tenant reach is kept: asked from the account list, whose read is already
-        // in the window it should be in. Only the grant on this model is waived, as for the badges.
-        Context context = ContextHolder.cloneContext();
-        context.setSkipPermissionCheck(true);
-        Filters stillInitial = new Filters().eq(UserCredential::getInitialPassword, true)
-                .isSet(UserCredential::getPassword);
-        return ContextHolder.callWith(context, () -> this.searchList(stillInitial));
     }
 
     /** The roster's badges: asked by roles granted the account list and nothing on this model. */

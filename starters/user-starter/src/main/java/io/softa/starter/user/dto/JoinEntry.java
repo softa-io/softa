@@ -21,10 +21,16 @@ package io.softa.starter.user.dto;
  *                     has none, or its country has no SMS route — the page then offers no "text me a
  *                     code", since the number is masked there and the person could not tell why
  *                     nothing arrives
+ * @param setsPassword the account has no email and no mobile a code can be texted to: there is
+ *                     nothing to verify, so the link alone joins, and the page asks for a password —
+ *                     the one way such an account signs in — instead of a code
+ * @param tenantCode   the Org ID that password signs in with; only with {@code setsPassword}
+ * @param username     the Employee ID it signs in with; only with {@code setsPassword}
  */
 public record JoinEntry(boolean usable, Reason reason, String companyName, String employeeName,
                         String maskedEmail, String maskedMobile, String dialCode, String countryName,
-                        boolean rebind, boolean mobileReachable) {
+                        boolean rebind, boolean mobileReachable, boolean setsPassword, String tenantCode,
+                        String username) {
 
     /** Why a link cannot be used. The first four all render as "this link has expired". */
     public enum Reason {
@@ -36,12 +42,17 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
         ALREADY_JOINED,
         /** The account was closed or frozen while the invitation was outstanding. */
         MEMBERSHIP_CLOSED,
+        /**
+         * The account has nothing to sign in with: no contact to send a code to, and no Employee ID
+         * for a password — or it is one that may not join by password (an administrator's).
+         */
+        NO_SIGN_IN,
         /** Usable. */
         NONE
     }
 
     public static JoinEntry rejected(Reason reason) {
-        return new JoinEntry(false, reason, null, null, null, null, null, null, false, false);
+        return new JoinEntry(false, reason, null, null, null, null, null, null, false, false, false, null, null);
     }
 
     /**
@@ -55,6 +66,13 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
             String maskedEmail, String maskedMobile, String dialCode, String countryName, boolean rebind,
             boolean mobileReachable) {
         return new JoinEntry(true, Reason.NONE, companyName, employeeName, maskedEmail, maskedMobile,
-                dialCode, countryName, rebind, mobileReachable);
+                dialCode, countryName, rebind, mobileReachable, false, null, null);
+    }
+
+    /** Usable, by setting a password: the account has no contact a code can reach. */
+    public static JoinEntry byPassword(String companyName, String employeeName, boolean rebind,
+            String tenantCode, String username) {
+        return new JoinEntry(true, Reason.NONE, companyName, employeeName, null, null, null, null, rebind,
+                false, true, tenantCode, username);
     }
 }

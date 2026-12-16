@@ -18,7 +18,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.softa.framework.base.config.SystemConfig;
-import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.constant.RedisConstant;
 import io.softa.framework.base.context.ContextUtils;
 import io.softa.framework.base.context.UserInfo;
@@ -56,6 +55,7 @@ import io.softa.starter.user.enums.SecurityLogSource;
 import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.ConsultantService;
 import io.softa.starter.user.service.LoginService;
+import io.softa.starter.user.service.MyCredentialService.Contact;
 import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserInvitationService;
@@ -92,6 +92,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     /** The statuses whose password can be reset: frozen accounts wait for their administrator. */
     private static final Set<AccountStatus> RESETTABLE_STATUSES = Set.of(AccountStatus.ACTIVE, AccountStatus.LOCKED);
 
+    private static final String FROZEN_MESSAGE =
+            "This account is frozen. Please contact your organization administrator.";
+
     private static final String INVITATION_PENDING_MESSAGE =
             "Your invitation has not been accepted yet. Open the link we sent you.";
     private static final String NO_COMPANY_MESSAGE =
@@ -100,13 +103,6 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             "No accessible organization. Please contact the platform administrator.";
     private static final String CODE_ONLY_MESSAGE =
             "This account signs in with a verification code, not a password.";
-    private static final String ADMIN_INITIAL_PASSWORD_MESSAGE =
-            "This initial password no longer works for your account. Sign in with a verification "
-                    + "code, then set your own password.";
-    static final String INITIAL_PASSWORD_EXPIRED_MESSAGE =
-            "Your initial password has expired. Ask your organization administrator to set a new one.";
-    private static final String INITIAL_PASSWORD_FIRST_MESSAGE =
-            "Set your own password to replace the initial one before entering.";
 
     /** From this failure on, the refusal says how many tries are left before the lock. */
     private static final int WARN_FROM_FAILURE = 7;
@@ -164,6 +160,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     @Autowired
     private UserSecurityLogService securityLog;
+
+    @Autowired
+    private PasswordChangeNotices passwordNotices;
 
     @Autowired(required = false)
     private AppPushDeviceService pushDeviceService;
@@ -485,7 +484,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         credentialService.clearPasswordFailures(accountId);
         AuthenticationResult result;
         try {
-            result = this.afterPassword(account, credential);
+            result = this.afterPassword(account);
         } catch (BusinessException e) {
             history.record(LoginEvent.LOGIN_FAILED, accountId, tenantId, null, LoginMethod.PASSWORD,
                     StringUtils.defaultString(e.getErrorCode(), e.getMessage()));
@@ -540,23 +539,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     /**
      * The password was right. What it opens is this account, if the account may use a password and
-     * may be entered; an administrator-set password is replaced first.
+     * may be entered.
      */
-    private AuthenticationResult afterPassword(UserAccount account, UserCredential credential) {
-        // An initial password is one somebody else has seen. On an account that has since been made
-        // a tenant administrator's it opens nothing: its holder signs in with a code and sets their
-        // own. Said only to someone who has the password, so it tells an outsider nothing.
-        if (Boolean.TRUE.equals(credential.getInitialPassword()) && administrators.isTenantAdmin(account.getId())) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
-                    ADMIN_INITIAL_PASSWORD_MESSAGE);
-        }
-        // Past its time an initial password opens nothing: one handed over and never used should not
-        // stay a way in. Said only to someone who typed it right. A verification code still signs in,
-        // and leads to setting one's own password like any initial one.
-        if (UserCredentialServiceImpl.initialPasswordExpired(credential, LocalDateTime.now())) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.INITIAL_PASSWORD_EXPIRED,
-                    INITIAL_PASSWORD_EXPIRED_MESSAGE);
-        }
+    private AuthenticationResult afterPassword(UserAccount account) {
         BusinessException webOnly = ClientInfo.current().isApp() ? webOnlyRefusal(account) : null;
         if (webOnly != null) {
             throw webOnly;
@@ -576,7 +561,6 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (webOnly != null) {
             throw webOnly;
         }
-        // Checked before an initial password is asked for: replacing it would lead nowhere.
         AccountOption option = this.optionOf(account, false, false);
         if (!option.selectable()) {
             throw orgUnavailable(deniedMessage(option));
@@ -584,63 +568,15 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         return this.entering(accountId, new Proof(method, null));
     }
 
-    /**
-     * Enter the account — unless its password is still the one an administrator set. That password
-     * has passed through somebody else's hands, so its holder replaces it before any session opens,
-     * however they proved who they are: with the password itself, or with a code. An account that
-     * was never given an initial password is not asked for one.
-     */
+    /** Enter the account: the session opens once the caller hands the answer on. */
     private AuthenticationResult entering(Long accountId, Proof proof) {
-        boolean initial = credentialService.findByAccount(accountId)
-                .map(UserCredential::getInitialPassword).filter(Boolean.TRUE::equals).isPresent();
-        if (!initial) {
-            return AuthenticationResult.resolved(accountInfoService.getUserInfo(accountId), proof);
-        }
-        UserAccount account = accountService.getById(accountId)
-                .orElseThrow(() -> new BusinessException("Login denied: account not found."));
-        // The name goes with it: who they are is proven, so this is the account's holder.
-        return AuthenticationResult.passwordChangePending(this.optionOf(account, false, false),
-                account.getPreferredName(), account.getUsername(), this.issueAccountToken(accountId, proof), proof);
-    }
-
-    @Override
-    @Transactional
-    public AuthenticationResult setFirstPassword(String authToken, String newPassword) {
-        return this.spendingPreAuthToken(authToken, held -> {
-            UserAccount account = held.accountId() == null ? null
-                    : accountService.getById(held.accountId()).orElse(null);
-            UserCredential credential = account == null ? null
-                    : credentialService.findByAccount(account.getId()).orElse(null);
-            if (credential == null) {
-                throw preAuthExpired();
-            }
-            if (!Boolean.TRUE.equals(credential.getInitialPassword())) {
-                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_ALREADY_SET,
-                        "Your password is already set. Please log in again.");
-            }
-            // Typed back in, the initial password would stop being initial and stay known to whoever set it.
-            if (credentialService.matchesPassword(credential, newPassword)) {
-                throw new BusinessException("New password cannot be the same as the initial password.");
-            }
-            credentialService.setPassword(account, newPassword);
-            history.record(LoginEvent.PASSWORD_SET, account.getId(), account.getTenantId(), null, null, null);
-            // As whenever a holder sets or changes their password: every session the account has ends.
-            // None is this one — it opens only once this returns, after the commit that signs them out.
-            sessionService.revokeAccount(account.getId(), null, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
-            AccountOption option = this.optionOf(account, false, false);
-            if (!option.selectable()) {
-                throw orgUnavailable(deniedMessage(option));
-            }
-            // Entered the way the person signed in: a code's proof still switches tenant afterwards.
-            return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()),
-                    new Proof(held.method(), held.identifier()));
-        });
+        return AuthenticationResult.resolved(accountInfoService.getUserInfo(accountId), proof);
     }
 
     /**
      * The account whose password a code-based reset sets: the one registered with the identifier in
-     * the tenant the Org ID names — one {@link #checkResetCode} listed — joined and not frozen.
-     * Anything else is answered as a wrong code.
+     * the tenant the Org ID names — one {@link #checkResetCode} listed — joined and not frozen. A frozen
+     * one is refused as such, to the holder of the code; anything else is answered as a wrong code.
      */
     private UserAccount resetTarget(String tenantCode, String identifier) {
         Optional<UserAccount> target;
@@ -649,6 +585,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         } else {
             Long tenantId = tenantInfoService == null ? null : tenantInfoService.findTenantIdByCode(tenantCode);
             target = tenantId == null ? Optional.empty() : accountService.findRegisteredInTenant(tenantId, identifier);
+        }
+        if (target.filter(found -> found.getStatus() == AccountStatus.FROZEN).isPresent()) {
+            // A plain refusal: ORG_UNAVAILABLE is what a signed-in client acts on, and nobody is signed in.
+            throw new BusinessException(FROZEN_MESSAGE);
         }
         UserAccount account = target
                 .filter(found -> found.getStatus() != null && RESETTABLE_STATUSES.contains(found.getStatus()))
@@ -667,8 +607,14 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * person's. Nobody types an Org ID first — the person picks the organization here, the way they
      * pick one after logging in with a code.
      *
-     * <p>Listed: joined and not frozen, signing in with a password at all, in an organization that is
-     * open. When none is, the reason is said, to the holder of the code only.
+     * <p>Listed: joined, signing in with a password at all, in an organization that is open. A frozen
+     * account is listed too, as one that cannot be picked: its holder learns where it went, as the list
+     * after a code sign-in shows it. The ones that can be picked come first. When none is listed, the
+     * reason is said, to the holder of the code only.
+     *
+     * <p>A right code stays good for the reset for a while after this check, longer than it had left
+     * from its sending ({@link VerificationCodeGuard#check}): the person has the new password to think
+     * of yet.
      */
     @Override
     public List<ResettableAccount> checkResetCode(String identifier, String code) {
@@ -680,12 +626,13 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             throw incorrectCode();
         }
         List<UserAccount> resettable = registered.stream()
-                .filter(account -> account.getStatus() != null && RESETTABLE_STATUSES.contains(account.getStatus()))
+                .filter(account -> account.getStatus() == AccountStatus.FROZEN
+                        || account.getStatus() != null && RESETTABLE_STATUSES.contains(account.getStatus()))
                 .filter(account -> !administrators.codeOnly(account))
                 .filter(LoginServiceImpl::hasUserName)
                 .filter(account -> this.unavailableReason(account.getTenantId()) == null)
-                .sorted(Comparator.comparing(UserAccount::getLastEnteredTime,
-                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(Comparator.comparing((UserAccount account) -> account.getStatus() == AccountStatus.FROZEN)
+                        .thenComparing(UserAccount::getLastEnteredTime, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
         if (resettable.isEmpty()) {
             if (registered.stream().anyMatch(administrators::codeOnly)) {
@@ -702,7 +649,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 .map(account -> new ResettableAccount(
                         tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
                         tenantInfoService == null ? null : tenantInfoService.getTenantName(account.getTenantId()),
-                        account.getUsername()))
+                        account.getUsername(), account.getStatus()))
                 .toList();
     }
 
@@ -726,8 +673,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             Long accountId = account.getId();
             AfterCommit.run("unregister push devices", () -> pushDeviceService.unregisterAccount(accountId));
         }
-        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET,
-                ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, account));
+        // Told to the contact the code did not go to.
+        passwordNotices.afterCommit(account, securityLog.entry(SecurityAction.PASSWORD_RESET,
+                        ClientInfo.current().isApp() ? SecurityLogSource.APP : SecurityLogSource.WEB, account),
+                LoginChannel.of(identifier) == LoginChannel.EMAIL ? Contact.EMAIL : Contact.MOBILE);
     }
 
     @Override
@@ -749,37 +698,22 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     // ── the single-use sign-in token ─────────────────────────────────
 
     /**
-     * What a sign-in token stands for.
-     *
-     * @param identifier the mobile or email a code proved. On an identifier token it is what the
-     *                   token opens: the accounts registered with it. On an account token it is only
-     *                   carried along, for the session that follows; null when a password was the proof
-     * @param accountId  the one account whose administrator-set password is waiting to be replaced;
-     *                   null for an identifier token
+     * What a sign-in token stands for: the mobile or email a code proved, and so the accounts
+     * registered with it, looked up afresh when the token is used.
      */
-    private record PreAuth(String identifier, Long accountId, LoginMethod method, long issuedAt) {
+    private record PreAuth(String identifier, LoginMethod method, long issuedAt) {
 
         String encode() {
-            String head = (accountId != null ? "A" : "I") + "|" + method.name() + "|" + issuedAt + "|";
-            if (accountId == null) {
-                return head + identifier;
-            }
-            return head + accountId + (identifier == null ? "" : "|" + identifier);
+            return "I|" + method.name() + "|" + issuedAt + "|" + identifier;
         }
 
         static PreAuth decode(String value) {
             String[] parts = value == null ? new String[0] : value.split("\\|", 4);
-            if (parts.length != 4) {
+            if (parts.length != 4 || !"I".equals(parts[0])) {
                 return null;
             }
             try {
-                LoginMethod method = LoginMethod.valueOf(parts[1]);
-                long issuedAt = Long.parseLong(parts[2]);
-                if (!"A".equals(parts[0])) {
-                    return new PreAuth(parts[3], null, method, issuedAt);
-                }
-                String[] account = parts[3].split("\\|", 2);
-                return new PreAuth(account.length == 2 ? account[1] : null, Long.valueOf(account[0]), method, issuedAt);
+                return new PreAuth(parts[3], LoginMethod.valueOf(parts[1]), Long.parseLong(parts[2]));
             } catch (IllegalArgumentException e) {
                 return null;
             }
@@ -791,11 +725,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     private String issueIdentifierToken(Proof proof) {
-        return this.issue(new PreAuth(proof.identifier(), null, proof.method(), System.currentTimeMillis()));
-    }
-
-    private String issueAccountToken(Long accountId, Proof proof) {
-        return this.issue(new PreAuth(proof.identifier(), accountId, proof.method(), System.currentTimeMillis()));
+        return this.issue(new PreAuth(proof.identifier(), proof.method(), System.currentTimeMillis()));
     }
 
     private String issue(PreAuth held) {
@@ -832,18 +762,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 ? LoginMethod.EMAIL_CODE : LoginMethod.SMS_CODE;
     }
 
-    /**
-     * Whether a stored token still stands. An account token dies when that account's password is
-     * set again after it was issued: the password it was earned with is gone. An identifier token
-     * needs no such check — what it opens is looked up afresh when it is used.
-     */
+    /** A stored token, or null when there is none or it cannot be read. */
     private PreAuth standing(String value) {
-        PreAuth held = PreAuth.decode(value);
-        if (held == null || held.accountId() != null
-                && sessionService.credentialsChangedSince(held.accountId(), held.issuedAt())) {
-            return null;
-        }
-        return held;
+        return PreAuth.decode(value);
     }
 
     /** Read a token without spending it. */
@@ -910,14 +831,31 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     @Override
-    public AuthenticationResult confirmJoin(String rawToken, String proof) {
-        // Both read before the confirm: it spends the proof and closes the link.
+    public AuthenticationResult confirmJoin(String rawToken, String proof, String newPassword) {
+        // All read before the confirm: it spends the proof and closes the link.
         Optional<UserAccount> joining = invitationService.resolveJoinAccount(rawToken);
+        boolean byPassword = joining.isPresent() && invitationService.inspectJoinToken(rawToken).setsPassword();
+        if (byPassword) {
+            // Before the link is spent: a password the rules refuse must not cost the person their link.
+            PasswordPolicy.validate(newPassword);
+        }
         // Null unless the proof was earned on THIS link. A repeated confirm is answered without a
         // proof being asked for, so the link alone — or the link with a proof from another
         // invitation — must never be what opens the account.
-        String channel = proofGuard.channelOf(proof, rawToken);
-        invitationService.confirmJoin(rawToken, proof);
+        String channel = byPassword ? null : proofGuard.channelOf(proof, rawToken);
+        invitationService.confirmJoin(rawToken, proof, newPassword);
+        if (byPassword) {
+            // The link handed over by the administrator and the password just set: the session is that
+            // password's, and the sign-in page is filled in with what it signs in with.
+            UserAccount account = joining.get();
+            history.record(LoginEvent.LOGIN_SUCCESS, account.getId(), account.getTenantId(), null,
+                    LoginMethod.PASSWORD, null);
+            return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()),
+                            new Proof(LoginMethod.PASSWORD, null))
+                    .withPrefill(new AuthenticationResult.JoinPrefill("password", null,
+                            tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
+                            account.getUsername()));
+        }
         if (joining.isEmpty() || channel == null) {
             // A confirm repeated after it succeeded: nothing to enter with, so the client signs in.
             return AuthenticationResult.requireSignIn();
@@ -1054,21 +992,13 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     @Override
     public List<AccountOption> listTenants(String authToken) {
         PreAuth held = this.resolvePreAuthToken(authToken);
-        if (held.accountId() != null) {
-            return accountService.getById(held.accountId())
-                    .map(account -> List.of(this.optionOf(account, false, false))).orElse(List.of());
-        }
         return this.optionsOf(accountService.listRegisteredWith(held.identifier()));
     }
 
     @Override
     public AuthenticationResult selectTenant(String authToken, Long accountId) {
-        return this.spendingPreAuthToken(authToken, held -> {
-            if (held.accountId() != null) {
-                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_REQUIRED, INITIAL_PASSWORD_FIRST_MESSAGE);
-            }
-            return this.enter(new Proof(held.method(), held.identifier()), accountId);
-        });
+        return this.spendingPreAuthToken(authToken,
+                held -> this.enter(new Proof(held.method(), held.identifier()), accountId));
     }
 
     /** Enter one of the accounts a proven identifier opens. */
@@ -1113,12 +1043,6 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         BusinessException webOnly = client.isApp() ? webOnlyRefusal(account) : null;
         if (webOnly != null) {
             throw webOnly;
-        }
-        // The one place a session opens, so the one place that holds the rule for every way in: each
-        // sign-in asks for the initial password to be replaced first, and one that did not is refused here.
-        if (credentialService.findByAccount(accountId)
-                .map(UserCredential::getInitialPassword).filter(Boolean.TRUE::equals).isPresent()) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_REQUIRED, INITIAL_PASSWORD_FIRST_MESSAGE);
         }
         String sessionId = sessionStore.create(account.getId(), account.getTenantId(),
                 method == null ? null : method.name(), StringUtils.trimToNull(provenIdentifier),

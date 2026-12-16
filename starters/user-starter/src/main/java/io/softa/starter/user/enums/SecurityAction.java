@@ -25,8 +25,8 @@ public enum SecurityAction {
     LOGIN_EMAIL_CHANGED("LoginEmailChanged"),
     PASSWORD_CHANGED("PasswordChanged"),
     PASSWORD_RESET("PasswordReset"),
-    /** An administrator set an initial password for the account. */
-    INITIAL_PASSWORD_SET("InitialPasswordSet"),
+    /** An administrator copied a link that sets the account's password (Copy Password Link). */
+    PASSWORD_LINK_ISSUED("PasswordLinkIssued"),
     ;
 
     @JsonValue

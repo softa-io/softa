@@ -16,9 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.context.UserInfo;
-import io.softa.framework.base.enums.ResponseCode;
 import io.softa.framework.base.enums.SystemUser;
-import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.exception.UserNotFoundException;
 import io.softa.framework.orm.annotation.SwitchUser;
 import io.softa.framework.web.response.ApiResponse;
@@ -68,8 +66,7 @@ public class LoginController {
     private LoginHistoryRecorder loginHistory;
 
     /**
-     * Sign in with Apple: the account the identity is linked to, answered like any other sign-in —
-     * entered, or first asked to replace an initial password.
+     * Sign in with Apple: the account the identity is linked to, answered like any other sign-in.
      */
     @PostMapping("/loginByApple")
     @SwitchUser(SystemUser.REGISTERED_USER)
@@ -185,12 +182,13 @@ public class LoginController {
     @SwitchUser(SystemUser.REGISTERED_USER)
     public ApiResponse<AuthenticationResult> confirmJoin(@RequestBody @Valid ConfirmJoinDTO dto,
             HttpServletResponse response) {
-        return this.issueOrAskForCompany(loginService.confirmJoin(dto.getToken(), dto.getProof()), response);
+        return this.issueOrAskForCompany(
+                loginService.confirmJoin(dto.getToken(), dto.getProof(), dto.getNewPassword()), response);
     }
 
     /**
      * Open the session when the sign-in resolved to an account; otherwise hand the result back as it
-     * is — a choice of tenant, or an administrator-set password to replace first.
+     * is — a choice of tenant.
      */
     private ApiResponse<AuthenticationResult> issueOrAskForCompany(AuthenticationResult result,
             HttpServletResponse response) {
@@ -213,26 +211,6 @@ public class LoginController {
         }
         CookieUtils.setCookie(response, BaseConstant.SESSION_ID, sessionId);
         return result;
-    }
-
-    @Operation(summary = "Replace an administrator-set password with the sign-in token, then enter the account")
-    @PostMapping("/setFirstPassword")
-    @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<AuthenticationResult> setFirstPassword(@RequestBody @Valid LoginSetFirstPasswordDTO dto,
-            HttpServletRequest request, HttpServletResponse response) {
-        // Signed in already when the step came from a switch of tenant: that session is the one left.
-        String previousSessionId = SessionStore.sessionIdOf(request);
-        SessionRecord previous = previousSessionId == null ? null
-                : sessionStore.peek(previousSessionId)
-                        .filter(session -> SessionStore.sameClient(session, request)).orElse(null);
-        ApiResponse<AuthenticationResult> answer = this.issueOrAskForCompany(
-                loginService.setFirstPassword(dto.getAuthToken(), dto.getNewPassword()), response);
-        UserInfo entered = answer.getData().userInfo();
-        if (previous != null && entered != null && !previous.accountId().equals(entered.getUserId())) {
-            sessionStore.revoke(previousSessionId, SessionRevokeReason.SWITCHED_TENANT);
-            loginHistory.recordSwitch(previous.accountId(), entered.getUserId(), entered.getTenantId());
-        }
-        return answer;
     }
 
     @Operation(summary = "List the accounts the sign-in token's mobile or email opens")
@@ -304,11 +282,6 @@ public class LoginController {
         String previousSessionId = this.sessionIdOf(request);
         SessionRecord previous = this.sessionOf(request, previousSessionId);
         AuthenticationResult result = loginService.switchTenant(previous, dto.getAccountId());
-        if (!result.isResolved()) {
-            // The account there still holds an administrator-set password. The person stays where
-            // they are and replaces it first; setFirstPassword is what moves them.
-            return ApiResponse.success(result);
-        }
         String sessionId = loginService.openSession(result);
         sessionStore.revoke(previousSessionId, SessionRevokeReason.SWITCHED_TENANT);
         loginHistory.recordSwitch(previous.accountId(), result.userInfo().getUserId(),

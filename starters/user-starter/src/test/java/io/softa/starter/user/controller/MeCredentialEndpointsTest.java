@@ -61,14 +61,14 @@ class MeCredentialEndpointsTest {
 
     @Test
     void changingTheMobileGoesProofNewNumberConfirm_withTheOldNumberVerifiedOnTheWayWhenOthersFollow() {
-        when(credentials.verifyCurrent(Contact.MOBILE, "password", null, "secret")).thenReturn("proof");
+        when(credentials.verifyCurrent(Contact.MOBILE, "password", null, "secret", null)).thenReturn("proof");
         NewValueCheck check = new NewValueCheck("new-number", "NeedsOldCode", List.of());
         when(credentials.checkNew(Contact.MOBILE, "proof", "+6591234567")).thenReturn(check);
         when(credentials.verifyOld(Contact.MOBILE, "new-number", "111111")).thenReturn(new OtherTenants(List.of("Globex")));
         ChangeResult changed = new ChangeResult(List.of("Globex"), List.of());
         when(credentials.confirm(Contact.MOBILE, "new-number", "654321", true)).thenReturn(changed);
 
-        ApiResponse<TicketView> proved = controller.verifyCurrent("mobile", new VerifyCurrentBody("password", null, "secret"));
+        ApiResponse<TicketView> proved = controller.verifyCurrent("mobile", new VerifyCurrentBody("password", null, "secret", null));
         ApiResponse<NewValueCheck> named = controller.checkNew("mobile", new CheckNewBody("proof", "+6591234567"));
         controller.resendCode("mobile", new TicketBody("new-number"));
         controller.sendOldCode("mobile", new TicketBody("new-number"));
@@ -85,13 +85,22 @@ class MeCredentialEndpointsTest {
 
     @Test
     void theEmailTakesTheSamePath_underItsOwnName() {
-        when(credentials.verifyCurrent(Contact.EMAIL, "code", "123456", null)).thenReturn("proof");
+        when(credentials.verifyCurrent(Contact.EMAIL, "code", "123456", null, null)).thenReturn("proof");
 
-        assertThat(controller.verifyCurrent("email", new VerifyCurrentBody("code", "123456", null)).getData().ticket())
+        assertThat(controller.verifyCurrent("email", new VerifyCurrentBody("code", "123456", null, null)).getData().ticket())
                 .isEqualTo("proof");
         controller.confirm("email", new ConfirmBody("t", "654321", false));
 
         verify(credentials).confirm(Contact.EMAIL, "t", "654321", false);
+    }
+
+    @Test
+    void addingAMobile_namesTheContactTheCodeWentTo() {
+        // The account has no mobile yet: the code went to its email, and the body says so.
+        when(credentials.verifyCurrent(Contact.MOBILE, "code", "123456", null, Contact.EMAIL)).thenReturn("proof");
+
+        assertThat(controller.verifyCurrent("mobile", new VerifyCurrentBody("code", "123456", null, "email"))
+                .getData().ticket()).isEqualTo("proof");
     }
 
     @Test
@@ -120,7 +129,10 @@ class MeCredentialEndpointsTest {
         assertThat(JsonUtils.objectToString(new TicketView("t"))).isEqualTo("{\"ticket\":\"t\"}");
         VerifyCurrentBody proof = JsonUtils.stringToObject(
                 "{\"method\":\"code\",\"verificationCode\":\"123456\"}", VerifyCurrentBody.class);
-        assertThat(proof).isEqualTo(new VerifyCurrentBody("code", "123456", null));
+        assertThat(proof).isEqualTo(new VerifyCurrentBody("code", "123456", null, null));
+        VerifyCurrentBody adding = JsonUtils.stringToObject(
+                "{\"method\":\"code\",\"verificationCode\":\"123456\",\"channel\":\"email\"}", VerifyCurrentBody.class);
+        assertThat(adding.channel()).isEqualTo("email");
         ChangePasswordBody change = JsonUtils.stringToObject(
                 JsonUtils.objectToString(Map.of("ticket", "t", "newPassword", "p")), ChangePasswordBody.class);
         assertThat(change).isEqualTo(new ChangePasswordBody("t", "p"));

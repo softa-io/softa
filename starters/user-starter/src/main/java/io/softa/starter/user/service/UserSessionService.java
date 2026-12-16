@@ -32,13 +32,8 @@ public interface UserSessionService {
 
     /**
      * End the account's sessions because its password or its sign-in contact changed, sparing one.
-     * A sign-in step the account had already started — a single-use token waiting to be spent — stops
-     * working as well (see {@link #credentialsChangedSince}).
      *
      * @param keepSessionId the session making the change, which stays; null ends them all
      */
     int revokeAccount(Long accountId, String keepSessionId, SessionRevokeReason reason);
-
-    /** Whether the account's password or sign-in contact changed at or after the given moment. */
-    boolean credentialsChangedSince(Long accountId, long issuedAtMillis);
 }

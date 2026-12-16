@@ -56,23 +56,28 @@ public interface MyCredentialService {
     void changePassword(String ticket, String newPassword);
 
     /**
-     * Prove it is the holder before replacing the mobile or the email: the code sent to the current
-     * value, or the password — which counts toward the same lock as signing in, and cannot be used
-     * while that lock holds. An account with no password proves with the code.
+     * Prove it is the holder before replacing or adding the mobile or the email.
      *
-     * <p>Not needed, and refused, when the account has no current value: there is nothing to
-     * replace, and {@link #checkNew} takes the new one directly.
+     * <p>Replacing: the code sent to the current value, or the password — which counts toward the
+     * same lock as signing in, and cannot be used while that lock holds. An account with no password
+     * proves with the code.
      *
-     * @param method {@code code} or {@code password}
+     * <p>Adding (the account has none yet): the password, or the code sent to the account's OTHER
+     * contact — adding a mobile, its email. A session alone is not enough: a contact added to it is a
+     * way in that outlives the session, so a stolen or forgotten-open one must not be able to add it.
+     *
+     * @param method  {@code code} or {@code password}
+     * @param channel the contact the code was sent to; null means {@code contact} itself, or, when
+     *                adding, the other one
      * @return a ticket for {@link #checkNew}
      */
-    String verifyCurrent(Contact contact, String method, String code, String password);
+    String verifyCurrent(Contact contact, String method, String code, String password, Contact channel);
 
     /**
      * Name the new mobile or email and send it a code. Refused when it is the current one, or
      * another account's in this tenant.
      *
-     * @param ticket from {@link #verifyCurrent}; none when the account has no current value
+     * @param ticket from {@link #verifyCurrent}, adding or replacing
      * @return the ticket for the steps that follow, and whether — and how — the change can be
      *         carried to other tenants
      */

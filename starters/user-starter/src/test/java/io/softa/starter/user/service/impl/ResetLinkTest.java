@@ -15,12 +15,16 @@ import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
+import io.softa.starter.user.dto.InvitationInfo;
+import io.softa.starter.user.dto.JoinEntry;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserInvitation;
+import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.InvitationPurpose;
 import io.softa.starter.user.enums.InvitationStatus;
 import io.softa.starter.user.service.UserAccountService;
+import io.softa.starter.user.service.MyCredentialService.Contact;
 import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserSessionService;
 
@@ -28,6 +32,8 @@ import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -103,6 +109,10 @@ class ResetLinkTest {
         return (AdministratorAccounts) ReflectionTestUtils.getField(service, "administrators");
     }
 
+    private PasswordChangeNotices notices() {
+        return (PasswordChangeNotices) ReflectionTestUtils.getField(service, "passwordNotices");
+    }
+
     // ── asking for the link ──────────────────────────────────────────
 
     @Test
@@ -152,6 +162,72 @@ class ResetLinkTest {
         verify(credentials()).setPassword(account, "N3w-Passw0rd!");
         verify(sessions()).revokeAccount(ACCOUNT, null, SessionRevokeReason.PASSWORD_RESET);
         assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+        // The mailbox took the link: the mobile is the contact told.
+        verify(notices()).afterCommit(eq(account), any(UserSecurityLog.class), eq(Contact.EMAIL));
+    }
+
+    // ── an administrator's password link ─────────────────────────────
+
+    @Test
+    void anAdministratorsLink_setsThePassword_endsEverySession_andTellsBothContacts() {
+        // Handed over, not mailed: the row names no address, and none has to match.
+        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        invitation.setEmail(null);
+
+        service.acceptToken(LINK, "N3w-Passw0rd!");
+
+        verify(credentials()).setPassword(account, "N3w-Passw0rd!");
+        verify(sessions()).revokeAccount(ACCOUNT, null, SessionRevokeReason.PASSWORD_RESET);
+        assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+        verify(notices()).afterCommit(eq(account), any(UserSecurityLog.class), isNull());
+    }
+
+    @Test
+    void anAdministratorsLink_alsoSetsALockedAccountsPassword() {
+        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        account.setStatus(AccountStatus.LOCKED);
+
+        service.acceptToken(LINK, "N3w-Passw0rd!");
+
+        verify(credentials()).setPassword(account, "N3w-Passw0rd!");
+    }
+
+    @Test
+    void anAdministratorsLink_isWorthless_onceTheAccountCouldNotBeGivenOne() {
+        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+
+        account.setStatus(AccountStatus.FROZEN);
+        assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).isInstanceOf(BusinessException.class);
+        account.setStatus(AccountStatus.ACTIVE);
+        when(administrators().isTenantAdmin(ACCOUNT)).thenReturn(true);
+        assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).isInstanceOf(BusinessException.class);
+        when(administrators().isTenantAdmin(ACCOUNT)).thenReturn(false);
+        account.setUsername(null);
+        assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).isInstanceOf(BusinessException.class);
+
+        verify(credentials(), never()).setPassword(any(), any());
+    }
+
+    @Test
+    void aSetPasswordLink_tellsThePageWhatTheNewPasswordSignsInWith() {
+        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        when(tenants.getTenantName(ACME)).thenReturn("Acme Pte Ltd");
+
+        InvitationInfo info = service.inspectToken(LINK);
+
+        assertThat(info.isValid()).isTrue();
+        assertThat(info.getPurpose()).isEqualTo(InvitationPurpose.PASSWORD_LINK);
+        assertThat(info.getTenantName()).isEqualTo("Acme Pte Ltd");
+        assertThat(info.getTenantCode()).isEqualTo("ACME");
+        assertThat(info.getUsername()).isEqualTo("E0042");
+    }
+
+    @Test
+    void anAdministratorsLink_isNotAJoinLink() {
+        invitation.setPurpose(InvitationPurpose.PASSWORD_LINK);
+        account.setStatus(AccountStatus.INVITED);
+
+        assertThat(service.inspectJoinToken(LINK).reason()).isEqualTo(JoinEntry.Reason.LINK_INVALID);
     }
 
     @Test
@@ -194,7 +270,7 @@ class ResetLinkTest {
         invitation.setPurpose(InvitationPurpose.INVITE);
         account.setStatus(AccountStatus.INVITED);
 
-        service.confirmJoin(LINK, "proof-1");
+        service.confirmJoin(LINK, "proof-1", null);
 
         verify(proofGuard).require("proof-1", LINK, account);
         verify(proofGuard).consume("proof-1");
@@ -211,7 +287,7 @@ class ResetLinkTest {
         org.mockito.Mockito.doThrow(new BusinessException(JoinProofGuard.REFUSAL))
                 .when(proofGuard).require(any(), any(), any());
 
-        assertThatThrownBy(() -> service.confirmJoin(LINK, null)).hasMessage(JoinProofGuard.REFUSAL);
+        assertThatThrownBy(() -> service.confirmJoin(LINK, null, null)).hasMessage(JoinProofGuard.REFUSAL);
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
     }
 
@@ -220,8 +296,69 @@ class ResetLinkTest {
         invitation.setPurpose(InvitationPurpose.INVITE);
         invitation.setStatus(InvitationStatus.ACCEPTED);
 
-        service.confirmJoin(LINK, "spent");
+        service.confirmJoin(LINK, "spent", null);
 
         verify(accountService, never()).updateOne(any(UserAccount.class));
+    }
+
+    // ── joining by setting a password ────────────────────────────────
+
+    /** Invited, with no email and a mobile no SMS route serves: nothing a code could reach. */
+    private void invitedWithNoContactACodeReaches() {
+        invitation.setPurpose(InvitationPurpose.INVITE);
+        account.setStatus(AccountStatus.INVITED);
+        account.setEmail(null);
+        account.setMobile("+60123456789");
+    }
+
+    @Test
+    void anAccountNoCodeCanReach_isOfferedAPasswordToJoinWith() {
+        invitedWithNoContactACodeReaches();
+        when(tenants.getTenantName(ACME)).thenReturn("Acme Pte Ltd");
+
+        JoinEntry entry = service.inspectJoinToken(LINK);
+
+        assertThat(entry.usable()).isTrue();
+        assertThat(entry.setsPassword()).isTrue();
+        assertThat(entry.tenantCode()).isEqualTo("ACME");
+        assertThat(entry.username()).isEqualTo("E0042");
+        assertThat(entry.companyName()).isEqualTo("Acme Pte Ltd");
+        // Nothing to mask, nothing to text a code to.
+        assertThat(entry.maskedEmail()).isNull();
+        assertThat(entry.mobileReachable()).isFalse();
+    }
+
+    @Test
+    void anAccountWithNothingToSignInWith_isNotJoinable() {
+        invitedWithNoContactACodeReaches();
+        account.setUsername(null);
+        assertThat(service.inspectJoinToken(LINK).reason()).isEqualTo(JoinEntry.Reason.NO_SIGN_IN);
+
+        account.setUsername("E0042");
+        when(administrators().isTenantAdmin(ACCOUNT)).thenReturn(true);
+        assertThat(service.inspectJoinToken(LINK).reason()).isEqualTo(JoinEntry.Reason.NO_SIGN_IN);
+    }
+
+    @Test
+    void joiningByPassword_setsIt_andActivates_withNoProofAskedFor() {
+        invitedWithNoContactACodeReaches();
+
+        service.confirmJoin(LINK, null, "N3w-Passw0rd!");
+
+        verify(credentials()).setPassword(account, "N3w-Passw0rd!");
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(account.getActivationTime()).isNotNull();
+        assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+        verify(proofGuard, never()).require(any(), any(), any());
+        verify(proofGuard, never()).consume(any());
+    }
+
+    @Test
+    void joiningByPassword_withoutOne_joinsNobody() {
+        invitedWithNoContactACodeReaches();
+
+        assertThatThrownBy(() -> service.confirmJoin(LINK, null, " ")).hasMessage("Set a password to join.");
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+        verify(credentials(), never()).setPassword(any(), any());
     }
 }

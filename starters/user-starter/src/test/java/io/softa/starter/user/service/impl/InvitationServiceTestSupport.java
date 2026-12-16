@@ -51,6 +51,7 @@ final class InvitationServiceTestSupport {
         ReflectionTestUtils.setField(service, "credentialService",
                 mock(io.softa.starter.user.service.UserCredentialService.class));
         ReflectionTestUtils.setField(service, "administrators", mock(AdministratorAccounts.class));
+        ReflectionTestUtils.setField(service, "passwordNotices", mock(PasswordChangeNotices.class));
         return securityLog;
     }
 }

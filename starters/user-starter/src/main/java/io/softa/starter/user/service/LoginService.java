@@ -49,8 +49,7 @@ public interface LoginService {
      * Sign in to one account with its password.
      *
      * <p>An unknown tenant code, an unknown user name, an account with no password and a wrong
-     * password are answered alike and take as long. A password an administrator set is right but
-     * not enough: the result asks for it to be replaced first ({@code mustSetPassword}).
+     * password are answered alike and take as long.
      */
     AuthenticationResult authenticateByPassword(String tenantCode, String username, String password);
 
@@ -58,19 +57,9 @@ public interface LoginService {
 
     /**
      * Sign in to the account a third party has vouched for — the one its identity is linked to
-     * ({@code OAuth2Service}). Entered like the others: unless its password is still the one an
-     * administrator set, and then the result asks for it to be replaced first ({@code mustSetPassword}),
-     * as a code or the password itself would. No mobile or email was proven to this server.
+     * ({@code OAuth2Service}). No mobile or email was proven to this server.
      */
     AuthenticationResult authenticateByThirdParty(Long accountId, LoginMethod method);
-
-    /**
-     * Replace an administrator-set password with one's own, then enter the account. Accepts only the
-     * token a result with {@code mustSetPassword} carried for that account — whichever way the person
-     * proved who they are: the password itself, a code, or a session switching tenant. The account
-     * is entered the way they signed in.
-     */
-    AuthenticationResult setFirstPassword(String authToken, String newPassword);
 
     /**
      * Check a password-reset code without spending it.
@@ -107,9 +96,13 @@ public interface LoginService {
 
     /**
      * Accept the invitation and enter the account it is for. The session is one of the identifier
-     * the join code proved.
+     * the join code proved — or, for a link that joins by setting a password (no contact a code can
+     * reach), one of that password.
+     *
+     * @param proof       from {@link #verifyJoinCode}; none when the link sets a password
+     * @param newPassword the password to set; only when the link sets one
      */
-    AuthenticationResult confirmJoin(String rawToken, String proof);
+    AuthenticationResult confirmJoin(String rawToken, String proof, String newPassword);
 
     // ── choosing and entering ────────────────────────────────────────
 
@@ -166,9 +159,7 @@ public interface LoginService {
     List<AccountOption> verifySwitchCode(String sessionId, SessionRecord session, String channel, String code);
 
     /**
-     * Move to another account the session's proven identifier opens. When that account still holds an
-     * administrator-set password the result asks for it to be replaced first ({@code mustSetPassword})
-     * and the session stays where it is.
+     * Move to another account the session's proven identifier opens.
      */
     AuthenticationResult switchTenant(SessionRecord session, Long accountId);
 

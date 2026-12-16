@@ -116,6 +116,59 @@ class VerificationCodeGuardTest {
                 .hasMessageContaining("expired");
     }
 
+    // ─────────────────────── the hold a check earns ───────────────────────
+
+    private static final String CODE_KEY = "verification-code:code:" + ID;
+    private static final String CHECKED_KEY = "verification-code:checked:" + ID;
+
+    @Test
+    void theFirstRightCheck_keepsTheCodeFifteenMinutesFromThen_andOnlyTheFirst() {
+        issueIgnoringCooldown("123456");
+        org.mockito.Mockito.clearInvocations(cache);
+
+        guard.check(ID, "123456");
+
+        org.mockito.Mockito.verify(cache).save(CODE_KEY, "123456", VerificationCodeGuard.CHECKED_TTL_SECONDS);
+        org.mockito.Mockito.verify(cache).save(CHECKED_KEY, "1", VerificationCodeGuard.CHECKED_TTL_SECONDS);
+        assertThat(VerificationCodeGuard.CHECKED_TTL_SECONDS).isEqualTo(900);
+
+        // Checking again pushes nothing further: the hold runs from the first check.
+        org.mockito.Mockito.clearInvocations(cache);
+        guard.check(ID, "123456");
+        org.mockito.Mockito.verify(cache, org.mockito.Mockito.never())
+                .save(org.mockito.ArgumentMatchers.eq(CODE_KEY), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void aWrongCheck_earnsNoHold() {
+        issueIgnoringCooldown("123456");
+
+        assertThatThrownBy(() -> guard.check(ID, "000000")).hasMessageContaining("Incorrect code");
+
+        assertThat(store).doesNotContainKey(CHECKED_KEY);
+    }
+
+    @Test
+    void theHold_goesWithTheCode_whenItIsSpent_orANewOneIsSent() {
+        issueIgnoringCooldown("123456");
+        guard.check(ID, "123456");
+        assertThat(store).containsKey(CHECKED_KEY);
+
+        guard.verify(ID, "123456");
+        assertThat(store).doesNotContainKey(CHECKED_KEY);
+
+        issueIgnoringCooldown("654321");
+        guard.check(ID, "654321");
+        // A new code has not been checked yet: it starts on its own five minutes, and its first check
+        // earns it the hold.
+        issueIgnoringCooldown("111111");
+        assertThat(store).doesNotContainKey(CHECKED_KEY);
+        org.mockito.Mockito.clearInvocations(cache);
+        guard.check(ID, "111111");
+        org.mockito.Mockito.verify(cache).save(CODE_KEY, "111111", VerificationCodeGuard.CHECKED_TTL_SECONDS);
+    }
+
     @Test
     void wrongChecks_drawOnTheSameBudget_asWrongVerifies() {
         issueIgnoringCooldown("123456");

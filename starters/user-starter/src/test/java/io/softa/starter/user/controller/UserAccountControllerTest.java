@@ -2,7 +2,6 @@ package io.softa.starter.user.controller;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -20,7 +19,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.config.SystemConfig;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.context.Context;
-import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.utils.IdUtils;
@@ -30,7 +28,7 @@ import io.softa.framework.web.dto.GetByIdParams;
 import io.softa.framework.web.dto.SearchListParams;
 import io.softa.framework.web.response.ApiResponse;
 import io.softa.starter.user.constant.RoleConstant;
-import io.softa.starter.user.dto.InitialPasswordResult;
+import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.ResetWorkContactsDTO;
 import io.softa.starter.user.dto.UnbindAndReinviteDTO;
 import io.softa.starter.user.entity.UserAccount;
@@ -323,9 +321,8 @@ class UserAccountControllerTest {
     // ─── the derived password flags on the roster ───
 
     /**
-     * The lock and the "initial password not changed yet" mark live on the account's credential,
-     * and a row reports them as extra axes next to its status — so the list derives them per row,
-     * and cheaply.
+     * The lock lives on the account's credential, and a row reports it as an extra axis next to its
+     * status — so the list derives it per row, and cheaply.
      */
     private static Map<String, Object> accountRow(Object accountId) {
         Map<String, Object> row = new HashMap<>();
@@ -334,11 +331,9 @@ class UserAccountControllerTest {
         return row;
     }
 
-    private UserCredentialService credentials(Set<Long> locked, Set<Long> initial) {
+    private UserCredentialService credentials(Set<Long> locked) {
         UserCredentialService credentialService = mock(UserCredentialService.class);
         when(credentialService.findPasswordLockedAccounts(any())).thenReturn(locked);
-        when(credentialService.findInitialPasswordAccounts(any())).thenReturn(initial);
-        when(credentialService.findExpiredInitialPasswordAccounts(any())).thenReturn(Set.of());
         ReflectionTestUtils.setField(controller, "credentialService", credentialService);
         return credentialService;
     }
@@ -352,113 +347,35 @@ class UserAccountControllerTest {
     }
 
     @Test
-    void searchList_badgesEachAccountsOwnLockAndInitialPassword_inOneReadEach() {
-        // Two accounts: 100 is locked, 200 holds a password an administrator set. The status stays
-        // whatever it was — these are extra axes, not status values.
-        UserCredentialService credentialService = credentials(Set.of(100L), Set.of(200L));
+    void searchList_badgesEachAccountsOwnLock_inOneRead() {
+        // 100 is locked. The status stays whatever it was — the lock is an extra axis, not a status value.
+        UserCredentialService credentialService = credentials(Set.of(100L));
 
         List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L), accountRow(200L)));
 
-        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("initialPassword", false)
-                .containsEntry("status", "Active");
-        assertThat(rows.get(1)).containsEntry("locked", false).containsEntry("initialPassword", true);
+        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("status", "Active");
+        assertThat(rows.get(1)).containsEntry("locked", false);
+        assertThat(rows.get(0)).doesNotContainKey("initialPassword");
         // The whole page is resolved together. Per-row lookups would put one credential query on
         // the roster read for every account listed.
         verify(credentialService, times(1)).findPasswordLockedAccounts(Set.of(100L, 200L));
-        verify(credentialService, times(1)).findInitialPasswordAccounts(Set.of(100L, 200L));
     }
 
     @Test
-    void searchList_anInitialPasswordPastItsExpiry_isAlsoMarkedExpired() {
-        // 200 holds an initial password that has expired, 300 one that has not.
-        UserCredentialService credentialService = credentials(Set.of(), Set.of(200L, 300L));
-        when(credentialService.findExpiredInitialPasswordAccounts(any())).thenReturn(Set.of(200L));
-
-        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(200L), accountRow(300L)));
-
-        assertThat(rows.get(0)).containsEntry("initialPassword", true).containsEntry("initialPasswordExpired", true)
-                .containsEntry("status", "Active");
-        assertThat(rows.get(1)).containsEntry("initialPassword", true).containsEntry("initialPasswordExpired", false);
-        verify(credentialService, times(1)).findExpiredInitialPasswordAccounts(Set.of(200L, 300L));
-    }
-
-    @Test
-    void searchList_notChangedAndNotExpired_becomesBothIdLists() {
-        // The list's "Not changed" choice: still on an initial password, and not one that has expired.
-        UserCredentialService credentialService = credentials(Set.of(), Set.of());
-        when(credentialService.findInitialPasswordAccounts()).thenReturn(Set.of(200L, 300L));
-        when(credentialService.findExpiredInitialPasswordAccounts()).thenReturn(Set.of(200L));
-
-        Filters sent = searchedAsHrWith(Filters.and(new Filters().eq("initialPassword", true),
-                new Filters().eq("initialPasswordExpired", false))).getFilters();
-
-        assertThat(sent.extractFields()).containsOnly("id");
-        assertThat(sent.toString()).contains("300").contains("NOT IN");
-    }
-
-    private FlexQuery searchedAsHrWith(Filters filters) {
-        when(modelService.searchList(eq("UserAccount"), any())).thenReturn(List.of());
-        SearchListParams params = new SearchListParams();
-        params.setFilters(filters);
-        Context ctx = new Context();
-        ctx.setTenantId(9L);
-        ctx.setRoleCodes(Set.of("HR"));
-        ContextHolder.runWith(ctx, () -> controller.searchList(params));
-        ArgumentCaptor<FlexQuery> query = ArgumentCaptor.forClass(FlexQuery.class);
-        verify(modelService).searchList(eq("UserAccount"), query.capture());
-        return query.getValue();
-    }
-
-    @Test
-    void searchList_filterOnInitialPassword_becomesTheAccountsThatHoldOne() {
-        // The mark lives on the credential: the account table has no column to compare.
-        UserCredentialService credentialService = credentials(Set.of(), Set.of());
-        when(credentialService.findInitialPasswordAccounts()).thenReturn(Set.of(200L));
-
-        Filters sent = searchedAsHrWith(Filters.and(
-                new Filters().eq("status", "Active"), new Filters().eq("initialPassword", true))).getFilters();
-
-        assertThat(sent.extractFields()).containsExactlyInAnyOrder("status", "id");
-        assertThat(sent.toString()).contains("200").contains("IN").doesNotContain("NOT IN");
-    }
-
-    @Test
-    void searchList_filterOnInitialPasswordFalse_excludesThem_andNobodyHoldingOneExcludesNobody() {
-        UserCredentialService credentialService = credentials(Set.of(), Set.of());
-        when(credentialService.findInitialPasswordAccounts()).thenReturn(Set.of());
-
-        Filters sent = searchedAsHrWith(new Filters().eq("initialPassword", false)).getFilters();
-
-        // -1 names no account, so NOT IN (-1) keeps everybody; an empty IN is ill-defined.
-        assertThat(sent.extractFields()).containsExactly("id");
-        assertThat(sent.toString()).contains("NOT IN").contains("-1");
-    }
-
-    @Test
-    void searchList_withoutThatFilter_asksTheCredentialsNothingExtra() {
-        UserCredentialService credentialService = credentials(Set.of(), Set.of());
-
-        searchedAsHrWith(new Filters().eq("status", "Active"));
-
-        verify(credentialService, never()).findInitialPasswordAccounts();
-        verify(credentialService, never()).findExpiredInitialPasswordAccounts();
-    }
-
-    @Test
-    void searchList_anAccountWithoutAPassword_isNeither() {
+    void searchList_anAccountWithoutAPassword_isNotLocked() {
         // False, not null: the badge reads a boolean.
-        credentials(Set.of(), Set.of());
+        credentials(Set.of());
 
         List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L)));
 
-        assertThat(rows.get(0)).containsEntry("locked", false).containsEntry("initialPassword", false);
+        assertThat(rows.get(0)).containsEntry("locked", false);
     }
 
     @Test
     void searchList_readsTheIdInWhateverShapeTheRowCarriesIt() {
         // Ids reach a browser as strings (a 19-digit long loses precision in JS). Read wrongly,
         // every row silently reports "not locked".
-        credentials(Set.of(100L), Set.of());
+        credentials(Set.of(100L));
 
         List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow("100")));
 
@@ -602,35 +519,58 @@ class UserAccountControllerTest {
         verify(accountService).rehire(7L);
     }
 
-    // ─── set initial password ───
+    // ─── links to hand over ───
 
-    @Test
-    void setInitialPassword_onTheCallersOwnTenantsRow_returnsWhatTheServiceGenerated() {
-        rosterSeesTheRow();
-        UserAccountService accountService = accountServiceHolding(7L, 2L);
-        InitialPasswordResult generated = new InitialPasswordResult("Ada L", "ACME", "E0042", "K7mP-9xQ2-RtW4",
-                LocalDateTime.of(2026, 12, 21, 10, 0));
-        when(accountService.setInitialPassword(7L)).thenReturn(generated);
-        AtomicReference<InitialPasswordResult> answer = new AtomicReference<>();
-
-        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.setInitialPassword(7L).getData()));
-
-        assertThat(answer.get()).isEqualTo(generated);
+    private static AccountLinkResult linkFor(String link, boolean setsPassword) {
+        return new AccountLinkResult(link, LocalDateTime.of(2026, 12, 21, 10, 0), "Ada L", "Acme", "ACME", "E0042",
+                setsPassword);
     }
 
     @Test
-    void setInitialPassword_onAnotherTenantsRow_orOnesOwn_isRefused_andNothingIsGenerated() {
-        UserAccountService accountService = accountServiceHolding(7L, 9L);
+    void passwordLink_onTheCallersOwnTenantsRow_returnsWhatTheServiceIssued() {
+        rosterSeesTheRow();
+        accountServiceHolding(7L, 2L);
+        UserInvitationService invitationService = mock(UserInvitationService.class);
+        ReflectionTestUtils.setField(controller, "invitationService", invitationService);
+        AccountLinkResult issued = linkFor("https://hcm.example/set-password?token=t", true);
+        when(invitationService.passwordLink(7L, 1L)).thenReturn(issued);
+        AtomicReference<AccountLinkResult> answer = new AtomicReference<>();
 
-        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.setInitialPassword(7L)))
+        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.passwordLink(7L).getData()));
+
+        assertThat(answer.get()).isEqualTo(issued);
+    }
+
+    @Test
+    void passwordLink_onAnotherTenantsRow_orOnesOwn_isRefused_andNoLinkIsIssued() {
+        accountServiceHolding(7L, 9L);
+        UserInvitationService invitationService = mock(UserInvitationService.class);
+        ReflectionTestUtils.setField(controller, "invitationService", invitationService);
+
+        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.passwordLink(7L)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("User not found.");   // same answer as a nonexistent id: no existence leak
         // The caller is account 1.
-        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.setInitialPassword(1L)))
+        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.passwordLink(1L)))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("You cannot set an initial password for your own account.");
+                .hasMessage("You cannot copy a password link for your own account.");
 
-        verify(accountService, never()).setInitialPassword(any());
+        verify(invitationService, never()).passwordLink(any(), any());
+    }
+
+    @Test
+    void invitationLink_answersTheWholeResult_notABareLink() {
+        rosterSeesTheRow();
+        accountServiceHolding(7L, 2L);
+        UserInvitationService invitationService = mock(UserInvitationService.class);
+        ReflectionTestUtils.setField(controller, "invitationService", invitationService);
+        AccountLinkResult issued = linkFor("https://hcm.example/join?token=t", false);
+        when(invitationService.invitationLink(7L, 1L)).thenReturn(issued);
+        AtomicReference<AccountLinkResult> answer = new AtomicReference<>();
+
+        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.invitationLink(7L).getData()));
+
+        assertThat(answer.get()).isEqualTo(issued);
     }
 
     // ─── the flags on a read that names its own fields ───
@@ -640,7 +580,7 @@ class UserAccountControllerTest {
         // The shape the production caller sends: a field list built from the table's columns. The
         // flags are keyed by the row's id, which the ORM always returns, so nothing is added to
         // the selection and nothing has to be taken back out.
-        credentials(Set.of(100L), Set.of());
+        credentials(Set.of(100L));
         AtomicReference<List<String>> asked = new AtomicReference<>();
         when(modelService.searchList(eq("UserAccount"), any())).thenAnswer(invocation -> {
             asked.set(invocation.<FlexQuery>getArgument(1).getFields());
@@ -664,7 +604,7 @@ class UserAccountControllerTest {
         // The shape a chart sends: "count the accounts per status" — a field list plus groupBy,
         // which is what flips FlexQuery.aggregate. A grouped row is not an account: there is
         // nothing to badge and nobody to ask about.
-        UserCredentialService credentialService = credentials(Set.of(), Set.of());
+        UserCredentialService credentialService = credentials(Set.of());
         AtomicReference<List<String>> asked = new AtomicReference<>();
         when(modelService.searchList(eq("UserAccount"), any())).thenAnswer(invocation -> {
             FlexQuery query = invocation.getArgument(1);
@@ -689,13 +629,13 @@ class UserAccountControllerTest {
         // Load-bearing: the field set reaches the ORM exactly as the caller sent it.
         assertThat(asked.get()).containsExactly("status");
         verify(credentialService, never()).findPasswordLockedAccounts(any());
-        assertThat(rows.get(0)).doesNotContainKey("locked").doesNotContainKey("initialPassword");
+        assertThat(rows.get(0)).doesNotContainKey("locked");
     }
 
     @Test
     void getById_badgesTheRowToo() {
         rosterSeesTheRow();
-        credentials(Set.of(100L), Set.of(100L));
+        credentials(Set.of(100L));
         when(modelService.getById(eq("UserAccount"), any(), any(), any(), any()))
                 .thenAnswer(invocation -> Optional.of(accountRow(100L)));
 
@@ -711,6 +651,6 @@ class UserAccountControllerTest {
             row = ContextHolder.callWith(ctx, () -> controller.getById(params).getData());
         }
 
-        assertThat(row).containsEntry("locked", true).containsEntry("initialPassword", true);
+        assertThat(row).containsEntry("locked", true);
     }
 }

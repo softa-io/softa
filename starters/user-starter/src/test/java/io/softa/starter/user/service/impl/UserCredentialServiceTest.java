@@ -165,7 +165,6 @@ class UserCredentialServiceTest {
         assertThat(created.getValue().getTenantId()).isEqualTo(TENANT);
         assertThat(created.getValue().getAccountId()).isEqualTo(ACCOUNT);
         assertThat(PasswordUtils.matches(PASSWORD, created.getValue().getPassword(), null)).isTrue();
-        assertThat(created.getValue().getInitialPassword()).isFalse();
         verify(cacheService).clear("login:pwd-failures:account:" + ACCOUNT);
     }
 
@@ -185,10 +184,9 @@ class UserCredentialServiceTest {
     }
 
     @Test
-    void aNewPassword_replacesTheHash_endsTheLock_andIsNoLongerInitial() {
+    void aNewPassword_replacesTheHash_andEndsTheLock() {
         UserCredential locked = stored(PasswordUtils.hash("0ldPassword"), null);
         locked.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(10));
-        locked.setInitialPassword(true);
         rowIs(locked);
         ArgumentCaptor<Map<String, Object>> written = fields();
 
@@ -198,7 +196,7 @@ class UserCredentialServiceTest {
         assertThat(written.getValue()).containsEntry("id", ROW)
                 .containsEntry("passwordSalt", null)
                 .containsEntry("passwordLockedUntil", null)
-                .containsEntry("initialPassword", false);
+                .doesNotContainKey("initialPassword");
         assertThat(PasswordUtils.matches(PASSWORD, (String) written.getValue().get("password"), null)).isTrue();
         verify(service, never()).createOne(any(UserCredential.class));
     }
@@ -209,21 +207,6 @@ class UserCredentialServiceTest {
                 .isInstanceOf(BusinessException.class).hasMessageContaining("requirements");
         verify(service, never()).createOne(any(UserCredential.class));
         verifyNoInteractions(modelService);
-    }
-
-    @Test
-    void anInitialPassword_isMarkedInitial_andNotHeldToTheRulesForAChoice() {
-        rowIs(null);
-        ArgumentCaptor<UserCredential> created = ArgumentCaptor.forClass(UserCredential.class);
-        doReturn(ROW).when(service).createOne(created.capture());
-
-        // Upper case and digits only: generated, not chosen.
-        LocalDateTime expiresAt = LocalDateTime.of(2026, 12, 21, 10, 0);
-        service.setInitialPassword(account(), "M6QD-3HXT-9KVB", expiresAt);
-
-        assertThat(created.getValue().getInitialPassword()).isTrue();
-        assertThat(created.getValue().getInitialPasswordExpiresAt()).isEqualTo(expiresAt);
-        assertThat(PasswordUtils.matches("M6QD-3HXT-9KVB", created.getValue().getPassword(), null)).isTrue();
     }
 
     @Test
@@ -273,40 +256,12 @@ class UserCredentialServiceTest {
         UserCredential locked = stored("x", null);
         locked.setAccountId(1L);
         locked.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(5));
-        UserCredential initial = stored("x", null);
-        initial.setAccountId(2L);
-        initial.setInitialPassword(true);
         UserCredential plain = stored("x", null);
         plain.setAccountId(3L);
-        doReturn(List.of(locked, initial, plain)).when(service).searchList(any(Filters.class));
+        doReturn(List.of(locked, plain)).when(service).searchList(any(Filters.class));
 
-        assertThat(service.findPasswordLockedAccounts(List.of(1L, 2L, 3L))).containsExactly(1L);
-        assertThat(service.findInitialPasswordAccounts(List.of(1L, 2L, 3L))).containsExactly(2L);
+        assertThat(service.findPasswordLockedAccounts(List.of(1L, 3L))).containsExactly(1L);
         assertThat(service.findPasswordLockedAccounts(List.of())).isEmpty();
-    }
-
-    @Test
-    void anInitialPassword_isExpiredFromItsExpiryOn_andOneSetBeforeExpiryExistedNeverIs() {
-        UserCredential expired = stored("x", null);
-        expired.setAccountId(1L);
-        expired.setInitialPassword(true);
-        expired.setInitialPasswordExpiresAt(LocalDateTime.now().minusMinutes(1));
-        UserCredential live = stored("x", null);
-        live.setAccountId(2L);
-        live.setInitialPassword(true);
-        live.setInitialPasswordExpiresAt(LocalDateTime.now().plusDays(3));
-        UserCredential old = stored("x", null);
-        old.setAccountId(3L);
-        old.setInitialPassword(true);
-        // A password the holder chose has no expiry to pass, even with a stale date on it.
-        UserCredential chosen = stored("x", null);
-        chosen.setAccountId(4L);
-        chosen.setInitialPasswordExpiresAt(LocalDateTime.now().minusDays(1));
-        doReturn(List.of(expired, live, old, chosen)).when(service).searchList(any(Filters.class));
-
-        assertThat(service.findExpiredInitialPasswordAccounts(List.of(1L, 2L, 3L, 4L))).containsExactly(1L);
-        assertThat(service.findExpiredInitialPasswordAccounts()).containsExactly(1L);
-        assertThat(service.findExpiredInitialPasswordAccounts(List.of())).isEmpty();
     }
 
     @Test

@@ -39,7 +39,6 @@ import io.softa.starter.user.dto.MeCredentialRequests.OtherTenants;
 import io.softa.starter.user.dto.MeCredentialRequests.SkippedTenant;
 import io.softa.starter.user.dto.MyAccountSummary;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.SecurityAction;
@@ -60,8 +59,8 @@ import io.softa.starter.user.util.LoginIdentifiers;
 @Service
 public class MyCredentialServiceImpl implements MyCredentialService {
 
-    /** How long one step's ticket lasts. */
-    static final int TICKET_TTL_SECONDS = 600;
+    /** How long one step's ticket lasts: the time from proving it is the holder to finishing the step. */
+    static final int TICKET_TTL_SECONDS = 900;
     private static final int TICKET_BYTES = 32;
     /** Same template and copy as the login code: one code, one message, whichever screen asked. */
     private static final String TEMPLATE_CODE = "user.verification-code";
@@ -109,7 +108,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
      * {@code expiresAt} (epoch seconds) — kept so a ticket put back after a failed step keeps the
      * lifetime it had, rather than starting a new one.
      *
-     * @param contact     the mobile or the email being changed; null on a password ticket
+     * @param contact     the mobile or the email being changed; on a password ticket, the one whose code
+     *                    proved it — the notice that the password changed goes to the other
      * @param oldDigest   the digest of the value the change set out from — the one {@code oldVerified}
      *                    vouches for; null when the account had none, and on a password ticket
      * @param newValue    the value named, from the confirm step on
@@ -155,6 +155,9 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     private LoginHistoryRecorder history;
 
     @Autowired
+    private PasswordChangeNotices passwordNotices;
+
+    @Autowired
     private JoinMobileFormat mobileFormat;
 
     @Autowired
@@ -198,8 +201,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     }
 
     @Override
-    public String verifyCurrent(Contact contact, String method, String code, String password) {
-        return asSelf(() -> this.verifyCurrentAsSelf(contact, method, code, password));
+    public String verifyCurrent(Contact contact, String method, String code, String password, Contact channel) {
+        return asSelf(() -> this.verifyCurrentAsSelf(contact, method, code, password, channel));
     }
 
     @Override
@@ -279,7 +282,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         UserAccount account = this.currentAccount();
         this.requirePasswordAllowed(account);
         codeGuard.verify(this.requireCurrent(account, contact), code);
-        return this.issue(new Ticket(Step.CHANGE_PASSWORD, null, account.getId(), null, null, false, expiry()));
+        return this.issue(new Ticket(Step.CHANGE_PASSWORD, contact, account.getId(), null, null, false, expiry()));
     }
 
     private void changePasswordAsSelf(String ticket, String newPassword) {
@@ -294,7 +297,9 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             if (wasLocked) {
                 history.record(LoginEvent.UNLOCKED, account.getId(), account.getTenantId(), null, null, null);
             }
-            securityLog.record(securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account));
+            // Told to the contact the code did not go to: the one that took it is the holder's, just shown.
+            passwordNotices.afterCommit(account, securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account),
+                    held.contact());
             this.signOutOtherDevices(account);
             return null;
         });
@@ -302,22 +307,42 @@ public class MyCredentialServiceImpl implements MyCredentialService {
 
     // ── mobile and email ────────────────────────────────────────────
 
-    private String verifyCurrentAsSelf(Contact contact, String method, String code, String password) {
+    private String verifyCurrentAsSelf(Contact contact, String method, String code, String password,
+                                       Contact channel) {
         UserAccount account = this.currentAccount();
-        String current = this.requireCurrent(account, contact);
+        String current = current(account, contact);
+        boolean hasPassword = credentialService.hasPassword(account.getId());
+        if (current == null && !hasPassword && current(account, other(contact)) == null) {
+            // Adding, with nothing the holder could prove it is them with: an administrator adds it.
+            throw new BusinessException(contact == Contact.MOBILE
+                    ? "Ask your organization administrator to add your login mobile."
+                    : "Ask your organization administrator to add your login email.");
+        }
         // Counted before the proof is checked: a failed try is a try too.
         this.withinDailyLimit(dailyKey("verify", account.getId()), DAILY_VERIFY_LIMIT);
         boolean byCode;
         if ("password".equalsIgnoreCase(method)) {
             // Same lock and count as signing in. An account with no password is told to use the code.
-            if (!credentialService.hasPassword(account.getId())) {
+            if (!hasPassword) {
                 throw new BusinessException("This account has no password. Verify with a code.");
             }
             CurrentPasswordCheck.require(credentialService, history, account, password, "Incorrect password.");
             byCode = false;
         } else if ("code".equalsIgnoreCase(method)) {
-            codeGuard.verify(current, code);
-            byCode = true;
+            // Replacing: the code went to the value being replaced. Adding: to the other contact, since
+            // this one has no value to take it.
+            Contact codeTo = current != null ? contact : other(contact);
+            String sentTo = current(account, codeTo);
+            if ((channel != null && channel != codeTo) || sentTo == null) {
+                throw new BusinessException(current != null
+                        ? "Verify with the code sent to your current login " + label(contact) + ", or with your password."
+                        : sentTo != null
+                                ? "Verify with the code sent to your login " + label(codeTo) + ", or with your password."
+                                : "Verify with your password.");
+            }
+            codeGuard.verify(sentTo, code);
+            // Only a code to the value being replaced vouches for it, for the other tenants and the notice.
+            byCode = current != null;
         } else {
             throw new BusinessException("Verify with a code or with your password.");
         }
@@ -325,13 +350,18 @@ public class MyCredentialServiceImpl implements MyCredentialService {
                 expiry()));
     }
 
+    private static String label(Contact contact) {
+        return contact == Contact.MOBILE ? "mobile" : "email";
+    }
+
+    private static Contact other(Contact contact) {
+        return contact == Contact.MOBILE ? Contact.EMAIL : Contact.MOBILE;
+    }
+
     private NewValueCheck checkNewAsSelf(Contact contact, String ticket, String newValue) {
         UserAccount account = this.currentAccount();
         String current = current(account, contact);
-        if (StringUtils.isBlank(ticket) && current == null) {
-            // Nothing to replace, so nothing to prove: the code sent to the new value is the whole of it.
-            return this.nameNew(contact, account, null, newValue, false);
-        }
+        // Adding asks for the ticket as replacing does: the holder proved it is them (verifyCurrent).
         // A refused step — a malformed or taken value, a send refused as too soon — puts the ticket
         // back, so the holder stays on this step and can try another value.
         return this.spending(ticket, Step.NAME_NEW, contact, account,
@@ -735,7 +765,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         if (ticket == null) {
             throw ticketExpired();
         }
-        boolean theirs = ticket.step() == step && ticket.contact() == contact
+        // A password ticket names the contact whose code proved it; it is asked for by its step alone.
+        boolean theirs = ticket.step() == step && (step == Step.CHANGE_PASSWORD || ticket.contact() == contact)
                 && Objects.equals(ticket.accountId(), account.getId());
         if (!theirs) {
             if (take) {

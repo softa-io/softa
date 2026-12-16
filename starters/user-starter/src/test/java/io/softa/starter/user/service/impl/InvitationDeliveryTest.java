@@ -1,11 +1,13 @@
 package io.softa.starter.user.service.impl;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
@@ -15,10 +17,16 @@ import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
+import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserInvitation;
+import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
+import io.softa.starter.user.enums.InvitationPurpose;
+import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.service.UserAccountService;
+import io.softa.starter.user.service.UserCredentialService;
+import io.softa.starter.user.service.UserSecurityLogService;
 
 import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,6 +40,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -48,6 +57,8 @@ class InvitationDeliveryTest {
     private final TenantInfoService tenants = mock(TenantInfoService.class);
     private UserInvitationServiceImpl service;
     private UserAccount account;
+    private UserSecurityLogService securityLog;
+    private AdministratorAccounts administrators;
 
     @BeforeEach
     void setUp() {
@@ -56,6 +67,8 @@ class InvitationDeliveryTest {
                 siteAt("https://app.example.test/")));
         doReturn(List.<UserInvitation>of()).when(service).searchList(any(Filters.class));
         doReturn(1L).when(service).createOne(any(UserInvitation.class));
+        securityLog = InvitationServiceTestSupport.quiet(service);
+        administrators = (AdministratorAccounts) ReflectionTestUtils.getField(service, "administrators");
 
         account = new UserAccount();
         account.setId(USER_ID);
@@ -66,6 +79,7 @@ class InvitationDeliveryTest {
         when(accountService.getById(USER_ID)).thenReturn(Optional.of(account));
         when(accountService.noticeNameOf(account)).thenReturn("Ada Lovelace");
         when(tenants.getTenantName(TENANT)).thenReturn("Acme Pte Ltd");
+        when(tenants.getTenantCode(TENANT)).thenReturn("ACME");
     }
 
     private void invite() {
@@ -165,27 +179,155 @@ class InvitationDeliveryTest {
     void aCopiedLink_isAFreshJoinLink_thatNothingIsSentWith() {
         account.setStatus(AccountStatus.INVITED);
 
-        String link = service.invitationLink(USER_ID, 7L);
+        AccountLinkResult result = service.invitationLink(USER_ID, 7L);
 
-        assertThat(link).startsWith("https://app.example.test/join?token=");
+        assertThat(result.link()).startsWith("https://app.example.test/join?token=");
+        assertThat(result.expiresAt()).isAfter(LocalDateTime.now().plusDays(6));
+        assertThat(result.employeeName()).isEqualTo("Ada Lovelace");
+        assertThat(result.tenantName()).isEqualTo("Acme Pte Ltd");
+        assertThat(result.tenantCode()).isEqualTo("ACME");
+        // There is an email: the join page sends it a code, so the link alone sets no password.
+        assertThat(result.setsPassword()).isFalse();
         ArgumentCaptor<UserInvitation> written = ArgumentCaptor.forClass(UserInvitation.class);
         verify(service).createOne(written.capture());
         // Addressed to the account's own channels: the join page sends its code there.
         assertThat(written.getValue().getMobile()).isEqualTo("+6591234567");
         assertThat(written.getValue().getEmail()).isEqualTo("ada@acme.com");
         assertThat(written.getValue().getInvitedBy()).isEqualTo(7L);
+        assertThat(written.getValue().getPurpose()).isEqualTo(InvitationPurpose.INVITE);
         assertThat(written.getValue().getSentAt()).isNull();
         verify(messageService, never()).sendMail(any());
         verify(messageService, never()).sendSms(any());
     }
 
     @Test
-    void onlyAnInvitedAccountsLinkCanBeCopied() {
-        for (AccountStatus status : new AccountStatus[] {AccountStatus.PENDING, AccountStatus.ACTIVE}) {
+    void copyingAPendingAccountsLink_movesItToInvited_asSendingWould() {
+        AccountLinkResult result = service.invitationLink(USER_ID, 7L);
+
+        assertThat(result.link()).startsWith("https://app.example.test/join?token=");
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+        verify(accountService).updateOne(account);
+    }
+
+    @Test
+    void onlyAPendingOrInvitedAccountsLinkCanBeCopied() {
+        for (AccountStatus status : new AccountStatus[] {AccountStatus.ACTIVE, AccountStatus.FROZEN,
+                AccountStatus.DEACTIVATED}) {
             account.setStatus(status);
             assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L)).as(status.name())
-                    .hasMessage("Only an invited account's link can be copied. Send the invitation first.");
+                    .hasMessage("Only a pending or invited account's link can be copied.");
         }
         verify(service, never()).createOne(any(UserInvitation.class));
+    }
+
+    /** No email, and a mobile in a country no SMS route serves: nothing a code could reach. */
+    private void noContactACodeReaches() {
+        account.setEmail(null);
+        account.setMobile("+60123456789");
+        account.setUsername("E0042");
+    }
+
+    @Test
+    void anAccountNoCodeCanReach_joinsBySettingAPassword_andTheLinkSaysWhatItSignsInWith() {
+        noContactACodeReaches();
+
+        AccountLinkResult result = service.invitationLink(USER_ID, 7L);
+
+        assertThat(result.setsPassword()).isTrue();
+        assertThat(result.link()).startsWith("https://app.example.test/join?token=");
+        assertThat(result.tenantCode()).isEqualTo("ACME");
+        assertThat(result.username()).isEqualTo("E0042");
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+    }
+
+    @Test
+    void aMobileACodeCanReach_isEnough_withoutAnEmail() {
+        noContactACodeReaches();
+        when(messageService.canSendSms("+60123456789")).thenReturn(true);
+
+        assertThat(service.invitationLink(USER_ID, 7L).setsPassword()).isFalse();
+    }
+
+    @Test
+    void joiningByPassword_isRefused_withoutAnEmployeeId_forATenantAdministrator_andForACodeOnlyAccount() {
+        noContactACodeReaches();
+        account.setUsername(null);
+        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
+                .hasMessageContaining("no Employee ID to sign in with");
+
+        account.setUsername("E0042");
+        when(administrators.isTenantAdmin(USER_ID)).thenReturn(true);
+        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
+                .hasMessageContaining("A tenant administrator joins with a verification code");
+
+        when(administrators.isTenantAdmin(USER_ID)).thenReturn(false);
+        when(administrators.codeOnly(account)).thenReturn(true);
+        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
+                .hasMessageContaining("signs in with a verification code");
+
+        verify(service, never()).createOne(any(UserInvitation.class));
+        // Refused before anything moved: the account is still waiting to be invited.
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
+    }
+
+    // ── a link that sets a joined account's password ─────────────────
+
+    @Test
+    void aPasswordLink_leadsToTheSetPasswordPage_addressedToNobody_andChangesNothingYet() {
+        account.setStatus(AccountStatus.ACTIVE);
+        account.setUsername("E0042");
+
+        AccountLinkResult result = service.passwordLink(USER_ID, 7L);
+
+        assertThat(result.link()).startsWith("https://app.example.test/set-password?token=");
+        assertThat(result.setsPassword()).isTrue();
+        assertThat(result.tenantCode()).isEqualTo("ACME");
+        assertThat(result.username()).isEqualTo("E0042");
+        ArgumentCaptor<UserInvitation> written = ArgumentCaptor.forClass(UserInvitation.class);
+        verify(service).createOne(written.capture());
+        assertThat(written.getValue().getPurpose()).isEqualTo(InvitationPurpose.PASSWORD_LINK);
+        // Handed over, not sent: the row names no address, and nothing goes out.
+        assertThat(written.getValue().getEmail()).isNull();
+        assertThat(written.getValue().getMobile()).isNull();
+        assertThat(written.getValue().getInvitedBy()).isEqualTo(7L);
+        verify(messageService, never()).sendMail(any());
+        verify(messageService, never()).sendSms(any());
+        ArgumentCaptor<UserSecurityLog> logged = ArgumentCaptor.forClass(UserSecurityLog.class);
+        verify(securityLog).record(logged.capture());
+        assertThat(logged.getValue().getAction()).isEqualTo(SecurityAction.PASSWORD_LINK_ISSUED);
+        // The password in use keeps working, and nobody is signed out, until the link is used.
+        UserCredentialService credentials = (UserCredentialService) ReflectionTestUtils.getField(service,
+                "credentialService");
+        verify(credentials, never()).setPassword(any(), anyString());
+        verifyNoInteractions(ReflectionTestUtils.getField(service, "sessionService"));
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void aPasswordLink_isRefused_whereSomebodyElseCouldUseItToGetIn_orThereIsNothingToSignInWith() {
+        account.setStatus(AccountStatus.ACTIVE);
+        account.setUsername("E0042");
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, USER_ID)).hasMessageContaining("your own account");
+
+        account.setStatus(AccountStatus.INVITED);
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L))
+                .hasMessageContaining("Send the invitation or copy the invitation link instead.");
+        account.setStatus(AccountStatus.FROZEN);
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("Unfreeze it first.");
+        account.setStatus(AccountStatus.DEACTIVATED);
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessage("This account is closed.");
+
+        account.setStatus(AccountStatus.ACTIVE);
+        when(administrators.codeOnly(account)).thenReturn(true);
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("verification code");
+        when(administrators.codeOnly(account)).thenReturn(false);
+        when(administrators.isTenantAdmin(USER_ID)).thenReturn(true);
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("tenant administrator");
+        when(administrators.isTenantAdmin(USER_ID)).thenReturn(false);
+        account.setUsername(null);
+        assertThatThrownBy(() -> service.passwordLink(USER_ID, 7L)).hasMessageContaining("no Employee ID");
+
+        verify(service, never()).createOne(any(UserInvitation.class));
+        verify(securityLog, never()).record(any());
     }
 }

@@ -21,13 +21,10 @@ import io.softa.framework.web.session.SessionRecord;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
 import io.softa.starter.user.constant.AccountErrorCodes;
-import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.AuthenticationResult.Proof;
-import io.softa.starter.user.dto.LoginSetFirstPasswordDTO;
 import io.softa.starter.user.dto.SwitchCodeDTO;
 import io.softa.starter.user.dto.SwitchTenantDTO;
-import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginMethod;
 import io.softa.starter.user.service.LoginService;
 import io.softa.starter.user.service.impl.LoginHistoryRecorder;
@@ -99,56 +96,6 @@ class LoginControllerSessionTest {
         order.verify(sessionStore).revoke(SID, SessionRevokeReason.SWITCHED_TENANT);
         verify(loginHistory).recordSwitch(100L, 200L, 2L);
         assertThat(response.getCookie(BaseConstant.SESSION_ID).getValue()).isEqualTo("session-new");
-    }
-
-    /**
-     * The account in the other tenant still holds an initial password: the switch answers with the
-     * step that replaces it and moves nobody. Setting the password is what moves them — the new
-     * session opens, the old one ends, and the switch is recorded once.
-     */
-    @Test
-    void aSwitchToAnInitialPassword_movesNobodyUntilItIsReplaced() {
-        AuthenticationResult pending = AuthenticationResult.passwordChangePending(
-                new AccountOption(200L, 2L, "Globex", "GLOBEX", AccountStatus.ACTIVE, false, false, null, false),
-                "Ada Lovelace", "G7", "token", new Proof(LoginMethod.SMS_CODE, "+6591234567"));
-        when(loginService.switchTenant(SESSION, 200L)).thenReturn(pending);
-
-        AuthenticationResult answered = controller.switchTenant(to(200L), request, response).getData();
-
-        assertThat(answered.mustSetPassword()).isTrue();
-        verify(loginService, never()).openSession(any());
-        verify(sessionStore, never()).revoke(any(), any());
-        verify(loginHistory, never()).recordSwitch(any(), any(), any());
-
-        AuthenticationResult entered = enteredAt(200L, 2L);
-        when(loginService.setFirstPassword("token", "N3w-Passw0rd!")).thenReturn(entered);
-        when(loginService.openSession(entered)).thenReturn("session-new");
-        LoginSetFirstPasswordDTO dto = new LoginSetFirstPasswordDTO();
-        dto.setAuthToken("token");
-        dto.setNewPassword("N3w-Passw0rd!");
-
-        controller.setFirstPassword(dto, request, response);
-
-        verify(sessionStore).revoke(SID, SessionRevokeReason.SWITCHED_TENANT);
-        verify(loginHistory).recordSwitch(100L, 200L, 2L);
-        assertThat(response.getCookie(BaseConstant.SESSION_ID).getValue()).isEqualTo("session-new");
-    }
-
-    /** Signing in afresh carries no session: the first password ends nothing and records no switch. */
-    @Test
-    void aFirstPasswordAtSignIn_endsNoSession() {
-        request.setCookies();
-        AuthenticationResult entered = enteredAt(100L, 1L);
-        when(loginService.setFirstPassword("token", "N3w-Passw0rd!")).thenReturn(entered);
-        when(loginService.openSession(entered)).thenReturn("session-new");
-        LoginSetFirstPasswordDTO dto = new LoginSetFirstPasswordDTO();
-        dto.setAuthToken("token");
-        dto.setNewPassword("N3w-Passw0rd!");
-
-        controller.setFirstPassword(dto, request, response);
-
-        verify(sessionStore, never()).revoke(any(), any());
-        verify(loginHistory, never()).recordSwitch(any(), any(), any());
     }
 
     @Test

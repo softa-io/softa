@@ -58,7 +58,7 @@ A session is one account's, so `Context.userId` is an account id.
 | Entity | Purpose | Key fields |
 |---|---|---|
 | `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
-| `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil`, `initialPassword` (set by an administrator, to be replaced at the next sign-in), `initialPasswordExpiresAt` (when that password stops working for password sign-in) |
+| `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it or the person asked for a reset), `sentAt`, `expiresAt`, `acceptedAt` |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
 | `ConsultantAuthorization` | One consultant's dated access to one tenant | `consultantId`, `tenantId`, `accountId`, `endDate` |
@@ -109,28 +109,17 @@ app is not invited, or is frozen.
   - **Same time whatever the answer**: an unknown tenant code or user name, an account with no
     password and an old-scheme hash each spend the same hash before saying no, so
     the time a refusal takes does not tell whether the user name is anyone's.
-  - **An initial password** is one an administrator had generated for an account with a user name
-    (`/UserAccount/setInitialPassword`, shown once, with the time it stops working). It has passed through somebody else's hands, so
-    it is replaced before any session opens on that account, however its holder proves who they
-    are: signing in with it, signing in with a code or through a third party, choosing the account from
-    the tenant list, or switching to it from another tenant. Each answers `mustSetPassword: true` and the
-    token to replace it with, and no session — with `accountName`
-    and `accountUsername`, for the page that asks for the new password to greet its holder and
-    show what the password signs in with — and `/login/setFirstPassword` replaces it — with a different
-    password: the initial one typed back in is refused, or it would stay known to whoever set it — and enters
-    the account the way the person signed in (a code's proof still switches tenant afterwards; a
-    switch ends the session it came from), every other session of the account ended first. `LoginService.openSession` refuses such an account
-    (`PASSWORD_REQUIRED`), so a way in that skipped the step opens nothing. An account never given an initial
-    password is not asked for one. It works for password sign-in for `softa.user.initial-password.valid-days`
-    from when it was set (see *Configuration*); after that the right password is refused with
-    `INITIAL_PASSWORD_EXPIRED` — said only to whoever typed it right — and an administrator sets a new
-    one. A verification code still signs in, and leads to replacing it like any initial password. One set
-    before initial passwords expired has no expiry and works until replaced. An expired one is not
-    cleared and the account keeps its status: the account list shows it as the derived `initialPassword`
-    (still on an initial password, expired or not) and `initialPasswordExpired` (past its expiry), and can
-    filter on either (`["initialPasswordExpired", "=", true]`, `=` or `!=` only): the marks are on the
-    credential, so `/UserAccount/searchPage`, `searchList` and `count` turn the condition into the
-    account ids it selects.
+  - **Nobody sets a password for somebody else.** An administrator never sees one: an account with
+    no contact a code can reach joins through its invitation link by setting its own
+    (`/UserAccount/invitationLink`, *Joining* below), and an account in use is given a link that sets it
+    (`/UserAccount/passwordLink`). Either link is copied by the administrator and handed over; using
+    it is what sets the password.
+  - **Every set, change or reset is told.** `user.password-changed` (mail and SMS, the platform's
+    template) goes to the account's mobile and email except the one whose code proved the change —
+    whoever took that code has just shown they hold it; the other contact is where a change by
+    somebody else gets noticed. Proved by the current password or by an administrator's link, it goes
+    to both; joining by password, to neither (there is nowhere to send it). The security log row
+    records the channels and how each send went (`PasswordChangeNotices`).
   - **Who has none**: an account with no user name cannot be given or set a password, and neither
     can a consultant's or a platform account (*Administrator accounts*).
 - **Mobiles and emails are matched in one spelling.** `LoginIdentifiers` is the rule — an email
@@ -239,11 +228,10 @@ An account holding the Tenant Admin role opens everything in its tenant. It sign
 account of the tenant — a verification code, or a password its holder set — and three rules keep
 both in the holder's own hands (`AdministratorAccounts`). Decided by the role held when asked.
 
-- **Its password is never one somebody else chose.** `setInitialPassword` is refused for it: whoever
-  sets an initial password has seen it. And an initial password set before the role was granted
-  signs in to nothing (`PASSWORD_LOGIN_NOT_ALLOWED`, said only after the password was right): the
-  holder signs in with a code, which asks them to set their own before entering. A forgotten password is reset
-  with a code or a link to the account's own mobile or email, as for anyone.
+- **Its password is never set through a link somebody else holds.** `passwordLink` is refused for
+  it, and so is joining by password: whoever copied the link could set the password and sign in as
+  the administrator. A forgotten password is reset with a code or a link to the account's own mobile
+  or email, as for anyone.
 - **The role needs somewhere to send a code.** Granting Tenant Admin to an account with no mobile
   and no email is refused, and so is clearing the last of the two on an account that holds the role
   (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and `UserAccount`, so the
@@ -259,7 +247,7 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   account is joined) meets the second rule too: the write is refused with the validator's sentence.
 
 Every account of the platform tenant, and a consultant's, signs in with a verification code only
-(`AdministratorAccounts.codeOnly`): it is given no initial password, and forgot-password does
+(`AdministratorAccounts.codeOnly`): no password link is copied for it, and forgot-password does
 nothing for it. The platform's first super-administrator keeps the password the bootstrap sets, for
 the day mail and SMS are what is broken.
 
@@ -268,25 +256,34 @@ the day mail and SMS are what is broken.
 **There is no self-registration.** An account is created by an administrator and
 its holder is invited into it.
 
+**Joining.** An invitation goes out by mail to the account's email and by SMS to its mobile. An
+administrator can also copy the link (`/UserAccount/invitationLink`) and hand it over; a pending
+account then becomes Invited, as sending would make it. The join page asks for a code sent to the
+account's own mobile or email — the link alone lands in a mailbox and is not enough. An account
+with no email and no mobile a code can be texted to (`SmsCodeRoute`) has nothing to send a code to:
+its link alone joins, by setting a password, and the copied link answers `setsPassword: true` with the
+Org ID and Employee ID that password signs in with, for the administrator to pass on with it. Such a
+join is refused for an account that may not sign in with a password (a tenant administrator's, one
+that signs in with codes only) or has no Employee ID: the administrator adds a contact first.
+
 `LoginController` (`/login/*`) — a sign-in proves something and enters **one account**. The answer
 (`AuthenticationResult`) is either resolved — the session is issued — or pending: several accounts
-to choose from, or an initial password to replace, each with a single-use sign-in token.
+to choose from, with a single-use sign-in token.
 
 | Endpoint | Purpose |
 |---|---|
-| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an initial password on a tenant administrator's account, and with `INITIAL_PASSWORD_EXPIRED` for an initial password past its expiry; `mustSetPassword: true` when the password is an initial one |
-| `setFirstPassword` | Replace an initial password with the token a `mustSetPassword` answer carried, then enter the account |
+| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an account that signs in with codes only |
 | `sendEmailCode` / `loginByEmailCode` | Email verification-code sign-in |
 | `sendMobileCode` / `loginByMobileCode` | Mobile verification-code sign-in |
-| `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): the one account the identity is linked to, answered like the other sign-ins — entered, or `mustSetPassword: true` while its password is an initial one; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
+| `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): the one account the identity is linked to, answered like the other sign-ins; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
 | `listTenants` / `selectTenant` | After a code that opens several accounts: list them, enter one — spends the sign-in token for a session |
 | `myTenants` / `switchTenant` | The same choice from inside a session, among the accounts its proven mobile or email opens. A session that has proven neither (password, third party) answers `SWITCH_NEEDS_VERIFICATION` |
 | `sendSwitchCode` / `verifySwitchCode` | Prove the signed-in account's own mobile or email with a code; the session may then switch for as long as it lasts |
 | `leaveTenant` | Drop this tenant's session and return to the list of accounts, **still authenticated** — what the client calls on a 414 instead of signing the person out |
-| `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for. The proof names the address the code went to (as a digest): if HR corrected the account's mobile or email after the code was passed, `confirmJoin` refuses and the page is reloaded to verify the address on file now — otherwise whoever held the wrong number would join, and their session would count the corrected number as proven |
-| `inviteInfo` | What the invitation landing page may show for a token |
-| `forgetPassword` / `resetPassword` | Mail a reset link for the account with this email in the tenant the code names; set the password with the link |
-| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts it can reset — one per organization (`tenantCode`, `tenantName`, `username`), most recently entered first: joined and not frozen, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID |
+| `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for. The proof names the address the code went to (as a digest): if HR corrected the account's mobile or email after the code was passed, `confirmJoin` refuses and the page is reloaded to verify the address on file now — otherwise whoever held the wrong number would join, and their session would count the corrected number as proven. When `joinEntry` answers `setsPassword: true` (with `tenantCode` and `username`), there is no code: `confirmJoin` takes `{token, newPassword}`, sets the password, enters the account and answers `prefill.channel = "password"`. `NO_SIGN_IN` is a link to an account with nothing to sign in with (see *Joining*) |
+| `inviteInfo` | What a set-password page may show for a token; a set-password link (forgot-password, or an administrator's `PasswordLink`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
+| `forgetPassword` / `resetPassword` | Mail a reset link for the account with this email in the tenant the code names; set the password with a set-password link — that one, or an administrator's. Every session of the account ends; the client then shows password sign-in filled in from `inviteInfo` |
+| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts — one per organization (`tenantCode`, `tenantName`, `username`, `status`, `selectable`), the ones it can reset first, most recently entered first: joined, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. A frozen account is listed with `selectable: false`, so its holder learns where it went, and cannot be reset ("This account is frozen. Please contact your organization administrator."). The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID. A right code stays good for fifteen minutes from the check, however little it had left from its sending: the person has the new password to think of yet |
 
 `GET /me/account` carries `canSwitchTenant`, which tells the client whether to show the switcher:
 the session's proven mobile or email opens another account, or the session has proven neither and
@@ -302,14 +299,14 @@ to lists, plus:
 
 | Endpoint | Purpose |
 |---|---|
-| `invitationLink` | A fresh link to an Invited account's invitation, answered to the administrator to pass on themselves; nothing is sent and the earlier link stops working (only a hash is kept). For someone the invitation's text message cannot carry a link to — carriers in some countries block links — and who has no email. Joining through it still needs the code the join page sends to the invitation's own mobile or email |
+| `invitationLink` | A fresh link to a Pending or Invited account's invitation, answered to the administrator to pass on themselves (`AccountLinkResult`: `link`, `expiresAt`, `employeeName`, `tenantName`, `tenantCode`, `username`, `setsPassword`); nothing is sent, the earlier link stops working (only a hash is kept) and a Pending account becomes Invited. Joining through it needs the code the join page sends to the account's own mobile or email — or, with `setsPassword`, sets a password instead (*Joining*). Refused for any other status: "Only a pending or invited account's link can be copied." |
+| `passwordLink` | A link that sets the password of an Active (or Locked) account, answered like `invitationLink` with `setsPassword: true` and a `/set-password` link; works once, for seven days, and replaces an earlier one. Nothing changes until it is used: the password in use keeps working and nobody is signed out. Using it ends every session of the account, and its mobile and email are told. Refused for the caller's own account, one not joined yet, a frozen or closed one, one that signs in with codes only, a tenant administrator's, and one with no Employee ID. Each copy is a `PasswordLinkIssued` row in the security log |
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
 | `resetWorkContacts` | Reset User: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
 | `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do |
-| `setInitialPassword` | Generate a password for an account with a user name and return it once, with `expiresAt`; its holder replaces it at the next sign-in. Not for an administrator's account, a consultant's, or the caller's own |
-| `logout`, `getMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `canSetMyFirstPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
+| `logout`, `getMyAccount`, `changeMyPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
 `GET /me/userInfo` returns the session's `UserInfo`, which sign-in also returns. Besides the
 account's name, language, timezone and photo it carries `tenantId` and `tenantName`, the tenant's
@@ -358,17 +355,15 @@ The same controller lets the holder of the signed-in account change its password
 its email, each a chain of steps over `MyCredentialService` in which every step hands back a ticket
 only the next step accepts. Every step acts on that one account, in the tenant signed in to. Whatever
 the holder sets here — a password, first or changed, a mobile or an email, added or replaced — ends
-every other session of the account; the device making the change stays signed in. A first password
-set at sign-in (`/login/setFirstPassword`) does the same, ending every session the account has before
-it opens its own.
+every other session of the account; the device making the change stays signed in.
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
 | `GET /me/account` | — | `mobile`, `email` (in full: they are the caller's own), `maskedMobile`, `maskedEmail` (what the page shows until its holder asks to see the full value), `username`, `tenantName`, `tenantCode`, `accountStatus`, `passwordAllowed`, `hasPassword`, `canSwitchTenant` |
 | `POST /me/sendCode` | `channel` (`mobile` or `email`) | a code sent to the account's own mobile or email |
-| `POST /me/password/verifyCode` | `channel`, `verificationCode` | `ticket` for `/me/password/change`, ten minutes |
+| `POST /me/password/verifyCode` | `channel`, `verificationCode` | `ticket` for `/me/password/change`, fifteen minutes |
 | `POST /me/password/change` | `ticket`, `newPassword` | — ; every other device of the account is signed out |
-| `POST /me/{contact}/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password` | `ticket` for `checkNew` |
+| `POST /me/{contact}/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password`, `channel` (where the code went; adding: the other contact) | `ticket` for `checkNew`, fifteen minutes |
 | `POST /me/{contact}/checkNew` | `ticket`, `newValue` | `ticket` for confirming, `sync`, `tenants`; a code is sent to the new value |
 | `POST /me/{contact}/resendCode` | `ticket` | another code to the new value, same ticket |
 | `POST /me/{contact}/sendOldCode` | `ticket` | a code to the current value, to verify it before other tenants follow |
@@ -378,9 +373,12 @@ it opens its own.
 `{contact}` is `mobile` or `email`; the two change the same way.
 
 - **Proof.** `verifyCurrent` takes a code sent to the current value, or the account's password
-  (only when it has one) — under the same lock and failure count as signing in. An account with no
-  mobile (or no email) yet adds one with `checkNew` alone, no ticket: the code sent to the new value
-  is the whole proof.
+  (only when it has one) — under the same lock and failure count as signing in. Adding a mobile or
+  an email the account has none of asks for proof too: the password, or a code sent to the account's
+  other contact (adding a mobile, its email; `channel` names it) — a contact added is a way in that
+  outlives the session, so an unattended session must not be able to add one. An account with neither
+  is told "Ask your organization administrator to add your login mobile." (or email). `checkNew`
+  always takes the ticket.
 - **The new value** must differ from the current one and be free in this tenant
   (`MOBILE_UNCHANGED` / `EMAIL_UNCHANGED`, `MOBILE_TAKEN` / `EMAIL_TAKEN`); another tenant's use of
   it is another account and is neither checked nor revealed. Five different values a day per
@@ -593,7 +591,7 @@ know onto the accounts. Softa ships no script; the order matters because the fir
    from `user_profile` through `user_account.profile_id`.
 2. **Passwords.** Create `user_credential` and give each joined account of a person who has a
    password its own row, copied from `user_identity` (`password`, `password_salt`,
-   `password_locked_until`; `initial_password` false). None for the platform tenant's accounts and
+   `password_locked_until`). None for the platform tenant's accounts and
    consultant accounts, the platform's first super-administrator excepted (*Administrator
    accounts*).
 3. **Mobile.** A joined account's `mobile` becomes the person's `login_mobile` where the two
@@ -631,24 +629,27 @@ What clients change:
 - **Signing in.** `loginByPassword` takes `tenantCode` + `username` + `password`; `forgetPassword` and
   `resetPasswordByCode` take `tenantCode`, `checkResetCode` answers the accounts to pick one from.
   `loginByApple` / `loginByOAuth2` answer an `AuthenticationResult` like the other sign-ins, not a bare
-  `UserInfo`, and may ask for an initial password to be replaced first.
-- **`AuthenticationResult`** has no `profileId`; it carries `accountName` and `accountUsername` beside
-  `mustSetPassword`, which now means an initial password to replace before any session — from any way
-  in, a switch of tenant included (`switchTenant` may answer it instead of a session). `tenants`, and
-  what `listTenants` / `myTenants` return, are `AccountOption`s, with `tenantCode`; `prefill` carries
-  `tenantCode` and `username`. `leaveTenant` answers `signInRequired` for a session that proved no
+  `UserInfo`. `checkResetCode` lists a frozen account too, with `selectable: false`.
+- **`AuthenticationResult`** has no `profileId` and no `mustSetPassword`: no sign-in asks for a
+  password to be set first. `tenants`, and what `listTenants` / `myTenants` return, are
+  `AccountOption`s, with `tenantCode`; `prefill` carries `tenantCode` and `username`. `leaveTenant` answers `signInRequired` for a session that proved no
   mobile or email (a password, a third party): it has no list to go back to.
 - **Joining.** `verifyJoinCode` answers only `{proof}`; `confirmJoin` takes no `profileId`;
-  `/login/setJoinPassword` is gone (joining asks for no password).
+  `/login/setJoinPassword` is gone (joining with a code asks for no password). A link to an account
+  with no contact a code can reach joins by setting a password: `joinEntry` answers `setsPassword`,
+  and `confirmJoin` takes `newPassword` instead of `proof`. `/UserAccount/invitationLink` answers an
+  `AccountLinkResult`, not a bare link, and takes a Pending account too.
 - **Switching tenant.** A session opened with a password or through a third party proves a code
   before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).
 - **The account's holder** (*`/me`*). `UserInfo` has no `profileId`; `/UserProfile/*` is gone
-  (`/me/userInfo`, `/me/profile`, `/me/photo`), and so are `/UserAccount/saveMyAccount` and
-  `/UserAccount/mustSetMyPassword`; `GET /me/account` is new. `/me/password/sendCode` is
+  (`/me/userInfo`, `/me/profile`, `/me/photo`), and so are `/UserAccount/saveMyAccount`,
+  `/UserAccount/mustSetMyPassword` and `/UserAccount/setMyFirstPassword` — a first password takes a
+  code like a changed one (`/me/password/verifyCode`, `/me/password/change`); `GET /me/account` is new. `/me/password/sendCode` is
   `POST /me/sendCode` with a `channel`, and `/me/password/verifyCode` takes the same `channel`. The
   mobile change is `/me/{contact}/*`, for the email too: `checkNew` takes `newValue` (was `newMobile`)
-  and answers `{ticket, sync, tenants}`; `confirm` takes `sync` and answers `{synced, skipped}`;
-  `sendOldCode` / `verifyOld` are new.
+  and answers `{ticket, sync, tenants}`, and always takes a ticket — adding a mobile or an email is
+  proved with `verifyCurrent` first (the password, or a code to the other contact, named by
+  `channel`); `confirm` takes `sync` and answers `{synced, skipped}`; `sendOldCode` / `verifyOld` are new.
 - **`UserAccount.nickname`** is `preferredName`, on the generic model API as everywhere else.
 
 ## Programmatic API
@@ -661,12 +662,12 @@ Inject the service interfaces:
   `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
   moved to `closedEmail` / `closedMobile`), `syncInviteEmail` / `syncInviteMobile` (the employee
   record's contacts onto an account nobody has joined yet), `syncNames(accountId, username, fullName)` (its number and
-  name onto the account's user name and name), `changeMobile` / `changeEmail`,
-  `setInitialPassword(accountId)` (an administrator sets a generated password, returned once;
-  its holder replaces it at the next sign-in).
+  name onto the account's user name and name), `changeMobile` / `changeEmail`.
+- `UserInvitationService` — `invitationLink(accountId, issuedBy)` / `passwordLink(accountId, issuedBy)`
+  (a link to hand over, with what the message carrying it says; see *REST API*).
 - `LoginService` — `openSession(result)` for a resolved `AuthenticationResult`, or
-  `openSession(accountId, method, provenIdentifier)` (creates the Redis session; refuses an account
-  still on an initial password), `authenticateByThirdParty(accountId, method)`,
+  `openSession(accountId, method, provenIdentifier)` (creates the Redis session),
+  `authenticateByThirdParty(accountId, method)`,
   `leaveTenant(session)`.
 - `ConsultantService` — `canEnter(accountId, tenantId)` (grant **and** the tenant's own
   availability), `grantStands(accountId)` (the grant alone), `save(form)`, `setActive(...)`,
@@ -739,21 +740,6 @@ high trusts an entry the caller wrote. **The gateway must append to `X-Forwarded
 it the address is the socket peer — the proxy itself — unless `trust-real-ip` is on, which is right
 only behind a proxy that sets `X-Real-IP` and drops one sent by the caller. Looking up an identifier nobody signs in with is limited
 separately (30 misses per address per hour); a spent miss budget refuses misses only.
-
-### Initial passwords
-
-How long a password an administrator sets works for password sign-in (prefix
-`softa.user.initial-password`, bound by `InitialPasswordProperties`):
-
-```yaml
-softa:
-  user:
-    initial-password:
-      valid-days: 7   # counted from when it is set; the same seven days as an invitation link
-```
-
-One value for the platform, not a tenant setting. Each password keeps the expiry it was given when it
-was set, so a change affects only the passwords set after it.
 
 ### First platform administrator
 

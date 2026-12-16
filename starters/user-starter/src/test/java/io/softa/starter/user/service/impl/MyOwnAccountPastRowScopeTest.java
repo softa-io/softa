@@ -45,6 +45,7 @@ class MyOwnAccountPastRowScopeTest {
     void setUp() {
         ReflectionTestUtils.setField(accountService, "credentialService", credentialService);
         ReflectionTestUtils.setField(accountService, "administrators", administrators);
+        ReflectionTestUtils.setField(accountService, "passwordNotices", mock(PasswordChangeNotices.class));
         // A password change also reaches collaborators that vary by branch (signing other devices
         // out, the security log, login history). Every service-typed field left unset gets a plain
         // mock, so this test is about the row read alone and reads the same on every branch.
@@ -84,11 +85,6 @@ class MyOwnAccountPastRowScopeTest {
     }
 
     @Test
-    void canSetMyFirstPassword_answersForARoleWithoutAGrant() {
-        assertThat(ContextHolder.callWith(signedInAs(USER), accountService::canSetMyFirstPassword)).isTrue();
-    }
-
-    @Test
     void changeMyPassword_reachesTheCredentialForARoleWithoutAGrant() {
         credential.setPassword("stored-hash");
         when(credentialService.hasPassword(USER)).thenReturn(true);
@@ -96,13 +92,6 @@ class MyOwnAccountPastRowScopeTest {
         when(credentialService.matchesPassword(credential, "old-password")).thenReturn(true);
 
         ContextHolder.runWith(signedInAs(USER), () -> accountService.changeMyPassword("old-password", "New-password-1"));
-
-        verify(credentialService).setPassword(account, "New-password-1");
-    }
-
-    @Test
-    void setMyFirstPassword_reachesTheCredentialForARoleWithoutAGrant() {
-        ContextHolder.runWith(signedInAs(USER), () -> accountService.setMyFirstPassword("New-password-1"));
 
         verify(credentialService).setPassword(account, "New-password-1");
     }

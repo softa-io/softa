@@ -1,6 +1,7 @@
 package io.softa.starter.user.service.impl;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,15 +11,19 @@ import org.mockito.InOrder;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.constant.AccountErrorCodes;
+import io.softa.framework.base.utils.JsonUtils;
 import io.softa.starter.user.dto.AuthenticationResult;
+import io.softa.starter.user.dto.JoinEntry;
 import io.softa.starter.user.dto.ResettableAccount;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserCredential;
+import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginChannel;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.LoginMethod;
 import io.softa.starter.user.enums.SecurityAction;
+import io.softa.starter.user.service.MyCredentialService.Contact;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -75,11 +80,10 @@ class JoinAndResetLoginTest {
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
         when(world.proofGuard.channelOf("proof-1", LINK)).thenReturn("mobile");
 
-        AuthenticationResult result = world.service.confirmJoin(LINK, "proof-1");
+        AuthenticationResult result = world.service.confirmJoin(LINK, "proof-1", null);
 
-        verify(world.invitationService).confirmJoin(LINK, "proof-1");
+        verify(world.invitationService).confirmJoin(LINK, "proof-1", null);
         assertThat(result.userInfo().getUserId()).isEqualTo(100L);
-        assertThat(result.mustSetPassword()).isFalse();
         // Joining proved the invitation's mobile, so the session may switch tenant with it.
         assertThat(result.proof().method()).isEqualTo(LoginMethod.SMS_CODE);
         assertThat(result.proof().identifier()).isEqualTo(MOBILE);
@@ -95,7 +99,7 @@ class JoinAndResetLoginTest {
     void aConfirmRepeatedAfterItSucceeded_sendsTheClientToSignIn() {
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.empty());
 
-        assertThat(world.service.confirmJoin(LINK, "spent").signInRequired()).isTrue();
+        assertThat(world.service.confirmJoin(LINK, "spent", null).signInRequired()).isTrue();
     }
 
     @Test
@@ -105,7 +109,7 @@ class JoinAndResetLoginTest {
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
         when(world.proofGuard.channelOf("someone-elses-proof", LINK)).thenReturn(null);
 
-        AuthenticationResult result = world.service.confirmJoin(LINK, "someone-elses-proof");
+        AuthenticationResult result = world.service.confirmJoin(LINK, "someone-elses-proof", null);
 
         assertThat(result.signInRequired()).isTrue();
         assertThat(result.userInfo()).isNull();
@@ -116,11 +120,49 @@ class JoinAndResetLoginTest {
     void aRefusedConfirm_entersNothing() {
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
         when(world.proofGuard.channelOf("forged", LINK)).thenReturn("mobile");
-        doThrow(new BusinessException("Verify the code first.")).when(world.invitationService).confirmJoin(LINK, "forged");
+        doThrow(new BusinessException("Verify the code first.")).when(world.invitationService)
+                .confirmJoin(LINK, "forged", null);
 
-        assertThat(catchThrowableOfType(BusinessException.class, () -> world.service.confirmJoin(LINK, "forged")))
+        assertThat(catchThrowableOfType(BusinessException.class, () -> world.service.confirmJoin(LINK, "forged", null)))
                 .hasMessage("Verify the code first.");
         verify(world.history, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    /** No contact a code could reach: the link, handed over, and the password set on the page are all. */
+    private void joiningByPassword() {
+        atAcme.setStatus(AccountStatus.INVITED);
+        when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
+        when(world.invitationService.inspectJoinToken(LINK))
+                .thenReturn(JoinEntry.byPassword("ACME Pte Ltd", null, false, "ACME", "E0042"));
+    }
+
+    @Test
+    void joiningByPassword_entersTheAccountByThatPassword_andFillsInThePasswordSignIn() {
+        joiningByPassword();
+
+        AuthenticationResult result = world.service.confirmJoin(LINK, null, "N3w-Passw0rd!");
+
+        verify(world.invitationService).confirmJoin(LINK, null, "N3w-Passw0rd!");
+        verify(world.proofGuard, never()).channelOf(any(), any());
+        assertThat(result.userInfo().getUserId()).isEqualTo(100L);
+        // A password proves no mobile or email: the session switches tenant only after a code.
+        assertThat(result.proof().method()).isEqualTo(LoginMethod.PASSWORD);
+        assertThat(result.proof().identifier()).isNull();
+        assertThat(result.prefill().channel()).isEqualTo("password");
+        assertThat(result.prefill().value()).isNull();
+        assertThat(result.prefill().tenantCode()).isEqualTo("ACME");
+        assertThat(result.prefill().username()).isEqualTo("E0042");
+        verify(world.history).record(LoginEvent.LOGIN_SUCCESS, 100L, ACME, null, LoginMethod.PASSWORD, null);
+    }
+
+    @Test
+    void joiningByPassword_withAPasswordTheRulesRefuse_doesNotSpendTheLink() {
+        joiningByPassword();
+
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.confirmJoin(LINK, null, "short"))).isNotNull();
+
+        verify(world.invitationService, never()).confirmJoin(any(), any(), any());
     }
 
     // ── resetting a password with a code ─────────────────────────────
@@ -131,25 +173,43 @@ class JoinAndResetLoginTest {
         atAcme.setLastEnteredTime(LocalDateTime.of(2026, 11, 1, 9, 0));
 
         assertThat(world.service.checkResetCode(MOBILE, "123456")).containsExactly(
-                new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7"),
-                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042"));
+                new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7", AccountStatus.ACTIVE),
+                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042", AccountStatus.ACTIVE));
 
         verify(world.codeGuard).check(MOBILE, "123456");
         verify(world.codeGuard, never()).verify(any(), any());
     }
 
     @Test
-    void theList_leavesOutWhatNoResetOpens_frozen_codeOnly_closedOrganization() {
+    void theList_leavesOutWhatNoResetOpens_codeOnly_closedOrganization_andShowsAFrozenOneLast() {
         world.tenant(3L, "INITECH");
         world.account(300L, 3L, "I1", MOBILE, null);
         when(world.tenants.isTenantActive(3L)).thenReturn(false);
         world.tenant(4L, "HOOLI");
         world.account(400L, 4L, "H9", MOBILE, null);
+        // Entered more recently than Hooli's, and still after it: what can be picked comes first.
+        atAcme.setLastEnteredTime(LocalDateTime.of(2026, 12, 1, 9, 0));
         atAcme.setStatus(AccountStatus.FROZEN);
         when(world.administrators.codeOnly(atGlobex)).thenReturn(true);
 
+        List<ResettableAccount> listed = world.service.checkResetCode(MOBILE, "123456");
+
+        assertThat(listed).containsExactly(
+                new ResettableAccount("HOOLI", "HOOLI Pte Ltd", "H9", AccountStatus.ACTIVE),
+                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042", AccountStatus.FROZEN));
+        // Listed so its holder learns where it went; not one to pick.
+        assertThat(listed).extracting(ResettableAccount::selectable).containsExactly(true, false);
+        assertThat(JsonUtils.objectToString(listed.get(1))).contains("\"selectable\":false")
+                .contains("\"status\":\"Frozen\"");
+    }
+
+    @Test
+    void frozenEverywhere_isStillAList_nothingInItToPick() {
+        atAcme.setStatus(AccountStatus.FROZEN);
+        atGlobex.setStatus(AccountStatus.FROZEN);
+
         assertThat(world.service.checkResetCode(MOBILE, "123456"))
-                .containsExactly(new ResettableAccount("HOOLI", "HOOLI Pte Ltd", "H9"));
+                .extracting(ResettableAccount::selectable).containsExactly(false, false);
     }
 
     @Test
@@ -158,7 +218,7 @@ class JoinAndResetLoginTest {
         atAcme.setUsername(null);
 
         assertThat(world.service.checkResetCode(MOBILE, "123456"))
-                .containsExactly(new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7"));
+                .containsExactly(new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7", AccountStatus.ACTIVE));
         assertThat(catchThrowableOfType(BusinessException.class,
                 () -> world.service.resetPasswordByCode("ACME", MOBILE, "123456", "N3w-Passw0rd!")).getErrorCode())
                 .isEqualTo(AccountErrorCodes.CODE_INCORRECT);
@@ -178,13 +238,14 @@ class JoinAndResetLoginTest {
         // Invited, not joined: the link is the way in.
         when(world.administrators.codeOnly(any())).thenReturn(false);
         atAcme.setStatus(AccountStatus.INVITED);
-        atGlobex.setStatus(AccountStatus.FROZEN);
+        atGlobex.setUsername(null);
         assertThat(catchThrowableOfType(BusinessException.class,
                 () -> world.service.checkResetCode(MOBILE, "123456")).getErrorCode())
                 .isEqualTo(AccountErrorCodes.INVITATION_PENDING);
 
-        // Frozen everywhere: the administrator.
-        atAcme.setStatus(AccountStatus.FROZEN);
+        // Nothing a password could sign in to: the administrator.
+        atAcme.setStatus(AccountStatus.ACTIVE);
+        atAcme.setUsername(null);
         assertThat(catchThrowableOfType(BusinessException.class,
                 () -> world.service.checkResetCode(MOBILE, "123456")))
                 .hasMessage("Your password can't be reset here. Please contact your organization administrator.");
@@ -212,6 +273,16 @@ class JoinAndResetLoginTest {
         verify(world.sessionService, never()).revokeAccount(eq(200L), any(), any());
         verify(world.history).record(LoginEvent.UNLOCKED, 100L, ACME, LoginChannel.MOBILE, null, null);
         verify(world.securityLog).entry(eq(SecurityAction.PASSWORD_RESET), any(), eq(atAcme));
+        // The mobile took the code: the email is the contact told.
+        verify(world.passwordNotices).afterCommit(eq(atAcme), any(UserSecurityLog.class), eq(Contact.MOBILE));
+    }
+
+    @Test
+    void aResetByTheEmailCode_isToldToTheMobile() {
+        world.service.resetPasswordByCode("GLOBEX", "ada@globex.com", "123456", "N3w-Passw0rd!");
+
+        verify(world.credentialService).setPassword(atGlobex, "N3w-Passw0rd!");
+        verify(world.passwordNotices).afterCommit(eq(atGlobex), any(UserSecurityLog.class), eq(Contact.EMAIL));
     }
 
     @Test
@@ -236,10 +307,11 @@ class JoinAndResetLoginTest {
 
     @Test
     void aFrozenAccount_andAnAccountThatSignsInByCodeOnly_haveNoPasswordToReset() {
+        // Said as it is, to whoever holds the code: the list showed it frozen.
         atAcme.setStatus(AccountStatus.FROZEN);
         assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.resetPasswordByCode("ACME", MOBILE, "123456", "N3w-Passw0rd!")).getErrorCode())
-                .isEqualTo(AccountErrorCodes.CODE_INCORRECT);
+                () -> world.service.resetPasswordByCode("ACME", MOBILE, "123456", "N3w-Passw0rd!")))
+                .hasMessage("This account is frozen. Please contact your organization administrator.");
 
         when(world.administrators.codeOnly(atGlobex)).thenReturn(true);
         assertThat(catchThrowableOfType(BusinessException.class,

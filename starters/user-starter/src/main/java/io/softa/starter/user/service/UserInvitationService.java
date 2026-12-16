@@ -1,6 +1,7 @@
 package io.softa.starter.user.service;
 
 import io.softa.framework.orm.service.EntityService;
+import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinContacts;
 import io.softa.starter.user.dto.JoinEntry;
@@ -83,16 +84,18 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     /**
      * Accept the invitation: the account becomes Active.
      *
-     * <p>Nothing else happens to it. No password is set — the account signs in with a verification
-     * code until its holder sets one — and nobody is looked up or linked: the account is the
-     * invitation's, in the invitation's tenant.
+     * <p>Joined with a code, nothing else happens to it: no password is set — the account signs in
+     * with a verification code until its holder sets one — and nobody is looked up or linked: the
+     * account is the invitation's, in the invitation's tenant. Joined by setting a password
+     * ({@link JoinEntry#setsPassword}: no contact a code can reach), that password is set.
      *
      * <p>Repeating the call after it succeeded does nothing and does not fail.
      *
-     * @param proof the value verifyJoinCode returned; required to name this invitation, and spent
-     *              here on success
+     * @param proof       the value verifyJoinCode returned; required to name this invitation, and spent
+     *                    here on success. Not asked for when the link sets a password
+     * @param newPassword the password a join without a code sets; only then
      */
-    void confirmJoin(String rawToken, String proof);
+    void confirmJoin(String rawToken, String proof, String newPassword);
 
     /**
      * Issue (or re-issue) an INVITE token for a user and email the set-password link. Any prior
@@ -117,19 +120,33 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void inviteWithoutDeliveryCheck(Long userId, Long invitedBy);
 
     /**
-     * A fresh link to an invited account's invitation, for the administrator to pass on themselves —
-     * nothing is sent. For a person the invitation's messages cannot carry a link to: a text message
-     * to a country whose carriers block links (Malaysia), and no email.
+     * A fresh link to a pending or invited account's invitation, for the administrator to pass on
+     * themselves — nothing is sent. A pending account moves on to Invited, as sending would move it.
      *
      * <p>The link replaces the outstanding one, which stops working: only a hash of a link is kept, so
-     * the one sent earlier cannot be read back. Handing the link over gives nobody the account — the
-     * join page sends its code to the invitation's own mobile or email, and joining needs that code.
+     * the one sent earlier cannot be read back. With an email, or a mobile a code can be texted to,
+     * handing the link over gives nobody the account — the join page sends its code there, and joining
+     * needs that code. With neither, the link alone joins, by setting a password
+     * ({@link AccountLinkResult#setsPassword}); refused then when the account may not sign in with a
+     * password (an administrator's, one that signs in with codes only) or has no Employee ID to sign
+     * in with one.
      *
-     * @param userId   the invited account
+     * @param userId   the pending or invited account
      * @param issuedBy the administrator's userId
-     * @return the join link
      */
-    String invitationLink(Long userId, Long issuedBy);
+    AccountLinkResult invitationLink(Long userId, Long issuedBy);
+
+    /**
+     * A link that sets the password of an account already in use, for the administrator to pass on —
+     * nothing is sent, and nothing changes until the link is used: the password in use keeps working.
+     * Using it is a password reset: every session of the account ends, and its mobile and email are
+     * told. One link per account; it works once, for seven days, and replaces any earlier one.
+     *
+     * <p>Refused for the administrator's own account, one not joined yet (the invitation link is its
+     * way in), a frozen or closed one, one that signs in with codes only, a tenant administrator's, and
+     * one with no Employee ID.
+     */
+    AccountLinkResult passwordLink(Long userId, Long issuedBy);
 
     /**
      * Take an account back from the wrong person who joined it, and re-invite it.
@@ -175,10 +192,11 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void forgotPassword(String tenantCode, String email);
 
     /**
-     * Set a new password with a PASSWORD_RESET link. Validates the link (PENDING, unexpired, and its
-     * account still registered with the address it was mailed to), sets that account's password,
-     * signs the account out everywhere and marks the link ACCEPTED. Public entry point — throws a
-     * generic {@code BusinessException} on any invalid link.
+     * Set a new password with a set-password link: a forgot-password one (its account still registered
+     * with the address it was mailed to) or an administrator's ({@link #passwordLink}). Validates the
+     * link (PENDING, unexpired), sets that account's password, signs the account out everywhere, marks
+     * the link ACCEPTED and tells the account's contacts. Public entry point — throws a generic
+     * {@code BusinessException} on any invalid link.
      */
     void acceptToken(String rawToken, String newPassword);
 

@@ -170,35 +170,6 @@ class SwitchTenantTest {
         assertThat(world.service.listTenants(token)).hasSize(2);
     }
 
-    /**
-     * Ada is signed in at Acme; Globex's HR set an initial password on her account there and she
-     * has not replaced it. Switching does not let her in on the strength of her code.
-     */
-    @Test
-    void switchingToAnAccountStillOnItsInitialPassword_asksForItToBeReplacedFirst() {
-        world.password(world.accountService.getById(200L).orElseThrow(), "M6QD-3HXT-9KVB").setInitialPassword(true);
-
-        AuthenticationResult pending = world.service.switchTenant(BY_CODE, 200L);
-
-        assertThat(pending.isResolved()).isFalse();
-        assertThat(pending.mustSetPassword()).isTrue();
-        AuthenticationResult moved = world.service.setFirstPassword(pending.authToken(), "N3w-Passw0rd!");
-        assertThat(moved.userInfo().getUserId()).isEqualTo(200L);
-        assertThat(moved.proof().method()).isEqualTo(LoginMethod.SMS_CODE);
-        assertThat(moved.proof().identifier()).isEqualTo(MOBILE);
-    }
-
-    /** The one place a session opens holds the rule for the ways in that have no step of their own. */
-    @Test
-    void noSessionIsOpened_whileThePasswordIsStillTheInitialOne() {
-        world.password(world.accountService.getById(100L).orElseThrow(), "M6QD-3HXT-9KVB").setInitialPassword(true);
-
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.openSession(100L, LoginMethod.APPLE_ID, null)).getErrorCode())
-                .isEqualTo(AccountErrorCodes.PASSWORD_REQUIRED);
-        verify(world.sessionStore, never()).create(any(), any(), any(), any(), any(), any(), any(), any());
-    }
-
     @Test
     void openingTheSession_recordsWhatWasProven_andWhenTheAccountWasEntered() {
         String sessionId = world.service.openSession(100L, LoginMethod.SMS_CODE, MOBILE);

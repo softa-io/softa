@@ -29,8 +29,8 @@ import org.apache.commons.lang3.StringUtils;
  * like any other account of the tenant — with a verification code, or with a password its holder
  * set — and three rules keep both in the holder's own hands:
  * <ul>
- *   <li>its password is never one somebody else chose: no initial password is set for it, and one
- *       set before the role was granted signs in to nothing (the holder sets their own);</li>
+ *   <li>its password is never one somebody else could set: no administrator's password link is
+ *       issued for it, and its invitation always asks for a code;</li>
  *   <li>it always has somewhere to send a code ({@link TenantAdminContactValidator}), which is also
  *       how a forgotten password is reset;</li>
  *   <li>only another administrator may move where its codes go ({@link #requireAdministratorFor}).</li>
@@ -116,7 +116,7 @@ public class AdministratorAccounts {
 
     /**
      * Whether the account signs in with verification codes only: a consultant's or the platform
-     * tenant's. Such an account is never given a password — no initial password, no reset by code
+     * tenant's. Such an account is never given a password — no join by password, no reset by code
      * or by link.
      *
      * <p>The first platform super-administrator is the one exception, and it is one by already

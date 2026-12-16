@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.web.session.SessionErrorCodes;
-import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
@@ -46,37 +45,8 @@ class ThirdPartyLoginTest {
         assertThat(entered.proof().identifier()).isNull();
     }
 
-    /**
-     * HR set an initial password for Ada and she signs in with Google. The password is still one
-     * somebody else has seen, so she replaces it before she is let in — as with a code or the
-     * password itself — rather than being turned away with nowhere to replace it.
-     */
     @Test
-    void anAccountStillOnItsInitialPassword_replacesItFirst_andIsThenEnteredByTheThirdParty() {
-        world.password(ada, "M6QD-3HXT-9KVB").setInitialPassword(true);
-        ada.setPreferredName("Ada Lovelace");
-
-        AuthenticationResult pending = world.service.authenticateByThirdParty(100L, LoginMethod.APPLE_ID);
-
-        assertThat(pending.isResolved()).isFalse();
-        assertThat(pending.mustSetPassword()).isTrue();
-        assertThat(pending.authToken()).isNotBlank();
-        assertThat(pending.accountName()).isEqualTo("Ada Lovelace");
-        assertThat(pending.accountUsername()).isEqualTo("E0042");
-        assertThat(pending.tenants()).extracting(AccountOption::tenantCode).containsExactly("ACME");
-
-        AuthenticationResult entered = world.service.setFirstPassword(pending.authToken(), "N3w-Passw0rd!");
-
-        verify(world.credentialService).setPassword(ada, "N3w-Passw0rd!");
-        assertThat(entered.userInfo().getUserId()).isEqualTo(100L);
-        assertThat(entered.proof().method()).isEqualTo(LoginMethod.APPLE_ID);
-        assertThat(entered.proof().identifier()).isNull();
-    }
-
-    /** Refused before a new password is asked for: replacing it would lead nowhere. */
-    @Test
-    void aFrozenAccount_isRefusedAsUnavailable_evenOnItsInitialPassword() {
-        world.password(ada, "M6QD-3HXT-9KVB").setInitialPassword(true);
+    void aFrozenAccount_isRefusedAsUnavailable() {
         ada.setStatus(AccountStatus.FROZEN);
 
         assertThat(catchThrowableOfType(BusinessException.class,

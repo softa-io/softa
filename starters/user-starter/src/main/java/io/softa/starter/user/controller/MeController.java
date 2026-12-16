@@ -5,6 +5,7 @@ import java.util.Set;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -212,10 +213,12 @@ public class MeController {
     // The mobile and the email change the same way, step by step: {contact} is "mobile" or "email".
 
     @PostMapping("/{contact}/verifyCurrent")
-    @Operation(summary = "Prove it is you with the code sent to the current value, or your password")
+    @Operation(summary = "Prove it is you before replacing or adding: a code to the current value (adding: to the "
+            + "other contact), or your password")
     public ApiResponse<TicketView> verifyCurrent(@PathVariable String contact, @RequestBody VerifyCurrentBody body) {
         return ApiResponse.success(new TicketView(credentialService.verifyCurrent(
-                Contact.of(contact), body.method(), body.verificationCode(), body.password())));
+                Contact.of(contact), body.method(), body.verificationCode(), body.password(),
+                StringUtils.isBlank(body.channel()) ? null : Contact.of(body.channel()))));
     }
 
     @PostMapping("/{contact}/checkNew")
