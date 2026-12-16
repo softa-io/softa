@@ -338,6 +338,14 @@ curl -X POST http://localhost:8080/import/dynamicImport \
 - The rows come from `ImportDataDTO.sourceRows` — every row as read, the same objects the failure
   collectors move into `failedRows` with a `Failed Reason` — so a row is `Failed` exactly when it carries
   a `Failed Reason`. Handlers keep marking rows with `FileConstant.FAILED_REASON` as before.
+- **Imported with a warning.** The custom handler's after-pass (`afterImportData`) works on the written
+  rows, which are other objects than the rows the result file lists. What it marks under
+  `FileConstant.IMPORT_WARNING` on a row is carried to that row by position once it returns, and the
+  result file shows the row as `Imported with warning` (amber `#B54708`, reason cell tinted `#FEF6E7`)
+  with the warning in the `Failed Reason` column. A `Failed Reason` set in the after-pass is carried the
+  same way, joined after any warning: the row is written by then, and showing it as failed would have
+  it imported a second time. The row still counts as a success in the import's statistics and status.
+  Before this, both were lost and the row read as a plain success.
 - The result file is written after the rows are committed; if writing it fails the import still stands
   (logged, `failedFileId` left empty) rather than reporting a FAILURE for data that landed. An import
   that aborts as a whole (`skipException = false`, or an error outside the rows) has no result file —

@@ -63,6 +63,7 @@ import io.softa.starter.file.service.ImportTemplateService;
 import io.softa.starter.file.vo.ImportWizard;
 
 import static io.softa.framework.orm.constant.FileConstant.FAILED_REASON;
+import static io.softa.framework.orm.constant.FileConstant.IMPORT_WARNING;
 
 @Slf4j
 @Service
@@ -733,6 +734,7 @@ public class ImportServiceImpl implements ImportService {
         String reasonHeader = I18n.get(FAILED_REASON);
         String successLabel = I18n.get(FileConstant.RESULT_SUCCESS);
         String failedLabel = I18n.get(FileConstant.RESULT_FAILED);
+        String warningLabel = I18n.get(FileConstant.RESULT_WARNING);
         List<ImportFieldDTO> importFields = importTemplateDTO.getImportFields();
         List<String> headers = new ArrayList<>();
         List<String> fields = new ArrayList<>();
@@ -744,11 +746,11 @@ public class ImportServiceImpl implements ImportService {
         headers.add(resultHeader);
         fields.add(FAILED_REASON);
         headers.add(reasonHeader);
-        List<Map<String, Object>> resultRows = resultRows(importDataDTO, successLabel, failedLabel);
+        List<Map<String, Object>> resultRows = resultRows(importDataDTO, successLabel, failedLabel, warningLabel);
         List<List<Object>> rowsTable = ListUtils.convertToTableData(fields, resultRows);
         ExcelSheetData sheetData = new ExcelSheetData(suffix, headers, rowsTable, new WriteHandler[]{
                 ImportSheetStyleHandler.forResult(importFields, resultHeader, reasonHeader,
-                        successLabel, failedLabel, rowsTable.size())
+                        successLabel, failedLabel, warningLabel, rowsTable.size())
         });
         // Stamped with the holder, not the subject — see importByTemplate. This one lands on
         // ImportHistory.failedFileId.
@@ -758,9 +760,11 @@ public class ImportServiceImpl implements ImportService {
 
     /**
      * Every row as read, in file order, each with its outcome. A row failed exactly when the pipeline
-     * gave it a Failed Reason — see {@link ImportDataDTO#getSourceRows()}.
+     * gave it a Failed Reason — see {@link ImportDataDTO#getSourceRows()}. A row imported with a warning
+     * from the after-pass shows the warning in the reason column.
      */
-    static List<Map<String, Object>> resultRows(ImportDataDTO importDataDTO, String successLabel, String failedLabel) {
+    static List<Map<String, Object>> resultRows(ImportDataDTO importDataDTO, String successLabel, String failedLabel,
+                                                String warningLabel) {
         List<Map<String, Object>> sourceRows = importDataDTO.getSourceRows();
         if (sourceRows == null) {
             // Built without the full list: failed rows first, then the rest, as before.
@@ -776,7 +780,15 @@ public class ImportServiceImpl implements ImportService {
         for (Map<String, Object> source : sourceRows) {
             Map<String, Object> row = new HashMap<>(source);
             boolean failed = source.containsKey(FAILED_REASON);
-            row.put(FileConstant.RESULT, failed ? failedLabel : successLabel);
+            Object warning = row.remove(IMPORT_WARNING);
+            if (failed) {
+                row.put(FileConstant.RESULT, failedLabel);
+            } else if (warning != null) {
+                row.put(FileConstant.RESULT, warningLabel);
+                row.put(FAILED_REASON, warning);
+            } else {
+                row.put(FileConstant.RESULT, successLabel);
+            }
             rows.add(row);
         }
         return rows;

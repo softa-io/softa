@@ -205,7 +205,7 @@ class ImportSheetStyleWorkbookTest {
                 List.of("E1", "Ann", "Success", ""),
                 List.of("E2", "Bob", "Failed", "Name is too long"));
         XSSFSheet sheet = write(headers, rows,
-                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed", rows.size()));
+                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed", "Imported with warning", rows.size()));
 
         // Template columns keep the template look.
         assertThat(rgb(styleAt(sheet, 0, 0).getFillForegroundColorColor())).isEqualTo("FFE7C2");
@@ -252,7 +252,7 @@ class ImportSheetStyleWorkbookTest {
                 List.of("E1", "Failed", "Name is too long"),
                 List.of("E2", "Failed", longReason));
         XSSFSheet sheet = write(headers, rows,
-                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed", rows.size()));
+                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed", "Imported with warning", rows.size()));
 
         assertThat(styleAt(sheet, 2, 2).getWrapText()).isTrue();
         assertThat(styleAt(sheet, 2, 0).getVerticalAlignment()).as("the row's other cells stay level")
@@ -264,6 +264,19 @@ class ImportSheetStyleWorkbookTest {
     }
 
     @Test
+    void aRowImportedWithAWarningIsAmberNotRed() throws Exception {
+        List<ImportFieldDTO> fields = List.of(field("Code", true, null));
+        List<List<Object>> rows = List.of(List.of("E1", "Imported with warning", "Saved, but the login did not follow"));
+        XSSFSheet sheet = write(List.of("Code", "Result", "Failed Reason"), rows,
+                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed",
+                        "Imported with warning", rows.size()));
+
+        XSSFCellStyle outcome = styleAt(sheet, 1, 1);
+        assertThat(rgb(outcome.getFont().getXSSFColor())).isEqualTo("B54708");
+        assertThat(rgb(styleAt(sheet, 1, 2).getFillForegroundColorColor())).isEqualTo("FEF6E7");
+    }
+
+    @Test
     void stylesAreSharedNotCreatedPerCell() throws Exception {
         List<ImportFieldDTO> fields = List.of(field("Code", true, null));
         List<List<Object>> rows = new ArrayList<>();
@@ -271,7 +284,7 @@ class ImportSheetStyleWorkbookTest {
             rows.add(List.of("C" + i, i % 2 == 0 ? "Success" : "Failed", i % 2 == 0 ? "" : "bad"));
         }
         XSSFSheet sheet = write(List.of("Code", "Result", "Failed Reason"), rows,
-                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed", rows.size()));
+                ImportSheetStyleHandler.forResult(fields, "Result", "Failed Reason", "Success", "Failed", "Imported with warning", rows.size()));
 
         assertThat(sheet.getWorkbook().getNumCellStyles()).isLessThan(40);
     }
