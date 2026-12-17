@@ -378,6 +378,11 @@ public class ImportServiceImpl implements ImportService {
      */
     private ImportDataDTO generateImportDataDTO(ImportTemplateDTO importTemplateDTO, InputStream inputStream,
                                                 boolean validating) {
+        // Before the header matcher is built: the columns a processor holds the import to are required of the file's
+        // header, so a file leaving one out is refused once rather than failing every row.
+        importRowProcessors.applySettings(importTemplateDTO);
+        importRowProcessors.holdToFixedKey(importTemplateDTO);
+        importRowProcessors.holdToRequiredColumns(importTemplateDTO);
         ImportHeaderMatcher headerMatcher = ImportHeaderMatcher.of(importTemplateDTO.getImportFields());
         ImportHeaderMatcher withheldMatcher = CollectionUtils.isEmpty(importTemplateDTO.getWithheldFields())
                 ? null : ImportHeaderMatcher.of(importTemplateDTO.getWithheldFields());

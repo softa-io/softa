@@ -397,21 +397,6 @@ class ImportRowProcessorPipelineTest {
     }
 
     @Test
-    void underOnlyCreateTooABlankRequiredRowDoesNotHoldItsKey() {
-        Wired wired = wire();
-        ImportTemplateDTO wizard = wizard(ImportRule.ONLY_CREATE, List.of("code"));
-        wizard.setModelName("Department");
-        ImportDataDTO data = data("A1", "A1");
-        RequiredOnCreateResolver.record(data.getRows().getFirst(), "Name");
-
-        wired.pipeline.importData(wizard, data);
-
-        assertThat(data.getRows()).hasSize(1);
-        assertThat(data.getFailedRows()).extracting(row -> String.valueOf(row.get(FileConstant.FAILED_REASON)))
-                .singleElement().asString().contains("Name");
-    }
-
-    @Test
     void whatAProcessorThatWritesSaysAboutARowReachesTheResultFile() {
         ImportRowProcessor warning = new ImportRowProcessor() {
             @Override

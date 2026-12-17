@@ -62,6 +62,14 @@ public class ImportRowProcessors {
                 throw new IllegalStateException("Two import row processors are bound to " + modelName + ": "
                         + nameOf(bound) + " and " + nameOf(processor) + ". A model has at most one.");
             }
+            // A rule that matches rows needs a key to match them on, unless the processor writes them itself and
+            // decides that on its own: without one every row would be created again.
+            ImportSettings settings = processor.settingsFor(modelName);
+            if (settings != null && !ImportRule.ONLY_CREATE.equals(settings.importRule())
+                    && CollectionUtils.isEmpty(settings.uniqueConstraints()) && !processor.writesRows(modelName)) {
+                throw new IllegalStateException("The import row processor " + nameOf(processor) + " fixes the rule "
+                        + settings.importRule() + " for " + modelName + " with no key to match rows on.");
+            }
         }
         this.byModel = Map.copyOf(index);
     }
@@ -213,6 +221,43 @@ public class ImportRowProcessors {
         refuseMissing(importTemplateDTO, missing,
                 "The import needs a column for each field of its key: {0}.",
                 "You may not write {0}, which is part of the key the import matches on.");
+        // Required, so a file leaving the column out is refused by its header and a blank key fails its row.
+        for (ImportFieldDTO column : importFields) {
+            if (settings.uniqueConstraints().contains(rootOf(column))) {
+                column.setRequired(true);
+            }
+        }
+    }
+
+    /**
+     * Mark, on templates about to be listed, the columns their import will require: the model's required fields when
+     * a processor writes the rows, and the fixed key's. The templates read are changed, not the ones stored.
+     *
+     * @param importTemplate the template as read, its columns loaded
+     */
+    public void markRequiredColumns(ImportTemplate importTemplate) {
+        if (importTemplate.getImportFields() == null || of(importTemplate.getModelName()) == null) {
+            return;
+        }
+        ImportTemplateDTO shape = new ImportTemplateDTO();
+        shape.setModelName(importTemplate.getModelName());
+        List<ImportFieldDTO> columns = importTemplate.getImportFields().stream().map(field -> {
+            ImportFieldDTO column = new ImportFieldDTO();
+            column.setFieldName(field.getFieldName());
+            column.setRequired(field.getRequired());
+            return column;
+        }).toList();
+        shape.setImportFields(columns);
+        markRequiredColumns(shape);
+        ImportSettings settings = settingsOf(importTemplate.getModelName());
+        for (int i = 0; i < columns.size(); i++) {
+            ImportFieldDTO column = columns.get(i);
+            boolean keyColumn = settings != null && settings.uniqueConstraints() != null
+                    && settings.uniqueConstraints().contains(rootOf(column));
+            if (Boolean.TRUE.equals(column.getRequired()) || keyColumn) {
+                importTemplate.getImportFields().get(i).setRequired(true);
+            }
+        }
     }
 
     /** The required fields of the import's model: the ones a column is marked for, and the ones no column fills. */
@@ -237,10 +282,20 @@ public class ImportRowProcessors {
         return new RequiredColumns(required, subRecords, missing);
     }
 
+    /**
+     * Mark the columns of the required fields required. A relation stated by several columns — its code and its name,
+     * say — is left as it is: any one of them fills it, and marking each would fail a row that gave only one.
+     */
     private static void mark(ImportTemplateDTO importTemplateDTO, RequiredColumns columns) {
-        for (ImportFieldDTO column : Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
-                List.<ImportFieldDTO>of())) {
-            if (columns.required().contains(rootOf(column)) || columns.subRecords().contains(column.getFieldName())) {
+        List<ImportFieldDTO> importFields = Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
+                List.<ImportFieldDTO>of());
+        Map<String, Long> columnsByRoot = importFields.stream().map(ImportRowProcessors::rootOf)
+                .filter(Objects::nonNull).collect(Collectors.groupingBy(root -> root, Collectors.counting()));
+        for (ImportFieldDTO column : importFields) {
+            String root = rootOf(column);
+            boolean onlyColumnOfIt = columnsByRoot.getOrDefault(root, 0L) == 1;
+            if ((columns.required().contains(root) && onlyColumnOfIt)
+                    || columns.subRecords().contains(column.getFieldName())) {
                 column.setRequired(true);
             }
         }

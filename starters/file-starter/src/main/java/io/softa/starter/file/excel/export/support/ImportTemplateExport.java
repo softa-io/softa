@@ -125,7 +125,10 @@ public class ImportTemplateExport {
         List<ExportableImportTemplate> exportable = new ArrayList<>();
         for (ImportTemplate template : templates) {
             importRowProcessors.applySettings(template);
-            Sheet sheet = Sheet.of(template, importService.getImportTemplateDTO(template, null), hidden);
+            ImportTemplateDTO shape = importService.getImportTemplateDTO(template, null);
+            // As export will judge it: a column the import requires and the caller cannot see refuses the template.
+            importRowProcessors.markRequiredColumns(shape);
+            Sheet sheet = Sheet.of(template, shape, hidden);
             if (sheet.refusal() == null) {
                 exportable.add(sheet.describe(template));
             } else {

@@ -214,8 +214,8 @@ public class ImportRowPipeline {
      * Common row processing pipeline shared by importData and validateData:
      * 1. Standard field handlers (type conversion, validation, etc.)
      * 2. Relation lookup resolution (dotted-path fields -> FK ids)
-     * 3. In-file duplicate suppression (first row with a given unique key wins); when every row creates,
-     *    blank required columns are settled just before it
+     * 3. In-file duplicate suppression (first row with a given unique key wins); when a processor writes the
+     *    rows, blank required columns are settled just before it
      * 4. Unique constraint pre-check against the database (for ONLY_CREATE rule)
      * 5. The model's {@link ImportRowProcessor} — or, for a model without one, the custom handler named —
      *    then the references to other rows of the file are settled
@@ -243,12 +243,11 @@ public class ImportRowPipeline {
                     lookupGroups, skipException);
             importDataDTO.setInFileReferences(inFile == null ? new ArrayList<>() : inFile);
         }
-        // When every row surely creates — a processor writes them, or the rule creates only — a blank
-        // required column fails its row with no lookup, so it is settled before the duplicate pass: a row
-        // failing anyway must not hold its key against a later, valid row of the same key. Otherwise it
-        // is settled below, once the lookup can tell a row that updates.
-        boolean everyRowCreates = processorWrites || ImportRule.ONLY_CREATE.equals(importTemplateDTO.getImportRule());
-        if (everyRowCreates) {
+        // When a processor writes the rows, every row creates: a blank required column fails its row with no
+        // lookup, so it is settled before the duplicate pass — a row failing anyway must not hold its key
+        // against a later, valid row of the same key. Otherwise it is settled below, as it always was, once
+        // the lookup can tell a row that updates.
+        if (processorWrites) {
             requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, true);
         }
         // Keep only the first of any rows in this file sharing a unique key. Before the database
@@ -265,7 +264,7 @@ public class ImportRowPipeline {
         // Required columns left blank under ignoreEmpty fail only the rows that create a record. After
         // the lookups and the duplicate marking, so the key it matches on is the resolved one and a
         // duplicate is not looked up; before the custom handler, which never sees the transient note.
-        if (!everyRowCreates) {
+        if (!processorWrites) {
             requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, false);
         }
         ImportRowProcessor processor = importRowProcessors.of(importTemplateDTO.getModelName());

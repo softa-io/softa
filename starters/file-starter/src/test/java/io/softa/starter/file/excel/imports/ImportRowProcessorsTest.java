@@ -1,5 +1,6 @@
 package io.softa.starter.file.excel.imports;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +14,7 @@ import io.softa.framework.orm.meta.ModelManager;
 import io.softa.starter.file.dto.ImportFieldDTO;
 import io.softa.starter.file.dto.ImportTemplateDTO;
 import io.softa.starter.file.entity.ImportTemplate;
+import io.softa.starter.file.entity.ImportTemplateField;
 import io.softa.starter.file.enums.ImportRule;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -293,5 +295,71 @@ class ImportRowProcessorsTest {
             assertThatCode(() -> processors.markRequiredColumns(dto)).doesNotThrowAnyException();
             assertThat(reasonColumn.getRequired()).isTrue();
         }
+    }
+
+    @Test
+    void aProcessorMatchingRowsWithNoKeyStopsTheApplication_unlessItWritesThemItself() {
+        assertThatThrownBy(() -> new ImportRowProcessors(List.of(
+                serving("ClockImport", new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of()), false))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no key");
+        assertThatCode(() -> new ImportRowProcessors(List.of(
+                serving("ClockImport", new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of()), true))))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> new ImportRowProcessors(List.of(
+                serving("LeaveImport", new ImportSettings(ImportRule.ONLY_CREATE, List.of()), false))))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void theFixedKeysColumnsAreRequired_soTheFileHeaderIsAskedForThem() {
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport",
+                new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("employeeId")), false)));
+        ImportFieldDTO employee = column("employeeId.code");
+        ImportFieldDTO remark = column("remark");
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        dto.setImportFields(List.of(employee, remark));
+
+        processors.holdToFixedKey(dto);
+
+        assertThat(employee.getRequired()).isTrue();
+        assertThat(remark.getRequired()).isNotEqualTo(Boolean.TRUE);
+    }
+
+    @Test
+    void aRequiredRelationStatedBySeveralColumnsAsksForNoneInParticular() {
+        MetaField employee = required("employeeId", FieldType.MANY_TO_ONE);
+        ImportFieldDTO code = column("employeeId.code");
+        ImportFieldDTO name = column("employeeId.name");
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        dto.setImportFields(List.of(code, name));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(employee));
+            new ImportRowProcessors(List.of(serving("ClockImport", null, true))).holdToRequiredColumns(dto);
+        }
+
+        assertThat(code.getRequired()).isNotEqualTo(Boolean.TRUE);
+        assertThat(name.getRequired()).isNotEqualTo(Boolean.TRUE);
+    }
+
+    @Test
+    void aListedTemplateShowsTheColumnsItsImportWillRequire() {
+        MetaField date = required("startDate", FieldType.DATE);
+        ImportTemplate template = template("ClockImport");
+        ImportTemplateField dateField = new ImportTemplateField();
+        dateField.setFieldName("startDate");
+        ImportTemplateField remarkField = new ImportTemplateField();
+        remarkField.setFieldName("remark");
+        template.setImportFields(new ArrayList<>(List.of(dateField, remarkField)));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(date));
+            new ImportRowProcessors(List.of(serving("ClockImport", null, true))).markRequiredColumns(template);
+        }
+
+        assertThat(dateField.getRequired()).isTrue();
+        assertThat(remarkField.getRequired()).isNotEqualTo(Boolean.TRUE);
     }
 }
