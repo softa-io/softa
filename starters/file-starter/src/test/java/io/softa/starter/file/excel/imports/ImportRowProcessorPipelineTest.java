@@ -396,6 +396,36 @@ class ImportRowProcessorPipelineTest {
                 .singleElement().asString().contains("Name");
     }
 
+    @Test
+    void whatAProcessorThatWritesSaysAboutARowReachesTheResultFile() {
+        ImportRowProcessor warning = new ImportRowProcessor() {
+            @Override
+            public String modelName() {
+                return MODEL;
+            }
+
+            @Override
+            public boolean writesRows(String modelName) {
+                return true;
+            }
+
+            @Override
+            public void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env,
+                                boolean validateOnly) {
+                rows.getFirst().put(FileConstant.IMPORT_WARNING, "Written, but the balance went negative");
+            }
+        };
+        Wired wired = wire(warning);
+        ImportDataDTO data = data("A1");
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data);
+        }
+
+        assertThat(data.getOriginalRows().getFirst().get(FileConstant.IMPORT_WARNING))
+                .isEqualTo("Written, but the balance went negative");
+    }
+
     /** Writes every row handed to it unfailed, except those coded REFUSED, which it fails. */
     private static ImportRowProcessor writerInto(List<String> written) {
         return new ImportRowProcessor() {

@@ -16,6 +16,7 @@ import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Page;
 import io.softa.framework.orm.enums.FieldType;
+import io.softa.framework.orm.enums.LogicOperator;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
@@ -122,6 +123,31 @@ class OwnedRecordEndpointsTest {
                 List.of("accountNumber"), null).getData();
 
         assertThat(values).containsEntry("accountNumber", "123");
+    }
+
+    @Test
+    void aDisabledRowOfTheOwnerIsStillTheOwners() {
+        ownerReadable(true);
+        models.when(() -> ModelManager.isActiveControl("EmpAddress")).thenReturn(true);
+        Filters[] seen = new Filters[1];
+        when(modelService.count(eq("EmpAddress"), any(Filters.class))).thenAnswer(invocation -> {
+            seen[0] = invocation.getArgument(1);
+            return 1L;
+        });
+        when(modelService.getUnmaskedFields("EmpAddress", "99", List.of("line1")))
+                .thenReturn(Map.of("line1", "1 Main St"));
+
+        Map<String, Object> values = controller.getRelationUnmaskedFields("Employee", 7L, "empAddresses", "99",
+                List.of("line1"), null).getData();
+
+        assertThat(values).containsEntry("line1", "1 Main St");
+        // Naming `active` keeps the default `active = true` off, and the condition itself holds for every row:
+        // enabled, disabled or null. It is AND-ed with the row being this owner's.
+        assertThat(seen[0].getLogicOperator()).isEqualTo(LogicOperator.AND);
+        assertThat(seen[0].getChildren()).containsExactlyInAnyOrder(
+                new Filters().eq(ModelConstant.ID, "99").eq("employeeId", 7L),
+                Filters.or(new Filters().isSet(ModelConstant.ACTIVE_CONTROL_FIELD),
+                        new Filters().isNotSet(ModelConstant.ACTIVE_CONTROL_FIELD)));
     }
 
     @Test

@@ -75,7 +75,7 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
     }
 
     private enum Variant {
-        BODY, SUCCESS, FAILED, FAILED_REASON
+        BODY, SUCCESS, FAILED, FAILED_REASON, WARNING, WARNING_REASON
     }
 
     private final Mode mode;
@@ -86,6 +86,7 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
     private final int resultColumn;
     private final String successLabel;
     private final String failedLabel;
+    private final String warningLabel;
     /**
      * Last row the filter covers: the header alone for a blank template, every data row for a result
      * file or a template exported with records.
@@ -96,7 +97,8 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
     private final Map<Sheet, Drawing<?>> drawings = new IdentityHashMap<>();
 
     private ImportSheetStyleHandler(Mode mode, List<ImportFieldDTO> fields, List<String> extraHeaders,
-                                    String successLabel, String failedLabel, int lastFilterRow) {
+                                    String successLabel, String failedLabel, String warningLabel,
+                                    int lastFilterRow) {
         this.mode = mode;
         this.headers = new ArrayList<>();
         this.required = new ArrayList<>();
@@ -114,6 +116,7 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
         }
         this.successLabel = successLabel;
         this.failedLabel = failedLabel;
+        this.warningLabel = warningLabel;
         this.lastFilterRow = lastFilterRow;
     }
 
@@ -127,12 +130,12 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
      * exported for re-import — so the filter covers them, as it covers a result file's rows.
      */
     public static ImportSheetStyleHandler forTemplate(List<ImportFieldDTO> fields, int dataRows) {
-        return new ImportSheetStyleHandler(Mode.TEMPLATE, fields, List.of(), null, null, Math.max(0, dataRows));
+        return new ImportSheetStyleHandler(Mode.TEMPLATE, fields, List.of(), null, null, null, Math.max(0, dataRows));
     }
 
     /** A companion sheet of a template (the instruction sheet): the same header look and widths only. */
     public static ImportSheetStyleHandler forCompanionSheet(List<ImportFieldDTO> fields) {
-        return new ImportSheetStyleHandler(Mode.HEADER_ONLY, fields, List.of(), null, null, 0);
+        return new ImportSheetStyleHandler(Mode.HEADER_ONLY, fields, List.of(), null, null, null, 0);
     }
 
     /**
@@ -140,13 +143,14 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
      *
      * @param successLabel the outcome text of a row that went through
      * @param failedLabel  the outcome text of a row that did not
+     * @param warningLabel the outcome text of a row that went through with a warning
      * @param dataRows     number of data rows, so the filter covers all of them
      */
     public static ImportSheetStyleHandler forResult(List<ImportFieldDTO> fields, String resultHeader,
                                                     String reasonHeader, String successLabel,
-                                                    String failedLabel, int dataRows) {
+                                                    String failedLabel, String warningLabel, int dataRows) {
         return new ImportSheetStyleHandler(Mode.RESULT, fields, List.of(resultHeader, reasonHeader),
-                successLabel, failedLabel, dataRows);
+                successLabel, failedLabel, warningLabel, dataRows);
     }
 
 
@@ -327,12 +331,19 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
             if (text.equals(failedLabel)) {
                 return Variant.FAILED;
             }
+            if (text.equals(warningLabel)) {
+                return Variant.WARNING;
+            }
             return text.equals(successLabel) ? Variant.SUCCESS : Variant.BODY;
         }
-        // The failure reason column: tinted on a failed row. The outcome cell is to its left, so it
-        // has been written by the time this one is.
+        // The reason column: tinted on a failed row, and on one imported with a warning. The outcome
+        // cell is to its left, so it has been written by the time this one is.
         Cell outcome = cell.getRow().getCell(resultColumn);
-        return outcome != null && textOf(outcome).equals(failedLabel) ? Variant.FAILED_REASON : Variant.BODY;
+        String text = outcome == null ? "" : textOf(outcome);
+        if (text.equals(failedLabel)) {
+            return Variant.FAILED_REASON;
+        }
+        return text.equals(warningLabel) ? Variant.WARNING_REASON : Variant.BODY;
     }
 
     private static String textOf(Cell cell) {
@@ -391,19 +402,23 @@ public class ImportSheetStyleHandler implements SheetWriteHandler, RowWriteHandl
                 // A row grows with its failure reason; the rest of it stays level with the reason.
                 style.setVerticalAlignment(VerticalAlignment.CENTER);
             }
-            if (variant == Variant.FAILED_REASON) {
-                setFill(style, FileConstant.IMPORT_FAILED_REASON_FILL);
+            if (variant == Variant.FAILED_REASON || variant == Variant.WARNING_REASON) {
+                setFill(style, variant == Variant.FAILED_REASON
+                        ? FileConstant.IMPORT_FAILED_REASON_FILL : FileConstant.IMPORT_WARNING_REASON_FILL);
                 style.setWrapText(true);
             }
-            if (variant == Variant.SUCCESS || variant == Variant.FAILED) {
+            if (variant == Variant.SUCCESS || variant == Variant.FAILED || variant == Variant.WARNING) {
                 Font font = workbook.createFont();
                 Font base = source == null ? null : workbook.getFontAt(source.getFontIndex());
                 font.setFontName(base == null ? FileConstant.DEFAULT_EXCEL_FONT_NAME : base.getFontName());
                 font.setFontHeightInPoints(base == null
                         ? FileConstant.DEFAULT_EXCEL_BODY_FONT_SIZE : base.getFontHeightInPoints());
                 font.setBold(true);
-                setFontColor(font, variant == Variant.SUCCESS
-                        ? FileConstant.IMPORT_SUCCESS_TEXT_COLOR : FileConstant.IMPORT_FAILED_TEXT_COLOR);
+                setFontColor(font, switch (variant) {
+                    case SUCCESS -> FileConstant.IMPORT_SUCCESS_TEXT_COLOR;
+                    case WARNING -> FileConstant.IMPORT_WARNING_TEXT_COLOR;
+                    default -> FileConstant.IMPORT_FAILED_TEXT_COLOR;
+                });
                 style.setFont(font);
             }
             return style;

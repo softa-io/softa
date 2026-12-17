@@ -64,6 +64,11 @@ public interface CustomImportHandler {
      * threw. A failure here does not undo the import: the rows are committed, so an implementation
      * should be idempotent and forgiving rather than assume it can roll anything back.
      *
+     * <p>What did not go through for one row is said on that row, under
+     * {@link FileConstant#IMPORT_WARNING}: the result file shows the row as imported with that warning.
+     * The row still counts as imported — it is. A {@link FileConstant#FAILED_REASON} set here is shown the
+     * same way, as a warning, never as a failure, since failing a written row would have it imported again.
+     *
      * <p>The two sides are handed over separately because a persisted row cannot be asked which it
      * was. Both carry an {@code id} by the time this runs — the matched row has the stored id put
      * back onto the very map that was passed in — and nothing else distinguishes them. A snapshot

@@ -351,6 +351,14 @@ public class ModelController<K extends Serializable> {
             requireReadable(modelName, ownerId);
             ownedId = IdUtils.formatId(ownedModel, rowId);
             Filters ownRow = new Filters().eq(ModelConstant.ID, ownedId).eq(relation.getRelatedField(), ownerId);
+            // The owner's one-to-many lists its disabled rows too (OneToManyProcessor reads past active control),
+            // so a disabled row is the owner's as much as an enabled one: asked with the default `active = true`
+            // added, it would be refused as another owner's. Set or not set, rather than `active IN (true, false)`:
+            // a row whose `active` is null is listed as well, and IN would not match it.
+            if (ModelManager.isActiveControl(ownedModel)) {
+                ownRow = Filters.and(ownRow, Filters.or(new Filters().isSet(ModelConstant.ACTIVE_CONTROL_FIELD),
+                        new Filters().isNotSet(ModelConstant.ACTIVE_CONTROL_FIELD)));
+            }
             Assert.isTrue(modelService.count(ownedModel, ownRow) > 0,
                     "Row {0} of {1} does not belong to model {2} with id {3}.", rowId, field, modelName, ownerId);
         }
@@ -361,6 +369,8 @@ public class ModelController<K extends Serializable> {
      * Page through the rows of a one-to-many field of one record. The rows a record owns are read through it
      * and have no endpoints of their own: the owner has to be readable, and the rows' own rules still bound the
      * page. The query parameters apply to the owned model; the rows are limited to this record's.
+     * Disabled rows are left out by default, unlike when the rows are read along with the record: a caller that
+     * wants them names {@code active} in its filters.
      *
      * @param modelName   the owner model
      * @param id          the owner's id

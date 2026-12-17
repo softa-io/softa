@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.base.utils.SpringContextUtils;
 import io.softa.framework.base.utils.StringTools;
+import io.softa.framework.orm.constant.FileConstant;
 import io.softa.framework.orm.domain.CreateOrUpdateResult;
 import io.softa.starter.file.dto.ImportDataDTO;
 import io.softa.starter.file.dto.ImportTemplateDTO;
@@ -77,6 +78,8 @@ public class ImportRowPipeline {
         } else if (!processorWrote) {
             runProcessorAfterImport(processor, written, importDataDTO.getEnv());
         }
+        // Whoever wrote the rows — the pipeline, or the processor — what was said about each goes to the result file.
+        carryWarnings(importDataDTO);
     }
 
     /**
@@ -97,6 +100,42 @@ public class ImportRowPipeline {
                     + "committed.", processor.getClass().getSimpleName(), written.created().size(),
                     written.updated().size(), e);
         }
+    }
+
+    /**
+     * Put what the after-pass said about each written row onto that row of the result file.
+     *
+     * <p>The after-pass is handed the written rows, and the result file is made from the rows as read —
+     * different objects, matched by position: after the write, {@code rows} and {@code originalRows} hold
+     * the same rows in the same order, and each of {@code originalRows} is the row the result file lists.
+     * Without this, anything the after-pass marked was lost: the result file showed the row as a plain
+     * success.
+     *
+     * <p>A Failed Reason set in the after-pass is carried the same way, as a warning: the row is written
+     * by then, and calling it failed would have it imported a second time.
+     *
+     * <p>Package-private for its test.
+     */
+    static void carryWarnings(ImportDataDTO importDataDTO) {
+        List<Map<String, Object>> rows = importDataDTO.getRows();
+        List<Map<String, Object>> originalRows = importDataDTO.getOriginalRows();
+        if (rows == null || originalRows == null) {
+            return;
+        }
+        for (int i = 0; i < Math.min(rows.size(), originalRows.size()); i++) {
+            Map<String, Object> row = rows.get(i);
+            String warning = joined(row.get(FileConstant.IMPORT_WARNING), row.remove(FileConstant.FAILED_REASON));
+            if (warning != null) {
+                originalRows.get(i).put(FileConstant.IMPORT_WARNING, warning);
+            }
+        }
+    }
+
+    private static String joined(Object first, Object second) {
+        String a = first == null ? "" : first.toString().trim();
+        String b = second == null ? "" : second.toString().trim();
+        String text = a.isEmpty() ? b : b.isEmpty() ? a : a + "; " + b;
+        return text.isEmpty() ? null : text;
     }
 
     /**
