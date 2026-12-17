@@ -346,7 +346,9 @@ curl -X POST http://localhost:8080/import/dynamicImport \
   with the warning in the `Failed Reason` column. A `Failed Reason` set in the after-pass is carried the
   same way, joined after any warning: the row is written by then, and showing it as failed would have
   it imported a second time. The row still counts as a success in the import's statistics and status.
-  Before this, both were lost and the row read as a plain success.
+  Before this, both were lost and the row read as a plain success. The same goes for an import row
+  processor (§4.1): what its `afterImport` marks, or what it marks in `process` on the rows it writes
+  itself, reaches the result file.
 - The result file is written after the rows are committed; if writing it fails the import still stands
   (logged, `failedFileId` left empty) rather than reporting a FAILURE for data that landed. An import
   that aborts as a whole (`skipException = false`, or an error outside the rows) has no result file —
