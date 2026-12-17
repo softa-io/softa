@@ -28,7 +28,7 @@ softa-parent/
 └── apps/               # Runnable examples: demo-app (full), mini-app (minimal)
 ```
 
-Dependency direction: `framework` → `starters` → `apps`. See [`CLAUDE.md`](CLAUDE.md) or [`AGENTS.md`](AGENTS.md) for the full module map, build commands, and metadata governance conventions.
+Dependency direction: `framework` → `starters` → `apps`. See [`CLAUDE.md`](CLAUDE.md) for the full module map, build commands, and metadata governance conventions.
 
 ## Build & Run
 

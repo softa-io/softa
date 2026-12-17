@@ -170,6 +170,9 @@ public enum CustomerTier {
 - `columnName` defaults to `snake_case(fieldName)`; `tableName` defaults to
   `snake_case(modelName)`; index name defaults to `idx_<table>_<col>...` /
   `uk_<table>_<col>...` for unique
+- explicit `tableName`, `columnName`, and `indexName` must satisfy
+  `StringTools.isTableOrColumn` and must not be SQL reserved words
+  (`SqlReservedWords`); DDL renders identifiers unquoted
 - `length` / `scale` default to the **type-default**, resolved at the metadata
   layer (`AnnotationParser` → `BuiltinDdlMetadataResolver.builtinDefaultFor`), so
   `sys_field.length` carries the real column width (not null): `STRING` / `OPTION`
@@ -474,14 +477,28 @@ returns `{appCode, buildVersion, databaseType}` for env binding verification
 and plan/apply version fingerprints. Studio keeps numeric `appId` internally;
 `DesignApp.appCode` is the cross-system join key.
 
-### AI agent prompt templates
+### Guides to read before a change
 
-`docs/ai/` — copy-paste guidance for AI agents (Claude, Cursor, Copilot),
-split by audience:
+The guides under `docs/ai/` are linked from here, not imported: they are not in
+context until opened. Before starting a change of the kind on the left, read the
+guide on the right. `docs/ai/authoring/` is written for downstream apps (SDK
+consumers) and applies in this repo too; `docs/ai/framework/` adds the
+monorepo internals on top of it.
 
-- **Downstream apps** (SDK consumers) → [`docs/ai/authoring/`](docs/ai/authoring/) — self-contained guides: entities, controllers/services, queries, placeholders, config, seed data.
-- **Framework contributors** (this repo) → [`docs/ai/framework/`](docs/ai/framework/) — the internal overlay on top of `authoring/`: [`annotation-lane.md`](docs/ai/framework/annotation-lane.md) (scanner / `sys_*` reconciliation, DDL auto-execute policy, in-repo verification recipe, manual migrations).
-- **Studio no-code lane** → [`docs/ai/studio-no-code.md`](docs/ai/studio-no-code.md) — no-code definitions via Studio Open API.
+| Before you… | Read |
+|---|---|
+| add or change `@Model` / `@Field` / `@Index` / `@OptionSet` / `@OptionItem` — a field, a relation, a constraint, a rename, an index, a timeline model | [`docs/ai/authoring/entities.md`](docs/ai/authoring/entities.md), then [`docs/ai/framework/annotation-lane.md`](docs/ai/framework/annotation-lane.md) (scanner and `sys_*` rows, DDL policy, manual migrations) |
+| add or change an `EntityController` / `EntityService`, a custom endpoint, an onChange handler, a cross-app (RPC) model | [`docs/ai/authoring/controllers-services.md`](docs/ai/authoring/controllers-services.md) |
+| write a query with `QueryParams` / `Filters` / `FlexQuery`, or change what a read or write endpoint accepts or returns | [`docs/ai/authoring/queries.md`](docs/ai/authoring/queries.md) |
+| write or change a `{{ }}` expression — a computed field, a filter value, a template, a default value | [`docs/ai/authoring/placeholders.md`](docs/ai/authoring/placeholders.md) |
+| add, rename or remove an `application.yml` key, a datasource or a profile | [`docs/ai/authoring/config.md`](docs/ai/authoring/config.md) |
+| add or change a JSON seed file or the seed manifest | [`docs/ai/authoring/seed-data.md`](docs/ai/authoring/seed-data.md) |
+| work in a feature starter (flow, message, file, reference data, seed, AI, …) | [`docs/ai/authoring/feature-starters.md`](docs/ai/authoring/feature-starters.md), which points at that starter's README |
+| change the Studio no-code lane (Studio Open API definitions) | [`docs/ai/studio-no-code.md`](docs/ai/studio-no-code.md) |
+| add or move a document, or decide where a rationale goes | [`docs/README.md`](docs/README.md) |
+
+A change that makes one of these guides wrong updates the guide in the same
+change.
 
 Verification recipe for annotation changes:
 1. `mvn -B -ntp -DskipTests compile -pl <affected module> -am`
@@ -500,10 +517,12 @@ were planned but removed. AI agents use `Read` / `Edit` / `Write` directly
 
 ### Key reference documents
 
-- [starters/metadata-starter/README.md](starters/metadata-starter/README.md) — annotation API, scanner-scope behavior matrix, `renamedFrom`, DDL auto-execute policy
-- [framework/softa-orm/README.md](framework/softa-orm/README.md) — full `@Model` / `@Field` / `@Index` property reference
-- [starters/studio-starter/README.md](starters/studio-starter/README.md) — metadata control plane: publish / merge / drift / import, connectors, `DesignAggregate`
-- [starters/flow-starter/README.md](starters/flow-starter/README.md) — flow engine maintainer reference: wiring and configuration, extension points, the invariants a change must keep; the engine's behaviour is documented in the softa-docs Flow pages
+Read the matching one before changing the code it describes:
+
+- before changing the scanner, `scanner-scope`, `renamedFrom` or the DDL auto-execute policy → [starters/metadata-starter/README.md](starters/metadata-starter/README.md) (annotation API, scanner-scope behavior matrix)
+- before adding or changing a `@Model` / `@Field` / `@Index` attribute itself → [framework/softa-orm/README.md](framework/softa-orm/README.md) (full property reference)
+- before changing Studio publish / merge / drift / import, connectors or `DesignAggregate` → [starters/studio-starter/README.md](starters/studio-starter/README.md) (metadata control plane)
+- before changing `flow-starter` → [starters/flow-starter/README.md](starters/flow-starter/README.md) (maintainer reference: wiring and configuration, extension points, the invariants a change must keep); the engine's behaviour is documented in the softa-docs Flow pages
 
 A change to behaviour in `flow-starter` — the record or instance state machine,
 approval actions, flow or node settings, triggers and automation runs,
