@@ -478,15 +478,19 @@ public class LeaveImportProcessor implements ImportRowProcessor {
   under. They replace what the template or the wizard says — on the import, on its history row, and in the
   in-file duplicate pass — so a file mapped by hand cannot be matched differently. `null` leaves them to the
   template or the wizard. `POST /ImportTemplate/getImportSettings?modelName=` returns them (or `null`) for
-  the import dialog to show as set by the import; like `listByModel` it does not map to a standard action,
-  so an application with endpoint permissions lists it among the endpoints any signed-in user may call.
+  the import dialog to show as set by the import. Like `listByModel`, permission-starter's `EndpointIndex`
+  registers it under the model's Import permission, so whoever may import the model may ask. A file that
+  leaves out a column of the fixed key is refused as a whole: without it no row could be matched or told
+  apart from another of the file.
 - **Writing elsewhere.** With `writesRows` true the model only says which columns a file may carry: the
   rows the processor leaves unfailed are what the import counts as imported, and the pipeline does not
   persist them, run a custom handler's after-pass, or look them up in the model's table. Every row is then
   judged as one that creates, and held to the model's required fields as the ORM write would have held it:
   a file leaving out a column the model requires is refused as a whole before any row is processed, and
   every such column is checked as required whatever the template or the wizard marks — so a blank cell
-  fails its row whatever the rule, even under `ignoreEmpty`. An auto-numbered field or one with a default
+  fails its row whatever the rule, even under `ignoreEmpty`. A required column the person may not write
+  is refused as such, not as missing; and the downloaded template, or a file exported for re-import, marks
+  these columns required as the import will. An auto-numbered field or one with a default
   is not asked of the file, nor is every column of a required one-to-one sub-record; the pipeline fills in
   no default, so the processor supplies it. A row naming a row of the file that failed is failed before the
   processor runs; the rows naming one it fails itself are its own to fail

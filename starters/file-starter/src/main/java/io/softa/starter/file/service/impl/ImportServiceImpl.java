@@ -103,7 +103,7 @@ public class ImportServiceImpl implements ImportService {
     private ImportFieldAccess importFieldAccess;
 
     /** Empty until wired, so a service built by hand runs as one with no processors. */
-    @Autowired(required = false)
+    @Autowired
     private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
 
     public void validateImportTemplate(ImportTemplate importTemplate) {
@@ -133,6 +133,8 @@ public class ImportServiceImpl implements ImportService {
         importRowProcessors.applySettings(importTemplate);
         // Construct the importTemplateDTO object
         ImportTemplateDTO importTemplateDTO = this.getImportTemplateDTO(importTemplate, null);
+        // Required in the sheet as the import will require it.
+        importRowProcessors.markRequiredColumns(importTemplateDTO);
         // The blank form of the workbook an export for re-import fills in: same sheets, no rows.
         List<ExcelSheetData> sheetDataList = importTemplateWorkbook.sheets(
                 importTemplate, importTemplateDTO.getImportFields(), List.of());

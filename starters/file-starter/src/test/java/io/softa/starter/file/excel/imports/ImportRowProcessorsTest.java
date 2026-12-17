@@ -6,6 +6,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
+import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
@@ -211,6 +212,86 @@ class ImportRowProcessorsTest {
             // Still a file has to say something of the profile.
             dto.setImportFields(List.of(code));
             assertThatThrownBy(() -> processors.holdToRequiredColumns(dto)).hasMessageContaining("profileId");
+        }
+    }
+
+    @Test
+    void aFileLeavingOutAColumnOfTheFixedKeyIsRefused() {
+        MetaField code = required("code", FieldType.STRING);
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport",
+                new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("employeeId", "code")), false)));
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(code));
+            dto.setImportFields(List.of(column("employeeId.code")));
+            assertThatThrownBy(() -> processors.holdToFixedKey(dto))
+                    .isInstanceOf(ValidationException.class).hasMessageContaining("code");
+
+            // A relation stated by a key of its own supplies the key field.
+            dto.setImportFields(List.of(column("employeeId.code"), column("code")));
+            assertThatCode(() -> processors.holdToFixedKey(dto)).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    void aKeyColumnThePersonMayNotWriteIsSaidToBeTheirsToWrite() {
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport",
+                new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("code")), false)));
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        dto.setImportFields(List.of());
+        dto.setWithheldFields(List.of(column("code")));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of());
+            assertThatThrownBy(() -> processors.holdToFixedKey(dto)).hasMessageContaining("You may not write");
+        }
+    }
+
+    @Test
+    void noFixedKeyAsksNoColumn() {
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("LeaveImport",
+                new ImportSettings(ImportRule.ONLY_CREATE, List.of()), true)));
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("LeaveImport");
+        dto.setImportFields(List.of());
+
+        assertThatCode(() -> processors.holdToFixedKey(dto)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aRequiredColumnThePersonMayNotWriteIsSaidToBeTheirsToWrite() {
+        MetaField employee = required("employeeId", FieldType.MANY_TO_ONE);
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        dto.setImportFields(List.of());
+        dto.setWithheldFields(List.of(column("employeeId.code")));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(employee));
+            ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport", null, true)));
+            assertThatThrownBy(() -> processors.holdToRequiredColumns(dto))
+                    .hasMessageContaining("You may not write").hasMessageContaining("employeeId");
+        }
+    }
+
+    @Test
+    void aTemplateMarksTheColumnsTheImportWillRequire_refusingNothing() {
+        MetaField reason = required("reason", FieldType.STRING);
+        MetaField date = required("startDate", FieldType.DATE);
+        ImportFieldDTO reasonColumn = column("reason");
+        ImportTemplateDTO dto = new ImportTemplateDTO();
+        dto.setModelName("ClockImport");
+        dto.setImportFields(List.of(reasonColumn));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.getModelFields("ClockImport")).thenReturn(List.of(reason, date));
+            ImportRowProcessors processors = new ImportRowProcessors(List.of(serving("ClockImport", null, true)));
+            // The template leaves out startDate: a download is not refused for it.
+            assertThatCode(() -> processors.markRequiredColumns(dto)).doesNotThrowAnyException();
+            assertThat(reasonColumn.getRequired()).isTrue();
         }
     }
 }

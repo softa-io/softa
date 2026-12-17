@@ -100,7 +100,7 @@ public class ImportTemplateExport {
     private ExcelUploadService excelUploadService;
 
     /** Empty until wired, so an export built by hand runs as one with no processors. */
-    @Autowired(required = false)
+    @Autowired
     private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
 
     /**
@@ -161,8 +161,10 @@ public class ImportTemplateExport {
         }
         // The rule and key its import will run under, which say whether a row can be matched back.
         importRowProcessors.applySettings(template);
-        Sheet sheet = Sheet.of(template, importService.getImportTemplateDTO(template, null),
-                permissionService.getHiddenSensitiveFields());
+        ImportTemplateDTO shape = importService.getImportTemplateDTO(template, null);
+        // Required in the sheet as the import will require it.
+        importRowProcessors.markRequiredColumns(shape);
+        Sheet sheet = Sheet.of(template, shape, permissionService.getHiddenSensitiveFields());
         if (sheet.refusal() != null) {
             throw new BusinessException(sheet.refusal().pattern(), sheet.refusal().args());
         }

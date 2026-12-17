@@ -5,11 +5,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
 
 import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.constant.ModelConstant;
@@ -169,29 +171,109 @@ public class ImportRowProcessors {
         if (!writesRows(modelName)) {
             return;
         }
+        RequiredColumns columns = requiredColumns(importTemplateDTO);
+        refuseMissing(importTemplateDTO, columns.missing(),
+                "The import needs a column for each required field: {0}.",
+                "You may not write {0}, which the import requires.");
+        mark(importTemplateDTO, columns);
+    }
+
+    /**
+     * Mark the columns the import will hold to as required, without refusing anything: for a template about to be
+     * downloaded or exported with, so the sheet shows as required what the import will require.
+     *
+     * @param importTemplateDTO the template's columns
+     */
+    public void markRequiredColumns(ImportTemplateDTO importTemplateDTO) {
+        if (!writesRows(importTemplateDTO.getModelName())) {
+            return;
+        }
+        mark(importTemplateDTO, requiredColumns(importTemplateDTO));
+    }
+
+    /**
+     * Refuse an import that leaves out a column of the unique key a processor fixes.
+     *
+     * <p>A key fixed by the processor is not the one the person picked from the columns they mapped: a file mapped
+     * by hand can leave a key column out. Every row would then have no key — matched against nothing, so each one
+     * created again rather than updated, and never caught as a duplicate of another row of the file.
+     *
+     * @param importTemplateDTO the import, its settings applied
+     */
+    public void holdToFixedKey(ImportTemplateDTO importTemplateDTO) {
+        ImportSettings settings = settingsOf(importTemplateDTO.getModelName());
+        if (settings == null || CollectionUtils.isEmpty(settings.uniqueConstraints())) {
+            return;
+        }
+        List<ImportFieldDTO> importFields = Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
+                List.<ImportFieldDTO>of());
+        List<String> missing = settings.uniqueConstraints().stream()
+                .filter(key -> importFields.stream().noneMatch(column -> key.equals(rootOf(column))))
+                .toList();
+        refuseMissing(importTemplateDTO, missing,
+                "The import needs a column for each field of its key: {0}.",
+                "You may not write {0}, which is part of the key the import matches on.");
+    }
+
+    /** The required fields of the import's model: the ones a column is marked for, and the ones no column fills. */
+    private record RequiredColumns(List<String> required, List<String> subRecords, List<String> missing) {
+    }
+
+    private static RequiredColumns requiredColumns(ImportTemplateDTO importTemplateDTO) {
         List<String> required = new ArrayList<>();
         List<String> subRecords = new ArrayList<>();
         List<String> missing = new ArrayList<>();
         List<ImportFieldDTO> importFields = Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
                 List.<ImportFieldDTO>of());
-        for (MetaField field : ModelManager.getModelFields(modelName)) {
+        for (MetaField field : ModelManager.getModelFields(importTemplateDTO.getModelName())) {
             if (!mustBeSupplied(field)) {
                 continue;
             }
             (field.getFieldType() == FieldType.ONE_TO_ONE ? subRecords : required).add(field.getFieldName());
             if (importFields.stream().noneMatch(column -> field.getFieldName().equals(rootOf(column)))) {
-                missing.add(field.getLabel());
+                missing.add(field.getFieldName());
             }
         }
-        if (!missing.isEmpty()) {
-            throw new ValidationException(
-                    "The import needs a column for each required field: {0}.", String.join(", ", missing));
-        }
-        for (ImportFieldDTO column : importFields) {
-            if (required.contains(rootOf(column)) || subRecords.contains(column.getFieldName())) {
+        return new RequiredColumns(required, subRecords, missing);
+    }
+
+    private static void mark(ImportTemplateDTO importTemplateDTO, RequiredColumns columns) {
+        for (ImportFieldDTO column : Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
+                List.<ImportFieldDTO>of())) {
+            if (columns.required().contains(rootOf(column)) || columns.subRecords().contains(column.getFieldName())) {
                 column.setRequired(true);
             }
         }
+    }
+
+    /**
+     * Refuse the import when fields it needs have no column, naming them by label. A field the file did carry but
+     * the person may not write was withheld before this — told it is missing, they would add a column they already
+     * have, so they are told it is theirs to write instead.
+     */
+    private static void refuseMissing(ImportTemplateDTO importTemplateDTO, List<String> missing, String missingMessage,
+                                      String withheldMessage) {
+        if (missing.isEmpty()) {
+            return;
+        }
+        List<ImportFieldDTO> withheldFields = Objects.requireNonNullElse(importTemplateDTO.getWithheldFields(),
+                List.<ImportFieldDTO>of());
+        List<String> withheld = missing.stream()
+                .filter(field -> withheldFields.stream().anyMatch(column -> field.equals(rootOf(column))))
+                .toList();
+        String modelName = importTemplateDTO.getModelName();
+        if (!withheld.isEmpty()) {
+            throw new ValidationException(withheldMessage, labelsOf(modelName, withheld));
+        }
+        throw new ValidationException(missingMessage, labelsOf(modelName, missing));
+    }
+
+    private static String labelsOf(String modelName, List<String> fieldNames) {
+        return fieldNames.stream().map(fieldName -> {
+            MetaField field = ModelManager.getModelFields(modelName).stream()
+                    .filter(candidate -> fieldName.equals(candidate.getFieldName())).findFirst().orElse(null);
+            return field == null || field.getLabel() == null ? fieldName : field.getLabel();
+        }).collect(Collectors.joining(", "));
     }
 
     /** The field a column writes: itself, or the relation a dotted lookup column ({@code employeeId.code}) fills. */

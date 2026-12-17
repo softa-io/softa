@@ -90,6 +90,20 @@ class ImportRowProcessorPipelineTest {
     }
 
     @Test
+    void aWizardLeavingOutAColumnOfTheFixedKeyIsRefusedBeforeAnyRowRuns() {
+        RecordingProcessor processor = new RecordingProcessor();
+        processor.settings = new ImportSettings(ImportRule.CREATE_OR_UPDATE, List.of("code"));
+        Wired wired = wire(processor);
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            assertThatThrownBy(() -> wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data("A1")))
+                    .hasMessageContaining("key");
+        }
+        assertThat(processor.validateOnlyCalls).isEmpty();
+        verify(wired.persistence, never()).persist(any(), any());
+    }
+
+    @Test
     void aDynamicImportNamingNoHandlerStillRunsTheProcessor() {
         RecordingProcessor processor = new RecordingProcessor();
         Wired wired = wire(processor);
@@ -111,6 +125,7 @@ class ImportRowProcessorPipelineTest {
         processor.settings = new ImportSettings(ImportRule.ONLY_CREATE, List.of("code"));
         Wired wired = wire(processor);
         ImportTemplateDTO wizard = wizard(ImportRule.ONLY_UPDATE, List.of("name"));
+        wizard.setImportFields(new ArrayList<>(List.of(field("code"))));
 
         ImportDataDTO data = data("A1", "A1");
         wired.pipeline.importData(wizard, data);

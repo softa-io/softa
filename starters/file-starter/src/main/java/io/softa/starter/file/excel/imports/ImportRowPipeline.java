@@ -45,7 +45,7 @@ public class ImportRowPipeline {
     private RequiredOnCreateResolver requiredOnCreateResolver;
 
     /** Empty until wired, so a pipeline built by hand runs as one with no processors. */
-    @Autowired(required = false)
+    @Autowired
     private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
 
     /**
@@ -180,7 +180,8 @@ public class ImportRowPipeline {
      * 2. Relation lookup resolution (dotted-path fields -> FK ids)
      * 3. In-file duplicate suppression (first row with a given unique key wins)
      * 4. Unique constraint pre-check against the database (for ONLY_CREATE rule)
-     * 5. Custom handler, then the references to other rows of the file are settled
+     * 5. The model's {@link ImportRowProcessor}, or the custom handler for a model without one, then the
+     *    references to other rows of the file are settled
      * 6. Failure collection
      */
     public void validateData(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO) {
@@ -205,6 +206,7 @@ public class ImportRowPipeline {
      */
     private void prepare(ImportTemplateDTO importTemplateDTO) {
         importRowProcessors.applySettings(importTemplateDTO);
+        importRowProcessors.holdToFixedKey(importTemplateDTO);
         importRowProcessors.holdToRequiredColumns(importTemplateDTO);
     }
 
@@ -212,14 +214,15 @@ public class ImportRowPipeline {
      * Common row processing pipeline shared by importData and validateData:
      * 1. Standard field handlers (type conversion, validation, etc.)
      * 2. Relation lookup resolution (dotted-path fields -> FK ids)
-     * 3. In-file duplicate suppression (first row with a given unique key wins)
+     * 3. In-file duplicate suppression (first row with a given unique key wins); when every row creates,
+     *    blank required columns are settled just before it
      * 4. Unique constraint pre-check against the database (for ONLY_CREATE rule)
-     * 5. Custom handler, the model's {@link ImportRowProcessor}s, then the references to other rows of
-     *    the file are settled
+     * 5. The model's {@link ImportRowProcessor} — or, for a model without one, the custom handler named —
+     *    then the references to other rows of the file are settled
      * 6. Failure collection
      *
-     * <p>Every step above runs in BOTH modes — the mode reaches only the custom handler, which is the
-     * one step that can have side effects the pipeline cannot withhold on its behalf.
+     * <p>Every step above runs in BOTH modes — the mode reaches only the processor or the custom handler,
+     * the one step that can have side effects the pipeline cannot withhold on its behalf.
      */
     private void processRows(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO,
                              ImportMode mode) {

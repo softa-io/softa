@@ -59,7 +59,7 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
     private ImportFieldAccess importFieldAccess;
 
     /** Empty until wired, so a controller built by hand answers as one with no processors. */
-    @Autowired(required = false)
+    @Autowired
     private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
 
     /**
