@@ -7,7 +7,7 @@ Softa deliberately keeps **no decision-record archive** (ADRs / design
 proposals were retired pre-production). The operating rules are:
 
 - **Rationale lives inline where the rule is stated** — module READMEs,
-  `CLAUDE.md` / `AGENTS.md`, `docs/ai/` guides, or a code comment when only
+  `CLAUDE.md`, `docs/ai/` guides, or a code comment when only
   the code can carry it. If you are tempted to cite a decision document,
   write the reason in place instead.
 - **History lives in git** — superseded designs are recoverable from history;
@@ -21,7 +21,7 @@ proposals were retired pre-production). The operating rules are:
 | **Module README** | API surface, configuration, usage examples, behavioral invariants, known limitations | `<module>/README.md` |
 | **AI agent guidance** | Copy-paste guides for AI agents, split by audience | `docs/ai/**` — `authoring/` (downstream apps) · `framework/` (this repo) · `studio-no-code.md` |
 | **Migration notes** | For a change that needs hand-run SQL: what the SQL must do to stored data, its variants, and when it runs (before or after the new jar boots). Softa keeps no migration files — the deploying app ships the SQL with its release | The PR description + the README of the module the change touches |
-| **Top-level agent guidance** | What an AI / new contributor needs to operate the repo | `CLAUDE.md` / `AGENTS.md` |
+| **Top-level agent guidance** | What an AI / new contributor needs to operate the repo | `CLAUDE.md` |
 
 ## Decision tree — which doc should I write?
 
@@ -35,7 +35,7 @@ I have a code change to land
   │       → update that module's README.md
   │
   ├── Architectural decision affecting > 1 module
-  │       → encode the rule + its rationale in CLAUDE.md / AGENTS.md (and the
+  │       → encode the rule + its rationale in CLAUDE.md (and the
   │         module READMEs it touches). No separate decision document.
   │
   ├── DB schema or data change

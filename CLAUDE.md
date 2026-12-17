@@ -170,6 +170,9 @@ public enum CustomerTier {
 - `columnName` defaults to `snake_case(fieldName)`; `tableName` defaults to
   `snake_case(modelName)`; index name defaults to `idx_<table>_<col>...` /
   `uk_<table>_<col>...` for unique
+- explicit `tableName`, `columnName`, and `indexName` must satisfy
+  `StringTools.isTableOrColumn` and must not be SQL reserved words
+  (`SqlReservedWords`); DDL renders identifiers unquoted
 - `length` / `scale` default to the **type-default**, resolved at the metadata
   layer (`AnnotationParser` → `BuiltinDdlMetadataResolver.builtinDefaultFor`), so
   `sys_field.length` carries the real column width (not null): `STRING` / `OPTION`
