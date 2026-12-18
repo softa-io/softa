@@ -27,6 +27,7 @@ import io.softa.framework.web.session.SessionStore;
 import io.softa.framework.web.utils.CookieUtils;
 import io.softa.starter.user.dto.*;
 import io.softa.starter.user.service.LoginService;
+import io.softa.starter.user.service.MyCredentialService;
 import io.softa.starter.user.service.impl.LoginHistoryRecorder;
 import io.softa.starter.user.service.UserInvitationService;
 import io.softa.starter.user.service.OAuth2Service;
@@ -64,6 +65,10 @@ public class LoginController {
 
     @Autowired
     private LoginHistoryRecorder loginHistory;
+
+    /** Hands a just-joined account the ticket its first password is set with. */
+    @Autowired
+    private MyCredentialService myCredentialService;
 
     /**
      * Sign in with Apple: the account the identity is linked to, answered like any other sign-in.
@@ -182,8 +187,23 @@ public class LoginController {
     @SwitchUser(SystemUser.REGISTERED_USER)
     public ApiResponse<AuthenticationResult> confirmJoin(@RequestBody @Valid ConfirmJoinDTO dto,
             HttpServletResponse response) {
-        return this.issueOrAskForCompany(
-                loginService.confirmJoin(dto.getToken(), dto.getProof(), dto.getNewPassword()), response);
+        return this.issueOrAskForCompany(this.offeringPassword(
+                loginService.confirmJoin(dto.getToken(), dto.getProof(), dto.getNewPassword())), response);
+    }
+
+    /**
+     * After a join proven with a code, the result carries a ticket that lets the last screen set a
+     * first password: the code a password asks for is the one the join has just checked. Not after
+     * a join by password, a confirm repeated after it succeeded, or for an account that may hold none.
+     */
+    private AuthenticationResult offeringPassword(AuthenticationResult joined) {
+        AuthenticationResult.JoinPrefill prefill = joined.prefill();
+        if (joined.userInfo() == null || prefill == null || prefill.value() == null) {
+            return joined;
+        }
+        String ticket = myCredentialService.passwordTicketAfterJoin(joined.userInfo().getUserId(),
+                MyCredentialService.Contact.of(prefill.channel()));
+        return ticket == null ? joined : joined.withPrefill(prefill.withPasswordTicket(ticket));
     }
 
     /**

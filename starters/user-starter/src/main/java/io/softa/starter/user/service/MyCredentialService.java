@@ -52,7 +52,19 @@ public interface MyCredentialService {
      */
     String verifyCodeForPassword(Contact contact, String code);
 
-    /** Set a new password with the ticket {@link #verifyCodeForPassword} handed out. */
+    /**
+     * A ticket for {@link #changePassword}, for an account that has just joined by proving the code
+     * sent to {@code proven}: the join's last screen offers a password, and the code it would ask
+     * for is the one just checked.
+     *
+     * @return null when the account may hold no password of its own, or already has one
+     */
+    String passwordTicketAfterJoin(Long accountId, Contact proven);
+
+    /**
+     * Set a new password with the ticket {@link #verifyCodeForPassword} or
+     * {@link #passwordTicketAfterJoin} handed out.
+     */
     void changePassword(String ticket, String newPassword);
 
     /**

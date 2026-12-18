@@ -246,9 +246,12 @@ class JoinAndResetLoginTest {
         // Nothing a password could sign in to: the administrator.
         atAcme.setStatus(AccountStatus.ACTIVE);
         atAcme.setUsername(null);
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.checkResetCode(MOBILE, "123456")))
+        BusinessException nowhere = catchThrowableOfType(BusinessException.class,
+                () -> world.service.checkResetCode(MOBILE, "123456"));
+        assertThat(nowhere)
                 .hasMessage("Your password can't be reset here. Please contact your organization administrator.");
+        // Coded like the two above: the client offers the way back to signing in on all three.
+        assertThat(nowhere.getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_RESET_UNAVAILABLE);
     }
 
     @Test

@@ -642,7 +642,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             if (registered.stream().anyMatch(account -> account.getStatus() == AccountStatus.INVITED)) {
                 throw AccountErrorCodes.refusal(AccountErrorCodes.INVITATION_PENDING, INVITATION_PENDING_MESSAGE);
             }
-            throw new BusinessException(
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_RESET_UNAVAILABLE,
                     "Your password can't be reset here. Please contact your organization administrator.");
         }
         return resettable.stream()

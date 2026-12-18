@@ -191,6 +191,26 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         return asSelf(() -> this.verifyCodeForPasswordAsSelf(contact, code));
     }
 
+    @Override
+    public String passwordTicketAfterJoin(Long accountId, Contact proven) {
+        if (accountId == null || proven == null) {
+            return null;
+        }
+        // The join that asks is signed in to nothing yet: the account is read wherever it is.
+        Context context = ContextHolder.cloneContext();
+        context.setSkipPermissionCheck(true);
+        context.setCrossTenant(true);
+        return ContextHolder.callWith(context, () -> {
+            UserAccount account = accountService.getById(accountId).orElse(null);
+            // Only a first password: an account that has one changes it the usual way, with a code.
+            if (account == null || credentialService.hasPassword(accountId)
+                    || !administrators.ownPasswordAllowed(account, false)) {
+                return null;
+            }
+            return this.issue(new Ticket(Step.CHANGE_PASSWORD, proven, accountId, null, null, false, expiry()));
+        });
+    }
+
     // Not @Transactional: the one write is the credential's own, and the sign-outs follow it.
     @Override
     public void changePassword(String ticket, String newPassword) {

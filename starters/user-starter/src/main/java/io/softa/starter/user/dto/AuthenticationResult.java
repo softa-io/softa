@@ -54,8 +54,20 @@ public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenant
      * @param tenantCode the code of the tenant just joined — with the user name, what a password
      *                   sign-in will ask for
      * @param username   the account's user name in that tenant; null when it has none
+     * @param passwordTicket opens {@code /me/password/change} for the account just joined, so the last
+     *                   screen of a join can offer to set a password without asking for a second
+     *                   code; null after a join by password, and for an account that may hold none
      */
-    public record JoinPrefill(String channel, String value, String tenantCode, String username) {
+    public record JoinPrefill(String channel, String value, String tenantCode, String username,
+                              String passwordTicket) {
+
+        public JoinPrefill(String channel, String value, String tenantCode, String username) {
+            this(channel, value, tenantCode, username, null);
+        }
+
+        public JoinPrefill withPasswordTicket(String ticket) {
+            return new JoinPrefill(channel, value, tenantCode, username, ticket);
+        }
     }
 
     public static AuthenticationResult resolved(UserInfo userInfo, Proof proof) {

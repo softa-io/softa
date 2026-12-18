@@ -93,6 +93,13 @@ public final class AccountErrorCodes {
     public static final String SWITCH_UNAVAILABLE = "SWITCH_UNAVAILABLE";
     /** This password does not open the account: the account signs in with verification codes only. */
     public static final String PASSWORD_LOGIN_NOT_ALLOWED = "PASSWORD_LOGIN_NOT_ALLOWED";
+    /**
+     * The mobile or email a reset code proved names no account whose password can be reset here —
+     * frozen out, closed, or with no user name. With {@link #PASSWORD_LOGIN_NOT_ALLOWED} and
+     * {@link #INVITATION_PENDING}, the answers after which the reset has nowhere to go: the client
+     * shows the message with a way back to signing in, where a wrong code leaves the person on the code.
+     */
+    public static final String PASSWORD_RESET_UNAVAILABLE = "PASSWORD_RESET_UNAVAILABLE";
 
     private AccountErrorCodes() {
     }
