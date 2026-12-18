@@ -213,9 +213,9 @@ public class ImportRowPipeline {
     /**
      * Common row processing pipeline shared by importData and validateData:
      * 1. Standard field handlers (type conversion, validation, etc.)
-     * 2. Relation lookup resolution (dotted-path fields -> FK ids)
-     * 3. In-file duplicate suppression (first row with a given unique key wins); when a processor writes the
-     *    rows, blank required columns are settled just before it
+     * 2. Relation lookup resolution (dotted-path fields -> FK ids); when a processor writes the rows, blank
+     *    required columns are settled just before it
+     * 3. In-file duplicate suppression (first row with a given unique key wins)
      * 4. Unique constraint pre-check against the database (for ONLY_CREATE rule)
      * 5. The model's {@link ImportRowProcessor} — or, for a model without one, the custom handler named —
      *    then the references to other rows of the file are settled
@@ -234,6 +234,14 @@ public class ImportRowPipeline {
         for (BaseImportHandler handler : handlers) {
             handler.handleRows(importDataDTO.getRows(), skipException);
         }
+        // When a processor writes the rows, every row creates, so a blank required column fails its row without
+        // asking the database. Settled before the relation lookups, which skip a failed row: several columns of
+        // one relation are looked up as one key, and a key with a part blank would fail the whole import. Before
+        // the duplicate pass too: a row failing anyway must not hold its key against a later, valid row.
+        // Otherwise it is settled below, as it always was, once a row that updates can be told.
+        if (processorWrites) {
+            requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, true);
+        }
         // Resolve relation lookup fields (e.g. deptId.code -> deptId)
         List<RelationLookupResolver.LookupGroup> lookupGroups =
                 relationLookupResolver.detectLookupGroups(importTemplateDTO.getModelName(), importTemplateDTO.getImportFields());
@@ -242,13 +250,6 @@ public class ImportRowPipeline {
                     importTemplateDTO.getModelName(), importTemplateDTO.getCountry(), importDataDTO.getRows(),
                     lookupGroups, skipException);
             importDataDTO.setInFileReferences(inFile == null ? new ArrayList<>() : inFile);
-        }
-        // When a processor writes the rows, every row creates: a blank required column fails its row with no
-        // lookup, so it is settled before the duplicate pass — a row failing anyway must not hold its key
-        // against a later, valid row of the same key. Otherwise it is settled below, as it always was, once
-        // the lookup can tell a row that updates.
-        if (processorWrites) {
-            requiredOnCreateResolver.resolve(importTemplateDTO, importDataDTO.getRows(), skipException, true);
         }
         // Keep only the first of any rows in this file sharing a unique key. Before the database
         // check, so that only sees first occurrences; after the lookup resolution, because a unique

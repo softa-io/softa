@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
@@ -36,7 +37,7 @@ import io.softa.starter.file.enums.ImportRule;
  * silently never run.
  */
 @Component
-public class ImportRowProcessors {
+public class ImportRowProcessors implements SmartInitializingSingleton {
 
     private Map<String, ImportRowProcessor> byModel = Map.of();
 
@@ -72,6 +73,21 @@ public class ImportRowProcessors {
             }
         }
         this.byModel = Map.copyOf(index);
+    }
+
+    /**
+     * Stop the application when a processor names a model it does not have: a misspelt name would bind the
+     * processor to nothing, and the model it was written for would import without it. Asked once every
+     * singleton exists — the metadata is loaded by one of them, not necessarily before this.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        byModel.forEach((modelName, processor) -> {
+            if (!ModelManager.existModel(modelName)) {
+                throw new IllegalStateException("The import row processor " + nameOf(processor)
+                        + " is bound to " + modelName + ", which is not a model of this application.");
+            }
+        });
     }
 
     private static String nameOf(ImportRowProcessor processor) {
@@ -283,19 +299,14 @@ public class ImportRowProcessors {
     }
 
     /**
-     * Mark the columns of the required fields required. A relation stated by several columns — its code and its name,
-     * say — is left as it is: any one of them fills it, and marking each would fail a row that gave only one.
+     * Mark the columns of the required fields required. A relation stated by several columns — its code and its
+     * name, say — is looked up by all of them together, as one composite key, so each of them is required: a key
+     * with a part left blank matches nothing.
      */
     private static void mark(ImportTemplateDTO importTemplateDTO, RequiredColumns columns) {
-        List<ImportFieldDTO> importFields = Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
-                List.<ImportFieldDTO>of());
-        Map<String, Long> columnsByRoot = importFields.stream().map(ImportRowProcessors::rootOf)
-                .filter(Objects::nonNull).collect(Collectors.groupingBy(root -> root, Collectors.counting()));
-        for (ImportFieldDTO column : importFields) {
-            String root = rootOf(column);
-            boolean onlyColumnOfIt = columnsByRoot.getOrDefault(root, 0L) == 1;
-            if ((columns.required().contains(root) && onlyColumnOfIt)
-                    || columns.subRecords().contains(column.getFieldName())) {
+        for (ImportFieldDTO column : Objects.requireNonNullElse(importTemplateDTO.getImportFields(),
+                List.<ImportFieldDTO>of())) {
+            if (columns.required().contains(rootOf(column)) || columns.subRecords().contains(column.getFieldName())) {
                 column.setRequired(true);
             }
         }

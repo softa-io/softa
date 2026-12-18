@@ -327,7 +327,7 @@ class ImportRowProcessorsTest {
     }
 
     @Test
-    void aRequiredRelationStatedBySeveralColumnsAsksForNoneInParticular() {
+    void aRequiredRelationStatedBySeveralColumnsAsksForEachOfThem() {
         MetaField employee = required("employeeId", FieldType.MANY_TO_ONE);
         ImportFieldDTO code = column("employeeId.code");
         ImportFieldDTO name = column("employeeId.name");
@@ -340,8 +340,9 @@ class ImportRowProcessorsTest {
             new ImportRowProcessors(List.of(serving("ClockImport", null, true))).holdToRequiredColumns(dto);
         }
 
-        assertThat(code.getRequired()).isNotEqualTo(Boolean.TRUE);
-        assertThat(name.getRequired()).isNotEqualTo(Boolean.TRUE);
+        // Looked up together as one key, so the key needs every part.
+        assertThat(code.getRequired()).isTrue();
+        assertThat(name.getRequired()).isTrue();
     }
 
     @Test
@@ -361,5 +362,21 @@ class ImportRowProcessorsTest {
 
         assertThat(dateField.getRequired()).isTrue();
         assertThat(remarkField.getRequired()).isNotEqualTo(Boolean.TRUE);
+    }
+
+    @Test
+    void aProcessorBoundToAModelTheApplicationLacksStopsIt_namingBoth() {
+        ImportRowProcessor processor = serving("ClockImprot", null, true);
+        ImportRowProcessors processors = new ImportRowProcessors(List.of(processor));
+
+        try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
+            models.when(() -> ModelManager.existModel("ClockImprot")).thenReturn(false);
+            assertThatThrownBy(processors::afterSingletonsInstantiated)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("ClockImprot").hasMessageContaining(processor.getClass().getName());
+
+            models.when(() -> ModelManager.existModel("ClockImprot")).thenReturn(true);
+            assertThatCode(processors::afterSingletonsInstantiated).doesNotThrowAnyException();
+        }
     }
 }

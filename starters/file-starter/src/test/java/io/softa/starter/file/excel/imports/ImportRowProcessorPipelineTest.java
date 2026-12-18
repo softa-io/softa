@@ -426,6 +426,33 @@ class ImportRowProcessorPipelineTest {
                 .isEqualTo("Written, but the balance went negative");
     }
 
+    @Test
+    void aRowLeavingARequiredCellBlankHasFailedBeforeTheRelationsAreLookedUp() {
+        // One relation stated by two columns is one key: looked up with a part blank, it fails the whole import.
+        List<String> written = new ArrayList<>();
+        Wired wired = wire(writerInto(written));
+        ImportDataDTO data = data("A1", "A2");
+        RequiredOnCreateResolver.record(data.getRows().getFirst(), "Employee Name");
+        RelationLookupResolver lookups = mock(RelationLookupResolver.class);
+        when(lookups.detectLookupGroups(any(), any())).thenReturn(List.of(new RelationLookupResolver.LookupGroup(
+                "employeeId", "Employee", List.of("code", "name"), List.of("employeeId.code", "employeeId.name"),
+                true, false, false, null)));
+        List<Boolean> failedAtLookup = new ArrayList<>();
+        when(lookups.resolveRows(any(), any(), any(), any(), anyBoolean())).thenAnswer(inv -> {
+            List<Map<String, Object>> rows = inv.getArgument(2);
+            rows.forEach(row -> failedAtLookup.add(row.containsKey(FileConstant.FAILED_REASON)));
+            return new ArrayList<>();
+        });
+        ReflectionTestUtils.setField(wired.pipeline, "relationLookupResolver", lookups);
+
+        try (MockedStatic<ModelManager> models = noRequiredFields()) {
+            wired.pipeline.importData(wizard(ImportRule.CREATE_OR_UPDATE, List.of()), data);
+        }
+
+        assertThat(failedAtLookup).containsExactly(true, false);
+        assertThat(written).containsExactly("A2");
+    }
+
     /** Writes every row handed to it unfailed, except those coded REFUSED, which it fails. */
     private static ImportRowProcessor writerInto(List<String> written) {
         return new ImportRowProcessor() {

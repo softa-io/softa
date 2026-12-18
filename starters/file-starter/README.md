@@ -466,7 +466,8 @@ public class LeaveImportProcessor implements ImportRowProcessor {
 ```
 
 - **One per model.** A processor is bound to the model `modelName()` returns, and a model has at most one:
-  two bound to the same model, or one bound to none, stop the application from starting, naming them.
+  two bound to the same model, one bound to none, or one bound to a name that is no model of the
+  application, stop the application from starting, naming them.
 - **Replaces the custom handler.** For a model with a processor, a `customHandler` a template or a wizard
   names is not run, and a WARN says so — the processor does that work, and running both would do it twice.
   A model without a processor runs the handler it is named as before.
@@ -488,7 +489,8 @@ public class LeaveImportProcessor implements ImportRowProcessor {
   judged as one that creates, and held to the model's required fields as the ORM write would have held it:
   a file leaving out a column the model requires is refused as a whole before any row is processed, and
   every such column is checked as required whatever the template or the wizard marks — so a blank cell
-  fails its row whatever the rule, even under `ignoreEmpty`. A required column the person may not write
+  fails its row whatever the rule, even under `ignoreEmpty`. A required relation stated by several columns
+  needs each of them, as they are looked up together as one key. A required column the person may not write
   is refused as such, not as missing; and the downloaded template, or a file exported for re-import, marks
   these columns required as the import will. An auto-numbered field or one with a default
   is not asked of the file, nor is every column of a required one-to-one sub-record; the pipeline fills in
