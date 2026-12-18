@@ -33,6 +33,9 @@ public final class ContextUtils {
      * explicit. The tenant pin is cleared: system scope must not inherit the caller's tenant.
      * On a contextless thread (MQ consumer, cron)
      * {@code cloneContext()} returns a blank context — identical to the old behavior.
+     *
+     * <p>The caller's companies and countries do not travel either (see {@link #dropCallerAccessSets}):
+     * reads of a multi-country model inside the window are not narrowed to the caller's countries.
      */
     public static <T> T inSystemContext(Supplier<T> action) {
         Context ctx = ContextHolder.cloneContext();
@@ -40,6 +43,7 @@ public final class ContextUtils {
         // Identity for audit is userId/name; the tenant-bound profile objects don't travel.
         ctx.setUserInfo(null);
         ctx.setEmpInfo(null);
+        dropCallerAccessSets(ctx);
         ctx.setCrossTenant(true);
         ctx.setSkipPermissionCheck(true);
         return ContextHolder.callWith(ctx, action::get);
@@ -58,6 +62,10 @@ public final class ContextUtils {
      * is set to false <b>explicitly</b> — anything downstream that clones the current context (e.g. a
      * pre-data seeder) must stay tenant-isolated; inheriting {@code crossTenant=true} from a
      * surrounding system context would dissolve isolation.
+     *
+     * <p>The caller's companies and countries do not travel (see {@link #dropCallerAccessSets}):
+     * reads of a multi-country model inside the window are not narrowed to the caller's countries,
+     * so a platform operator backfilling a tenant sees that tenant's rows of every country.
      */
     public static <T> T inTenantContext(Long tenantId, Supplier<T> action) {
         // Clone-then-pin (see inSystemContext): keeps the initiator's identity for audit while the
@@ -66,6 +74,7 @@ public final class ContextUtils {
         ctx.setTenantId(tenantId);
         ctx.setUserInfo(null);
         ctx.setEmpInfo(null);
+        dropCallerAccessSets(ctx);
         ctx.setCrossTenant(false);
         ctx.setSkipPermissionCheck(true);
         return ContextHolder.callWith(ctx, action::get);
@@ -96,5 +105,18 @@ public final class ContextUtils {
             action.run();
             return null;
         });
+    }
+
+    /**
+     * Forget which companies and countries the caller works in. Those sets were worked out from the
+     * caller's roles in the caller's own tenant; once the window moves to another tenant, or across all
+     * of them, they name companies that are not there, and the per-country narrowing would hide every
+     * row of a country the caller does not happen to work in. Null means "unknown", which every reader
+     * treats as "do not narrow" — the same as on the scheduler and MQ threads these windows mostly run on.
+     */
+    private static void dropCallerAccessSets(Context ctx) {
+        ctx.setGrantedCompanyIds(null);
+        ctx.setGrantedCountries(null);
+        ctx.setCompanyCountry(null);
     }
 }
