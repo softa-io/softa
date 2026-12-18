@@ -76,10 +76,10 @@ class UserAccountEmployeeColumnTest {
 
     @Test
     void aWriteOfTheDerivedColumns_isDropped() {
-        Map<String, Object> write = new HashMap<>(Map.of("id", 1L, "preferredName", "Ada", "employeeName", "x", "employeeCode", "y"));
+        Map<String, Object> write = new HashMap<>(Map.of("id", 1L, "nickname", "Ada", "employeeName", "x", "employeeCode", "y"));
 
         ReflectionTestUtils.invokeMethod(UserAccountController.class, "dropDerivedLock", write);
 
-        assertThat(write).containsOnlyKeys("id", "preferredName");
+        assertThat(write).containsOnlyKeys("id", "nickname");
     }
 }

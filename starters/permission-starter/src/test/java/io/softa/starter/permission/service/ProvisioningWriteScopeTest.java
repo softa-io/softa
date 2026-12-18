@@ -36,8 +36,8 @@ import static org.mockito.Mockito.when;
  * (no departmentId / employeeId) that nothing the caller's rules reference.
  *
  * <p>The scenario is the one that broke: a role granted "create employee" and nothing else. The
- * Employee row goes in fine, and then the same call provisions that employee's login — an account,
- * and with an initial password a credentials row. {@code UserCredential} is anchorless, so {@code checkIdsAccess} holds no
+ * Employee row goes in fine, and then the same call provisions that employee's login — an account, a
+ * person, a credentials row. {@code UserProfile} is anchorless, so {@code checkIdsAccess} holds no
  * rule that can name it and has to decide without one.
  *
  * <p>The contract splits by access type, and these tests pin both halves:
@@ -73,7 +73,7 @@ class ProvisioningWriteScopeTest {
         modelManager = Mockito.mockStatic(ModelManager.class);
 
         ScopeApplicabilityResolver applicability = mock(ScopeApplicabilityResolver.class);
-        when(applicability.applicableFor("UserCredential")).thenReturn(ANCHORLESS);
+        when(applicability.applicableFor("UserProfile")).thenReturn(ANCHORLESS);
 
         // The role holds one rule, on Employee — precisely what "create employee and nothing else"
         // means, and what the role wizard produces. Nothing on the user models.
@@ -84,9 +84,9 @@ class ProvisioningWriteScopeTest {
         PermissionSnapshotProvider provider = mock(PermissionSnapshotProvider.class);
         when(provider.get(anyLong(), anyLong())).thenReturn(pi);
 
-        // Employee declares no relation onto UserCredential: the link runs through UserAccount, and
-        // findReferencer only scans models the role actually has a rule on, so that hop is
-        // invisible here. This is the real metadata shape, not a contrived one.
+        // Employee declares no relation onto UserProfile: the link runs Employee -> UserAccount ->
+        // UserProfile, and findReferencer only scans models the role actually has a rule on, so the
+        // second hop is invisible here. This is the real metadata shape, not a contrived one.
         modelManager.when(() -> ModelManager.existModel("Employee")).thenReturn(true);
         modelManager.when(() -> ModelManager.getModelFields("Employee")).thenReturn(List.of());
 
@@ -114,7 +114,7 @@ class ProvisioningWriteScopeTest {
         // No rule can put freshly minted ids in scope, so refusing here would deny every non-admin
         // unconditionally. The endpoint gate is what authorized the write that produced them.
         assertDoesNotThrow(() ->
-                asCaller(() -> service.checkIdsAccess("UserCredential", MINTED_IDS, AccessType.CREATE), false));
+                asCaller(() -> service.checkIdsAccess("UserProfile", MINTED_IDS, AccessType.CREATE), false));
     }
 
     @Test
@@ -139,19 +139,19 @@ class ProvisioningWriteScopeTest {
     @DisplayName("@SkipPermissionCheck's effect: it waives the access types that do fail closed")
     void waivedProvisioningWriteIsAllowed() {
         // skipPermissionCheck=true is exactly what the annotation's aspect sets around
-        // the account provisioning methods (registerInvitedUser, registerNewUser). Asserted on UPDATE rather than
+        // registerInvitedUser / registerNewUser / registerUserProfile. Asserted on UPDATE rather than
         // CREATE: CREATE now passes either way, so it can no longer show the waiver doing anything.
         assertDoesNotThrow(() ->
-                asCaller(() -> service.checkIdsAccess("UserCredential", MINTED_IDS, AccessType.UPDATE), true));
+                asCaller(() -> service.checkIdsAccess("UserProfile", MINTED_IDS, AccessType.UPDATE), true));
     }
 
     private void assertFailsClosed(AccessType accessType) {
         PermissionException e = assertThrows(PermissionException.class, () ->
-                asCaller(() -> service.checkIdsAccess("UserCredential", MINTED_IDS, accessType), false));
+                asCaller(() -> service.checkIdsAccess("UserProfile", MINTED_IDS, accessType), false));
 
         // The message names a model the caller never asked to touch — the symptom that made this
         // hard to place: the request was POST /Employee/createOne.
-        assertTrue(e.getMessage().contains("UserCredential"),
-                "expected the failure to name UserCredential, got: " + e.getMessage());
+        assertTrue(e.getMessage().contains("UserProfile"),
+                "expected the failure to name UserProfile, got: " + e.getMessage());
     }
 }

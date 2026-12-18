@@ -27,16 +27,11 @@ import io.softa.starter.message.sms.enums.SmsProvider;
  * A config sends to no country by itself: which countries it serves, and in which
  * order, is said only by its {@link SmsProviderRegion} rows. It must have at least
  * one: a new config names its countries, and an edit of its routes keeps one.
- *
- * <p>Kept out of export and import ({@code enableImportExport = false}): an export reads an encrypted field
- * decrypted and unmasked, so it would hand back the provider's API key and secret that every API read
- * masks.
  */
 @Data
 @Model(label = "SMS Provider Config", idStrategy = IdStrategy.DISTRIBUTED_LONG,
         activeControl = true,
-        defaultOrder = {"name"},
-        enableImportExport = false)
+        defaultOrder = {"name"})
 @EqualsAndHashCode(callSuper = true)
 public class SmsProviderConfig extends AuditableModel {
 

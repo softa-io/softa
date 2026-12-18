@@ -1,6 +1,7 @@
 package io.softa.framework.web.session;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -124,10 +125,10 @@ public class SessionStore {
      *
      * @return the new session id, which is also the session token handed to the client
      */
-    public String create(Long accountId, Long tenantId, String loginMethod, String provenIdentifier,
+    public String create(Long accountId, Long profileId, Long tenantId,
                          String platform, String appVersion, String deviceModel, String osVersion) {
         String sessionId = UUIDUtils.shortUUID22();
-        SessionRecord session = new SessionRecord(accountId, tenantId, loginMethod, provenIdentifier,
+        SessionRecord session = new SessionRecord(accountId, profileId, tenantId,
                 platform, appVersion, deviceModel, osVersion, LocalDateTime.now());
         cacheService.save(sessionKey(sessionId), session, TTL_SECONDS);
         // Sessions that expired on their own are dropped from the index here, so it holds roughly
@@ -139,25 +140,6 @@ public class SessionStore {
         }
         cacheService.addToSet(accountKey(accountId), sessionId, TTL_SECONDS);
         return sessionId;
-    }
-
-    /**
-     * Record on a live session that a verification code has just proven {@code identifier} to be its
-     * holder's — the step a session that signed in with a password takes before it may switch to another
-     * account. The session keeps its id and the lifetime it had left.
-     *
-     * @return the session as it now stands, or empty when it is no longer live
-     */
-    public Optional<SessionRecord> prove(String sessionId, String identifier) {
-        Optional<SessionRecord> session = this.peek(sessionId);
-        if (session.isEmpty()) {
-            return Optional.empty();
-        }
-        SessionRecord proven = session.get().withProvenIdentifier(identifier);
-        // Written only while the session is still there, in one step. Read, then written back, a
-        // session revoked in between would come back to life — outside its account's index, so that
-        // no later "sign out of this account everywhere" would reach it.
-        return cacheService.replaceIfPresent(sessionKey(sessionId), proven) ? Optional.of(proven) : Optional.empty();
     }
 
     /**
@@ -258,5 +240,20 @@ public class SessionStore {
             }
         }
         return revoked;
+    }
+
+    /**
+     * Remove every session of several accounts — typically all accounts of one person — except
+     * {@code keepSessionId} when given.
+     *
+     * @return how many live sessions were removed
+     */
+    public int revokeAccounts(Collection<Long> accountIds, String keepSessionId, SessionRevokeReason reason) {
+        if (accountIds == null) {
+            return 0;
+        }
+        return accountIds.stream().filter(Objects::nonNull).distinct()
+                .mapToInt(accountId -> this.revokeAccount(accountId, keepSessionId, reason))
+                .sum();
     }
 }

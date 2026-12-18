@@ -62,13 +62,5 @@
   {
     "original": "You may not write {0}, which is part of the key the import matches on.",
     "translation": "你没有权限写入 {0}，而它是导入唯一键的一部分。"
-  },
-  {
-    "original": "{0} cannot be exported.",
-    "translation": "{0} 不允许导出。"
-  },
-  {
-    "original": "{0} cannot be imported.",
-    "translation": "{0} 不允许导入。"
   }
 ]

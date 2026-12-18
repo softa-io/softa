@@ -10,15 +10,21 @@ import io.softa.framework.orm.annotation.Index;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * What names one account, at the database.
+ * The uniqueness contract behind identifier-based login (A3), asserted on the models themselves.
  *
- * <p>Within one tenant a user name, an email and a mobile each name one account: a sign-in by
- * tenant code and user name, or a code sent to a mobile or an email, must land on exactly one row
- * of the tenant. Across tenants nothing is unique — the same person's accounts in two tenants hold
- * the same number, and a second customer's hire must never fail on a first customer's data.
+ * <p>These three indexes are one decision, and reading any of them alone gets it wrong:
+ *
+ * <ul>
+ *   <li>a LOGIN identifier must be unique — two people holding one value cannot be told apart, and
+ *       a code sent there says nothing about which of them is signing in;</li>
+ *   <li>a WORK contact need not be — a shop's phone or a shared floor handset on many accounts is
+ *       ordinary, and forbidding it would stop HR from creating those employees at all;</li>
+ *   <li>so the work email is unique WITHIN a tenant only. Globally unique made a second customer's
+ *       hire fail on a first customer's data, and said an account exists elsewhere while doing it.</li>
+ * </ul>
  *
  * <p>Asserted here because the annotations are the only place the rule exists: dropping one
- * compiles, passes every behavioural test, and only shows up as two people one code signs in.
+ * compiles, passes every behavioural test, and only shows up as two people who cannot log in.
  */
 class IdentifierUniquenessTest {
 
@@ -36,39 +42,44 @@ class IdentifierUniquenessTest {
     }
 
     @Test
-    void theEmailIsUniqueWithinATenant_notGlobally() {
+    void loginIdentifiersAreUnique() {
+        Index email = named(UserIdentity.class, "uk_user_identity_login_email");
+        assertThat(email.unique()).isTrue();
+        assertThat(email.fields()).containsExactly("loginEmail");
+
+        Index mobile = named(UserIdentity.class, "uk_user_identity_login_mobile");
+        assertThat(mobile.unique()).isTrue();
+        assertThat(mobile.fields()).containsExactly("loginMobile");
+    }
+
+    @Test
+    void theWorkEmailIsUniqueWithinATenant_notGlobally() {
         Index email = named(UserAccount.class, "uk_user_account_tenant_email");
         assertThat(email.unique()).isTrue();
         // Order matters: (tenantId, email), so the index also serves a lookup within one tenant.
         assertThat(email.fields()).containsExactly("tenantId", "email");
+
+        // The global one must be GONE, not merely joined by the narrow one — leaving both would
+        // keep refusing exactly the cross-tenant case the narrowing exists to allow.
+        assertThat(indexesOf(UserAccount.class))
+                .noneMatch(index -> index.indexName().equals("uk_user_account_email"));
     }
 
     @Test
-    void theMobileIsUniqueWithinATenant() {
-        Index mobile = named(UserAccount.class, "uk_user_account_tenant_mobile");
-        assertThat(mobile.unique()).isTrue();
-        assertThat(mobile.fields()).containsExactly("tenantId", "mobile");
+    void theWorkMobileCarriesNoUniqueIndexAtAll() {
+        // Deliberate: a shared work number is an ordinary contact. Uniqueness belongs on the login
+        // identifier, which is a different column with a different job.
+        assertThat(indexesOf(UserAccount.class))
+                .filteredOn(Index::unique)
+                .noneMatch(index -> Arrays.asList(index.fields()).contains("mobile"));
     }
 
     @Test
-    void theUserNameIsUniqueWithinATenant() {
-        Index username = named(UserAccount.class, "uk_user_account_tenant_username");
-        assertThat(username.unique()).isTrue();
-        assertThat(username.fields()).containsExactly("tenantId", "username");
-    }
-
-    @Test
-    void nothingAboutAnAccountIsUniqueAcrossTenants() {
-        assertThat(indexesOf(UserAccount.class)).filteredOn(Index::unique)
-                .allMatch(index -> Arrays.asList(index.fields()).contains("tenantId"));
-    }
-
-    @Test
-    void whatAClosedAccountLeftWith_isOutsideEveryUniqueIndex() {
-        // closedEmail / closedMobile: kept for display, and for a re-hire to fall back on. Were they
-        // indexed, the next hire given the mailbox or the number would be refused.
-        assertThat(indexesOf(UserAccount.class)).filteredOn(Index::unique)
-                .noneMatch(index -> Arrays.asList(index.fields()).contains("closedEmail")
-                        || Arrays.asList(index.fields()).contains("closedMobile"));
+    void onePersonHoldsAtMostOneMembershipPerTenant() {
+        // The premise reviveMembership relies on: re-hire reuses the closed row rather than
+        // inserting a second one, and the database is what makes that true.
+        Index membership = named(UserAccount.class, "uk_user_account_tenant_profile");
+        assertThat(membership.unique()).isTrue();
+        assertThat(membership.fields()).containsExactly("tenantId", "profileId");
     }
 }

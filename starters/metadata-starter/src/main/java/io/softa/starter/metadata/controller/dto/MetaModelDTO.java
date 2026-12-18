@@ -26,8 +26,6 @@ public class MetaModelDTO {
     private boolean copyable;
     /** Change-log switch — false ⇒ the model keeps no record history, so hide the Audit Log panel. */
     private boolean enableAuditLog;
-    /** Import / export switch — false ⇒ hide Import, Export and document generation; the file module refuses them. */
-    private boolean enableImportExport;
     /** Read-only projection over a table another model owns — true ⇒ hide create/edit/delete, writes are rejected. */
     private boolean projection;
     private Map<String, MetaFieldDTO> modelFields;

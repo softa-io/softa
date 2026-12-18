@@ -26,6 +26,7 @@ import io.softa.framework.orm.enums.IdStrategy;
         description = "A device registered for APP push notifications, bound to the account signed in on it.")
 @Index(indexName = "uk_app_push_device_token", fields = {"deviceToken"}, unique = true)
 @Index(fields = {"accountId"})
+@Index(fields = {"profileId"})
 @Index(fields = {"sessionKey"})
 public class AppPushDevice extends AuditableModel {
 
@@ -54,6 +55,9 @@ public class AppPushDevice extends AuditableModel {
 
     @Field(length = 32)
     private String locale;
+
+    @Field(label = "Profile ID")
+    private Long profileId;
 
     @Field(label = "Account ID")
     private Long accountId;

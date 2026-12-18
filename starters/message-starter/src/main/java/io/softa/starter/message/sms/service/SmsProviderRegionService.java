@@ -3,7 +3,6 @@ package io.softa.starter.message.sms.service;
 import java.util.List;
 
 import io.softa.framework.orm.service.EntityService;
-import io.softa.starter.message.sms.dto.SmsSupportedRegionDTO;
 import io.softa.starter.message.sms.entity.SmsProviderRegion;
 
 /**
@@ -20,12 +19,4 @@ public interface SmsProviderRegionService extends EntityService<SmsProviderRegio
      * @return ordered enabled rows; empty when no row matches the region
      */
     List<SmsProviderRegion> findEnabledByRegion(String regionCode);
-
-    /**
-     * The countries SMS can be sent to now: every country with an enabled route to an enabled
-     * provider — the same rule the dispatcher routes by. One row per country, ordered by country
-     * code; country and dial code only. Cached (see {@code SmsSupportedRegionCache}), so it is for
-     * screens that want to say so before the person asks for a code, never for deciding a send.
-     */
-    List<SmsSupportedRegionDTO> listSupportedRegions();
 }

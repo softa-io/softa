@@ -121,17 +121,6 @@ public interface CacheService {
     String getAndClear(String key);
 
     /**
-     * Overwrite the value of a key that still exists, keeping the lifetime it has left, in one atomic
-     * step; nothing is written when it is gone. Unlike a read followed by {@link #save}, a key removed
-     * in between is not brought back.
-     *
-     * @param key    cache key
-     * @param object the new value, serialized as {@link #save} does
-     * @return whether the key was there and now holds the new value
-     */
-    boolean replaceIfPresent(String key, Object object);
-
-    /**
      * Clear key list.
      *
      * @param keys key list

@@ -43,7 +43,8 @@ public class PermissionInterceptorProperties {
 
     /** Authenticated-bypass — caller must be logged in, but the endpoint
      *  is exempt from permission lookup. Self-service endpoints every
-     *  authenticated user needs unconditionally: {@code /me/**}, {@code /UserAccount/logout},
+     *  authenticated user needs unconditionally: {@code /me/**},
+     *  {@code /UserProfile/getMyUserInfo}, {@code /UserAccount/logout},
      *  {@code /MetaModel/**} etc. */
     private List<String> authenticatedBypassPatterns = List.of();
 

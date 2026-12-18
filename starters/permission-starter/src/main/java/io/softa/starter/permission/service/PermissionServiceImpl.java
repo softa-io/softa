@@ -2801,9 +2801,6 @@ public class PermissionServiceImpl implements PermissionService {
         return holdsAny(pi, endpointIndex.modelActionPermissions(model, action));
     }
 
-    /** The action segment of an import permission id. */
-    private static final String IMPORT = "import";
-
     @Override
     public boolean hasModelExportGrant(String model) {
         return hasSharedEndpointGrant(model, "export");
@@ -2811,7 +2808,7 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Override
     public boolean hasModelImportGrant(String model) {
-        return hasSharedEndpointGrant(model, IMPORT);
+        return hasSharedEndpointGrant(model, "import");
     }
 
     /**
@@ -2830,12 +2827,6 @@ public class PermissionServiceImpl implements PermissionService {
      * <p>A model no such permission is registered for stays granted: row scope bounds the read. Not for a
      * caller who reads past row scope — a tenant administrator or a consultant — when the model's one
      * table holds every tenant's rows; nothing would bound that read but this answer.
-     *
-     * <p>Nor for an import whose model has a page of its own ({@link EndpointIndex#hasPage}): its page
-     * declares what may be done on it, and an import it does not declare was left out, as the User
-     * Accounts page leaves it out — an import writes through {@code ModelService}, past the rules the
-     * model's own controller holds, and a created row is bounded by no row scope. A model no page
-     * names — a record imported only through a template, an employee's addresses — stays importable.
      */
     private boolean hasSharedEndpointGrant(String model, String action) {
         if (shouldBypass() || model == null) return true;
@@ -2845,9 +2836,6 @@ public class PermissionServiceImpl implements PermissionService {
         if (PermissionInfo.isSuperAdmin(pi)) return true;
         Set<String> candidates = endpointIndex.actionPermissions(model, action);
         if (candidates.isEmpty()) {
-            if (IMPORT.equals(action) && endpointIndex.hasPage(model)) {
-                return false;
-            }
             return !PermissionInfo.hasFullDataAccess(pi) || !sharedByEveryTenant(model);
         }
         return holdsAny(pi, candidates);

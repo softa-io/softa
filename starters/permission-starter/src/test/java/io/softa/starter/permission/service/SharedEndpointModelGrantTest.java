@@ -52,9 +52,6 @@ class SharedEndpointModelGrantTest {
     private static final String EMPLOYEE_IMPORT = "permission.employee.import";
     /** The tenant's own, and no page: written and exported as part of its employee. */
     private static final String ADDRESS = "EmployeeAddress";
-    /** The tenant's own, with a page that registers its export and leaves the import out. */
-    private static final String ACCOUNT = "UserAccount";
-    private static final String ACCOUNT_EXPORT = "permission.users.user-account.export";
 
     private SystemConfig previousConfig;
     private MockedStatic<ModelManager> models;
@@ -74,7 +71,6 @@ class SharedEndpointModelGrantTest {
         model(LEDGER, false);
         model(EMPLOYEE, true);
         model(ADDRESS, true);
-        model(ACCOUNT, true);
 
         EndpointIndex index = mock(EndpointIndex.class);
         when(index.actionPermissions(anyString(), anyString())).thenReturn(Set.of());
@@ -82,10 +78,6 @@ class SharedEndpointModelGrantTest {
         when(index.actionPermissions(QUOTA, "import")).thenReturn(Set.of(QUOTA_IMPORT));
         when(index.actionPermissions(EMPLOYEE, "export")).thenReturn(Set.of(EMPLOYEE_EXPORT));
         when(index.actionPermissions(EMPLOYEE, "import")).thenReturn(Set.of(EMPLOYEE_IMPORT));
-        when(index.actionPermissions(ACCOUNT, "export")).thenReturn(Set.of(ACCOUNT_EXPORT));
-        when(index.hasPage(QUOTA)).thenReturn(true);
-        when(index.hasPage(EMPLOYEE)).thenReturn(true);
-        when(index.hasPage(ACCOUNT)).thenReturn(true);
 
         pi = new PermissionInfo();
         PermissionSnapshotProvider provider = mock(PermissionSnapshotProvider.class);
@@ -133,23 +125,6 @@ class SharedEndpointModelGrantTest {
             assertThat(mayExport(ADDRESS)).as("%s", principal).isTrue();
             assertThat(mayImport(ADDRESS)).as("%s", principal).isTrue();
         }
-    }
-
-    @Test
-    @DisplayName("a model whose page leaves the import out is imported by nobody but the platform admin")
-    void aPageWithoutImportRefusesTheImport() {
-        // An import writes past the rules the model's own controller holds, and row scope bounds no
-        // created row: the page leaving the import out is the answer, whoever imports something else.
-        for (BuiltinRole principal : new BuiltinRole[] {null, BuiltinRole.TENANT_ADMIN, BuiltinRole.CONSULTANT}) {
-            as(principal, EMPLOYEE_IMPORT, ACCOUNT_EXPORT);
-
-            assertThat(mayImport(ACCOUNT)).as("%s importing accounts", principal).isFalse();
-            assertThat(mayExport(ACCOUNT)).as("%s exporting accounts", principal).isTrue();
-            assertThat(mayImport(ADDRESS)).as("%s importing a model no page names", principal).isTrue();
-        }
-
-        as(BuiltinRole.SUPER_ADMIN);
-        assertThat(mayImport(ACCOUNT)).isTrue();
     }
 
     @Test

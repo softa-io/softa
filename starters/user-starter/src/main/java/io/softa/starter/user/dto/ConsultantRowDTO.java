@@ -6,26 +6,31 @@ import lombok.Data;
 /**
  * One row of the Consultant Profiles list.
  *
- * <p>The consultant's own columns plus one that is computed: Authorized Tenants is only the grants
- * covering today, resolved to names.
+ * <p>A DTO rather than generic model columns because two of the five are out of reach of either:
+ * the login identifiers live on {@code UserIdentity}, a satellite whose FK points AT the profile, so
+ * no forward cascade path leads to them; and Authorized Tenants is computed — only the grants
+ * covering today, resolved to names. Serving the row assembled is also what keeps the identifiers
+ * where they belong: they sit apart from the browsable person record on purpose, and a cascade that
+ * dragged them onto every directory read would undo that separation.
  */
 @Data
 public class ConsultantRowDTO {
 
-    /** The consultant profile — what every other call about this consultant is keyed on. */
-    private Long id;
+    /** The person — what every other call about this consultant is keyed on. */
+    private Long profileId;
 
-    private String fullName;
+    /** PRD's "Username" column. The person's own display name; no separate consultant name exists. */
+    private String username;
 
     private String email;
 
     private String mobile;
 
-    /** Enabled / Disabled. Disabled stops every tenant at once without touching the grants. */
+    /** Enabled / Disabled. Disabled stops every company at once without touching the grants. */
     private Boolean active;
 
     /**
-     * Tenants whose authorization covers today, for the row's badges.
+     * Companies whose authorization covers today, for the row's badges.
      *
      * <p>Only the live ones, matching what the consultant's own tenant switcher will offer — a list
      * that showed lapsed grants here would disagree with the screen the consultant sees. The
@@ -34,7 +39,7 @@ public class ConsultantRowDTO {
      */
     private List<Tenant> authorizedTenants;
 
-    /** A tenant badge: the name if the directory can supply one, always the id behind it. */
+    /** A company badge: the name if the directory can supply one, always the id behind it. */
     @Data
     public static class Tenant {
         private Long tenantId;

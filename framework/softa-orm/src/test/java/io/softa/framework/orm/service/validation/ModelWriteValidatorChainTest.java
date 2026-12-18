@@ -2,7 +2,6 @@ package io.softa.framework.orm.service.validation;
 
 import java.io.Serializable;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -168,59 +167,6 @@ class ModelWriteValidatorChainTest {
                 .doesNotThrowAnyException();
         assertThatThrownBy(() -> chain.validateUpdate("Company", List.of(Map.of("id", 7L, "sliceId", 72L, "country", "SG")), originals))
                 .isInstanceOf(WriteValidationException.class).hasMessageContaining("postalCode");
-    }
-
-    /** Keeps {@code code} in upper case, the way a model stores a code typed in any case. */
-    @Order(100)
-    static class CodeInUpperCase implements ModelWriteValidator {
-        @Override public boolean supports(String modelName) { return "Company".equals(modelName); }
-        @Override public void validateCreate(WriteContext ctx) { upper(ctx); }
-        @Override public void validateUpdate(WriteContext ctx) { upper(ctx); }
-        private void upper(WriteContext ctx) {
-            if (ctx.patch().get("code") instanceof String code) {
-                ctx.canonicalize("code", code.toUpperCase());
-            }
-        }
-    }
-
-    /** Records the code it reads, to show a later validator reads the stored form. */
-    @Order(120)
-    static class CodeReader implements ModelWriteValidator {
-        @Override public boolean supports(String modelName) { return "Company".equals(modelName); }
-        @Override public void validateCreate(WriteContext ctx) { CALLS.add("read " + ctx.row().get("code")); }
-        @Override public void validateUpdate(WriteContext ctx) { CALLS.add("read " + ctx.row().get("code")); }
-    }
-
-    @Test
-    void aCanonicalizedValueIsWhatTheCreateWrites() {
-        CALLS.clear();
-        ModelWriteValidatorChain chain = chain(new CodeInUpperCase(), new CodeReader());
-        Map<String, Object> row = new HashMap<>(Map.of("code", "acme", "name", "Acme"));
-        chain.validateCreate("Company", List.of(row));
-        assertThat(row).containsEntry("code", "ACME").containsEntry("name", "Acme");
-        assertThat(CALLS).containsExactly("read ACME");
-    }
-
-    @Test
-    void aCanonicalizedValueIsWhatTheUpdateWrites_andTheStoredRowIsLeftAlone() {
-        CALLS.clear();
-        ModelWriteValidatorChain chain = chain(new CodeInUpperCase(), new CodeReader());
-        Map<String, Object> stored = Map.of("id", 7L, "code", "OLD", "name", "Acme");
-        Map<String, Object> patch = new HashMap<>(Map.of("id", 7L, "code", "new-co"));
-        chain.validateUpdate("Company", List.of(patch), Map.of(7L, stored));
-        assertThat(patch).containsEntry("code", "NEW-CO").doesNotContainKey("name");
-        assertThat(stored).containsEntry("code", "OLD");
-        assertThat(CALLS).containsExactly("read NEW-CO");
-    }
-
-    @Test
-    void canonicalizingAFieldTheRequestDidNotSendAddsNothing() {
-        Map<String, Object> merged = new HashMap<>(Map.of("id", 7L, "code", "acme", "name", "Renamed"));
-        Map<String, Object> patch = new HashMap<>(Map.of("id", 7L, "name", "Renamed"));
-        WriteContext ctx = WriteContext.of("Company", AccessType.UPDATE, merged, patch, Map.of("id", 7L, "code", "acme"));
-        ctx.canonicalize("code", "ACME");
-        assertThat(patch).doesNotContainKey("code");
-        assertThat(merged).containsEntry("code", "acme");
     }
 
     @Test

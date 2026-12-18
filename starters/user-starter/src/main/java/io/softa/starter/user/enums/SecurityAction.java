@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
-import io.softa.framework.base.annotation.OptionItem;
 import io.softa.framework.base.annotation.OptionSet;
 
 /**
@@ -15,11 +14,6 @@ import io.softa.framework.base.annotation.OptionSet;
 @OptionSet
 public enum SecurityAction {
     ENTERPRISE_EMAIL_CHANGED("EnterpriseEmailChanged"),
-    /**
-     * HR's Update Login Contacts. Called Reset User before 4.0.0, and the code keeps that name:
-     * rows written under it are already in the log.
-     */
-    @OptionItem(label = "Update Login Contacts")
     RESET_USER("ResetUser"),
     UNBIND_AND_REINVITE("UnbindAndReinvite"),
     FROZEN("Frozen"),
@@ -27,12 +21,13 @@ public enum SecurityAction {
     /** Any other account status change: deactivated on the leaving date, reopened for re-hire. */
     STATUS_CHANGED("StatusChanged"),
     LOGIN_MOBILE_CHANGED("LoginMobileChanged"),
-    /** The account's holder changed its email themselves. */
-    LOGIN_EMAIL_CHANGED("LoginEmailChanged"),
     PASSWORD_CHANGED("PasswordChanged"),
     PASSWORD_RESET("PasswordReset"),
-    /** An administrator copied a link that sets the account's password (Reset Password). */
-    PASSWORD_RESET_LINK_ISSUED("PasswordResetLinkIssued"),
+    JOIN_BLOCKED("JoinBlocked"),
+    /** A dormant person's login mobile was taken back so someone else could use the number. */
+    DORMANT_MOBILE_RELEASED("DormantMobileReleased"),
+    /** A company-issued work mobile was taken off the person's login when the account closed. */
+    WORK_MOBILE_RELEASED("WorkMobileReleased"),
     ;
 
     @JsonValue

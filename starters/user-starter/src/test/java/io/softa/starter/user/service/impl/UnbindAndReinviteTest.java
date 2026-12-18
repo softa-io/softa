@@ -22,6 +22,7 @@ import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.starter.user.enums.SecurityAction;
 import io.softa.starter.user.service.UserSessionService;
 import io.softa.starter.user.service.UserAccountService;
+import io.softa.starter.user.service.UserIdentityService;
 
 import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,7 +33,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -40,15 +40,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Unbind & Re-invite — the remedy when the WRONG person joined an account.
+ * Unbind & Re-invite — the remedy when a membership was bound to the WRONG person.
  *
  * <p>Three of these are security properties rather than behaviour:
  *
  * <ul>
- *   <li>the account's password and sessions go, and its mobile and email become the record's, or
- *       the wrong person keeps a working route into the account;</li>
+ *   <li>the OLD person's login identifiers are released, or the wrong person keeps a working route
+ *       into an address this company is about to hand to someone else;</li>
  *   <li>the detach is written with the overload that KEEPS nulls — the default one drops them, so
- *       the account would stay attached and the call would report success;</li>
+ *       the membership would stay attached and the call would report success;</li>
  *   <li>outstanding tokens are revoked, so the link the wrong person holds stops working.</li>
  * </ul>
  *
@@ -58,12 +58,15 @@ import static org.mockito.Mockito.when;
 class UnbindAndReinviteTest {
 
     private static final Long ACCOUNT = 100L;
+    private static final Long PROFILE = 7L;
     private static final Long OPERATOR = 1L;
 
     private final UserAccountService accountService = mock(UserAccountService.class);
+    private final UserIdentityService identityService = mock(UserIdentityService.class);
     private final MessageService messageService = mock(MessageService.class);
     private final UserInvitationServiceImpl invitationService = spy(new UserInvitationServiceImpl(
-            accountService, messageService, null, mock(JoinProofGuard.class), siteAt("http://localhost:3000")));
+            accountService, identityService, messageService, null, mock(JoinProofGuard.class),
+            mock(VerificationCodeGuard.class), siteAt("http://localhost:3000")));
     private final io.softa.starter.user.service.UserSecurityLogService invitationSecurityLog =
             InvitationServiceTestSupport.quiet(invitationService);
 
@@ -71,6 +74,7 @@ class UnbindAndReinviteTest {
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
         account.setTenantId(1L);
+        account.setProfileId(PROFILE);
         account.setStatus(status);
         account.setEmail("wrong@acme.com");
         account.setActivationTime(LocalDateTime.now());
@@ -100,23 +104,6 @@ class UnbindAndReinviteTest {
     }
 
     @Test
-    void anAdministratorsAccount_isUnboundOnlyByAnAdministrator_andARefusalChangesNothing() {
-        UserAccount account = given(AccountStatus.ACTIVE);
-        AdministratorAccounts administrators =
-                (AdministratorAccounts) ReflectionTestUtils.getField(invitationService, "administrators");
-        doThrow(new BusinessException(
-                "Only a tenant administrator can unbind and re-invite a tenant administrator's account."))
-                .when(administrators).requireAdministratorFor(account, "unbind and re-invite");
-
-        assertThatThrownBy(() -> invitationService.unbindAndReinvite(ACCOUNT, "Wrong person joined", OPERATOR))
-                .hasMessageContaining("Only a tenant administrator");
-
-        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-        verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
-        verify(invitationService, never()).createOne(any(UserInvitation.class));
-    }
-
-    @Test
     void unchangedContacts_areRefused_beforeAnyoneIsSignedOutOrDetached() {
         // Re-inviting to what the last invitation went to reaches the same wrong person again.
         UserAccount account = given(AccountStatus.ACTIVE);
@@ -134,6 +121,7 @@ class UnbindAndReinviteTest {
                 .isEqualTo(AccountErrorCodes.INVITATION_UNCHANGED);
         verify(sessions, never()).revokeAccount(any(), any());
         verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
+        assertThat(account.getProfileId()).isEqualTo(PROFILE);
     }
 
     @Test
@@ -164,7 +152,7 @@ class UnbindAndReinviteTest {
     }
 
     @Test
-    void theWrongPersonIsSignedOutOfThisCompany_andTheirPasswordGoesWithThem() {
+    void theWrongPersonIsSignedOutOfThisCompany_andKeepsTheirOwnLogin() {
         given(AccountStatus.ACTIVE);
         UserSessionService sessions = mock(UserSessionService.class);
         ReflectionTestUtils.setField(invitationService, "sessionService", sessions);
@@ -172,40 +160,18 @@ class UnbindAndReinviteTest {
         invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR);
 
         verify(sessions).revokeAccount(ACCOUNT, SessionRevokeReason.UNBOUND);
-        // The password was the previous holder's: whoever joins next starts without it.
-        verify(credentials()).clearPassword(ACCOUNT);
-        verify(invitationSecurityLog).entry(eq(SecurityAction.UNBIND_AND_REINVITE), any(), any());
+        verify(identityService, never()).updateOne(any());
+        verify(invitationSecurityLog).entry(eq(SecurityAction.UNBIND_AND_REINVITE), any(), any(), eq(PROFILE));
     }
 
     @Test
-    void itSaysWhetherTheInvitationCouldBeSent() {
-        given(AccountStatus.ACTIVE);
-
-        assertThat(invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR)).isTrue();
-    }
-
-    @Test
-    void whenNothingCanCarryTheInvitation_theAccountIsStillUnbound_andTheCallerIsTold() {
-        // No email on the record, and a mobile in a country no text reaches: the wrong person is out
-        // either way, and the link is there to copy.
-        UserAccount account = given(AccountStatus.ACTIVE);
-        when(accountService.archiveWorkContacts(ACCOUNT)).thenReturn(new WorkContacts(null, null));
-        doThrow(new BusinessException("No SMS provider configured for region CN"))
-                .when(messageService).requireSmsRoute(any());
-
-        assertThat(invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR)).isFalse();
-
-        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
-        verify(invitationService).createOne(any(UserInvitation.class));
-    }
-
-    @Test
-    void theAccountIsHandedBack_writtenWithTheOverloadThatKeepsNulls() {
+    void theMembershipIsDetached_writtenWithTheOverloadThatKeepsNulls() {
         // The trap: updateOne(entity) drops null keys, so the detach would silently not happen.
         UserAccount account = given(AccountStatus.ACTIVE);
 
         invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR);
 
+        assertThat(account.getProfileId()).isNull();
         assertThat(account.getActivationTime()).isNull();
         assertThat(account.getEmail()).isEqualTo("right@acme.com");
         // Invited at the personal mobile on the record — the login mobile of whoever joins.
@@ -213,19 +179,6 @@ class UnbindAndReinviteTest {
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
         verify(accountService).updateOne(account, false);
         verify(accountService, never()).updateOne(any(UserAccount.class));
-    }
-
-    @Test
-    void aRecordWithAWorkEmailAndNoPersonalMobile_isReinvitedAtTheEmail() {
-        // A personal mobile is not required on a record; the email alone is somewhere to invite to.
-        UserAccount account = given(AccountStatus.ACTIVE);
-        when(accountService.archivePersonalMobile(ACCOUNT)).thenReturn(null);
-
-        invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR);
-
-        assertThat(account.getEmail()).isEqualTo("right@acme.com");
-        assertThat(account.getMobile()).isNull();
-        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
     }
 
     @Test
@@ -259,7 +212,7 @@ class UnbindAndReinviteTest {
 
         assertThat(outstanding.getStatus()).isEqualTo(InvitationStatus.REVOKED);
         assertThat(issued[0].getPurpose()).isEqualTo(InvitationPurpose.REINVITE);
-        // The reason rides on the invitation, where a later review of the account will see it.
+        // The reason rides on the invitation, where a later review of the membership will see it.
         assertThat(issued[0].getReason()).isEqualTo("Wrong hire");
         assertThat(issued[0].getEmail()).isEqualTo("right@acme.com");
     }
@@ -283,7 +236,7 @@ class UnbindAndReinviteTest {
     @Test
     void pendingAndDeactivated_areOutOfScope_perTheStatusMatrix() {
         // Pending: nobody accepted, so there is nothing to unbind — fix the contact and Send.
-        // Deactivated: the account is closed; bringing it back is a re-hire.
+        // Deactivated: the membership is closed; bringing it back is reviveMembership.
         for (AccountStatus status : List.of(AccountStatus.PENDING, AccountStatus.DEACTIVATED)) {
             given(status);
             assertThatThrownBy(() -> invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR))
@@ -298,7 +251,7 @@ class UnbindAndReinviteTest {
         UserAccount other = new UserAccount();
         other.setId(999L);
         // Scoped to THIS company — see ResetWorkContactsTest for why the global form had to go.
-        // The record now names the address, and another account here already holds it.
+        // The record now names the address, and another membership here already holds it.
         when(accountService.archiveWorkContacts(ACCOUNT))
                 .thenReturn(new WorkContacts("taken@acme.com", null));
         when(accountService.findContactHolderInTenant("taken@acme.com", ACCOUNT))
@@ -308,7 +261,7 @@ class UnbindAndReinviteTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("This work email is already used by another user.");
 
-        // Refused BEFORE the unbind: otherwise the account is detached and the call still fails.
+        // Refused BEFORE the unbind: otherwise the membership is detached and the call still fails.
     }
 
     @Test
@@ -317,16 +270,10 @@ class UnbindAndReinviteTest {
         // from the record now, so the message points at the record.
         given(AccountStatus.ACTIVE);
         when(accountService.archivePersonalMobile(ACCOUNT)).thenReturn(null);
-        when(accountService.archiveWorkContacts(ACCOUNT)).thenReturn(new WorkContacts(null, null));
 
         assertThatThrownBy(() ->
                 invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("personal mobile or Work Email");
-    }
-
-    private io.softa.starter.user.service.UserCredentialService credentials() {
-        return (io.softa.starter.user.service.UserCredentialService)
-                ReflectionTestUtils.getField(invitationService, "credentialService");
+                .hasMessageContaining("before re-inviting");
     }
 }

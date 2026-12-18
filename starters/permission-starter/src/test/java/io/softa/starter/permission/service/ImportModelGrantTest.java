@@ -63,8 +63,8 @@ class ImportModelGrantTest {
     }
 
     @Test
-    @DisplayName("a model no page names, its import registered nowhere, stays importable")
-    void aModelWithoutAPageIsGranted() {
+    @DisplayName("a model with no import permission registered stays importable")
+    void anUnregisteredModelIsGranted() {
         pi.setPermissions(Set.of(DEPARTMENT_IMPORT));
 
         assertThat(mayImport("Position")).isTrue();

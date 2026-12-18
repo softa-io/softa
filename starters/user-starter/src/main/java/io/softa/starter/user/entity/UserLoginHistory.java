@@ -46,6 +46,9 @@ public class UserLoginHistory extends AuditableModel {
             + "a failed sign-in")
     private Long userId;
 
+    @Field(label = "Profile ID", description = "The person, when known")
+    private Long profileId;
+
     @Field
     private LoginEvent event;
 

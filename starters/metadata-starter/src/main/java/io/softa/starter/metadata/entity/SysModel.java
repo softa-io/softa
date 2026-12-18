@@ -117,12 +117,6 @@ public class SysModel extends AuditableModel {
     @Field(label = "Enable Audit Log", defaultValue = "true")
     private Boolean enableAuditLog = Boolean.TRUE;
 
-    // Mirrors @Model.enableImportExport: false ⇒ the file module refuses to export, import or
-    // generate a document from the model's rows. Initialized true (column DEFAULT 1) like
-    // enableAuditLog, and a NULL row reads as enabled the same way.
-    @Field(label = "Enable Import Export", defaultValue = "true")
-    private Boolean enableImportExport = Boolean.TRUE;
-
     /**
      * Read-only projection over a table this model does not own — another model's table, or
      * one created externally (e.g. by a BI pipeline). The scanner generates no DDL for it and

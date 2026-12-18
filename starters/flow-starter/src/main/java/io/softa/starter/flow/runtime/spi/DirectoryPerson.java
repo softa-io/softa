@@ -13,7 +13,7 @@ public record DirectoryPerson(
         @Schema(description = "Login account id: what an approver, a CC recipient or a delegate is stored as")
         Long id,
 
-        @Schema(description = "Full name; for an account without an employee record, its preferredName or username")
+        @Schema(description = "Full name; for an account without an employee record, its nickname or username")
         String name,
 
         @Schema(description = "Employee code")

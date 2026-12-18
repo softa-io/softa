@@ -123,7 +123,6 @@ rows by business key. Per-tenant metadata customization is **not supported**.
     versionLock = false,
     copyable = true,                            // default true; false = copy APIs reject + UI hides Duplicate (runtime/log models)
     enableAuditLog = true,                      // default true; false = writes build no change log (derived/report models): no Audit Log history, no change-triggered flows
-    enableImportExport = true,                  // default true; false = export / import / document generation refuse the model, platform admin included (password hashes)
     projection = false                          // default false; true = read-only model over a table it does NOT own: no DDL ever, writes rejected, @Index rejected
 )
 @Index(fields = {"status", "createdTime"})            // @Repeatable; index names are GLOBALLY unique (≤60 chars, boot-enforced)
@@ -221,10 +220,7 @@ public enum CustomerTier {
   `@Order`, run by `ModelWriteValidatorChain` at the three write roots of
   `ModelServiceImpl` (`createList` / `updateList` / `deleteByIds`) before any
   database work; `ctx.reject(field, message)` accumulates into one
-  `WriteValidationException` (400), `ctx.fail` aborts, and
-  `ctx.canonicalize(field, value)` puts a value the request sent in the one
-  form it is stored in (`TenantInfo.code` in upper case) — the only change a
-  validator makes to a row. The `sys_field` column
+  `WriteValidationException` (400), `ctx.fail` aborts. The `sys_field` column
   self-applies under a non-empty `scanner-scope`; an empty-scope environment and
   `design_field` need the column added the way that deployment adds catalog
   columns.

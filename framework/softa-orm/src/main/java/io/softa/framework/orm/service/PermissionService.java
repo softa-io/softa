@@ -399,15 +399,12 @@ public interface PermissionService {
      * have authorized this one. The import service asks here, naming the model, before it reads a row.
      * Answered as {@link #hasModelExportGrant} is: from the caller's permissions for everyone but the
      * platform administrator, an unregistered model granted unless the caller reads past row scope and
-     * the model is not multiTenant — and unless the model has a page of its own whose permissions leave
-     * the import out: an import writes through {@code ModelService}, past the rules the model's own
-     * controller holds, and that page left it out on purpose.
+     * the model is not multiTenant.
      *
      * <p>Default: granted.
      *
      * @param model the model being imported
-     * @return true when the caller may import it, or when no permission and no page covers it and the write
-     *         stays bounded
+     * @return true when the caller may import it, or when no permission covers it and the write stays bounded
      */
     default boolean hasModelImportGrant(String model) {
         return true;

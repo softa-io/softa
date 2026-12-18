@@ -43,7 +43,7 @@ class MeControllerHiddenFieldsTest {
         ObjectProvider<PermissionService> permission = mock(ObjectProvider.class);
         when(permission.getIfAvailable()).thenReturn(permissionService);
         MeController controller = new MeController(cache, mock(UiContextBuilder.class), entitlement, permission,
-                mock(MyCredentialService.class), mock(io.softa.starter.user.service.AccountInfoService.class));
+                mock(MyCredentialService.class));
         Context ctx = new Context();
         ctx.setTenantId(1L);
         ctx.setUserId(2L);

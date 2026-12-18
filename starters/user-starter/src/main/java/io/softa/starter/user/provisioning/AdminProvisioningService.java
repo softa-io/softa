@@ -1,6 +1,7 @@
 package io.softa.starter.user.provisioning;
 
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.TenantInfoService;
@@ -90,15 +91,17 @@ public class AdminProvisioningService {
         // The inviter is the current (Ops) user — captured before switching into the tenant context.
         Long inviter = ContextHolder.getContext() == null ? null : ContextHolder.getContext().getUserId();
 
-        // No cross-tenant check: the same address on an account of another tenant is another
-        // account. registerInvitedUser refuses a duplicate WITHIN this tenant.
+        // No cross-tenant email check here any more. It used to run BEFORE pinning into the target
+        // tenant precisely so it would see other tenants — which is the rule that made a person who
+        // already works somewhere unable to be this tenant's admin, the one case where "the same
+        // address in a second company" is the intended outcome rather than a collision.
+        // registerInvitedUser now owns both halves: it leaves such an account unbound for /join to
+        // bind instead of minting a rival person, and still refuses a duplicate WITHIN this tenant.
 
         return inTenantContext(request.getTenantId(), () -> {
-            // An account with no user name and no password: the tenant's first administrator signs in
-            // with a verification code, and may set a password once the application gives the account
-            // a user name. No display name captured at admin-provisioning time → null falls back to
-            // the email.
-            Long userId = accountService.registerInvitedUser(null, request.getEmail(), request.getMobile(), null).getId();
+            // INVITED account (no password) — the admin sets their own password via the invitation.
+            // No display name captured at admin-provisioning time → null falls back to the email.
+            UserInfo user = accountService.registerInvitedUser(request.getEmail(), request.getMobile(), null);
 
             // Belt and braces behind the READY gate above, which already implies this: READY means every
             // expected seeder is done, and TENANT_ADMIN is seeded by pre-data. Kept because the implication
@@ -112,24 +115,24 @@ public class AdminProvisioningService {
 
             UserRoleRel grant = new UserRoleRel();
             // tenant_id auto-stamped by the framework (UserRoleRel is multiTenant, inside inTenantContext).
-            grant.setUserId(userId);
+            grant.setUserId(user.getUserId());
             grant.setRoleId(adminRole.getId());
             grant.setSource(UserRoleSource.MANUAL);
             userRoleRelService.createOne(grant);
 
-            // Email the invitation. A tenant is not refused its first admin because no
+            // Email the set-password invitation. A tenant is not refused its first admin because no
             // mail can go out yet: the invitation is kept and can be sent again once one can.
-            invitationService.inviteWithoutDeliveryCheck(userId, inviter);
+            invitationService.inviteWithoutDeliveryCheck(user.getUserId(), inviter);
 
             // Announce the new admin so business modules can attach their own record (e.g. corehr builds an
             // Employee bound to this account). Fired in-tx; the AFTER_COMMIT MQ bridge means a rolled-back
             // creation never publishes. user-starter carries no dependency on those modules (⊥).
             eventPublisher.publishEvent(new AdminProvisionedEvent(
-                    request.getTenantId(), userId, request.getEmail(), request.getMobile()));
+                    request.getTenantId(), user.getUserId(), request.getEmail(), request.getMobile()));
 
             log.info("Invited tenant-admin userId={} email={} for tenant {}",
-                    userId, request.getEmail(), request.getTenantId());
-            return new CreateAdminResult(userId, request.getEmail());
+                    user.getUserId(), request.getEmail(), request.getTenantId());
+            return new CreateAdminResult(user.getUserId(), request.getEmail());
         });
     }
 }

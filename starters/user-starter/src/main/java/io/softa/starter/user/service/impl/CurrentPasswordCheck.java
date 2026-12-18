@@ -1,16 +1,13 @@
 package io.softa.starter.user.service.impl;
 
-import org.apache.commons.lang3.StringUtils;
-
 import io.softa.starter.user.constant.AccountErrorCodes;
-import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserCredential;
+import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.enums.LoginEvent;
-import io.softa.starter.user.service.UserCredentialService;
+import io.softa.starter.user.service.UserIdentityService;
 
 /**
- * The current password asked for by a signed-in account's holder — to change it, or to prove it is
- * them before a sensitive change — checked on the same terms as signing in.
+ * The current password asked for by a signed-in person — to change it, or to prove it is them
+ * before a sensitive change — checked on the same terms as signing in.
  *
  * <p>Same lock, same counter: refused while the password is locked, a wrong one counts toward the
  * lock, a right one clears the count. A check of its own would be a second door onto the same
@@ -23,30 +20,26 @@ final class CurrentPasswordCheck {
     }
 
     /**
+     * <p>A lock it brings on is the person's, not this company's: the password is shared by every company they
+     * work in, and signing in is refused at all of them. So it is recorded as a lock at the sign-in screen is, to
+     * each of those companies, not only to the one the session is in.
+     *
      * @param refusal what a wrong password is told; the attempts-left warning is appended to it
      */
-    static void require(UserCredentialService credentialService, LoginHistoryRecorder history,
-                        UserAccount account, String password, String refusal) {
-        UserCredential credential = credentialService.findByAccount(account.getId())
-                .filter(held -> StringUtils.isNotBlank(held.getPassword())).orElse(null);
-        if (credential == null) {
-            // Nothing to count against, and nothing a guess could learn: the account's own holder is asking.
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_INCORRECT, refusal);
-        }
+    static void require(UserIdentityService identityService, LoginHistoryRecorder history,
+                        UserIdentity identity, String password, String refusal) {
         // Lock checked BEFORE the password, so "locked" versus "incorrect" cannot confirm a guess.
-        if (credentialService.isPasswordLocked(credential)) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
-                    LoginServiceImpl.lockedWhileSignedInMessage());
+        if (identityService.isPasswordLocked(identity)) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, LoginServiceImpl.lockedMessage());
         }
-        if (!credentialService.matchesPassword(credential, password)) {
-            long failures = credentialService.recordPasswordFailure(credential);
-            if (failures >= UserCredentialService.FAILURES_BEFORE_LOCK) {
-                history.record(LoginEvent.LOCKED, account.getId(), account.getTenantId(), null, null, null);
-                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
-                        LoginServiceImpl.lockedWhileSignedInMessage());
+        if (!identityService.matchesPassword(identity, password)) {
+            long failures = identityService.recordPasswordFailure(identity);
+            if (failures >= UserIdentityService.FAILURES_BEFORE_LOCK) {
+                history.record(LoginEvent.LOCKED, identity.getProfileId(), null, null, null, null, null);
+                throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, LoginServiceImpl.lockedMessage());
             }
             throw LoginServiceImpl.wrongPassword(refusal, failures);
         }
-        credentialService.clearPasswordFailures(account.getId());
+        identityService.clearPasswordFailures(identity.getId());
     }
 }

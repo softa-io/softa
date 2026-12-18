@@ -47,7 +47,7 @@ public enum BuiltinRole {
      * Platform implementation staff authorized into a customer for a bounded period.
      *
      * <p>Unlike the two above, <b>no role row ever carries this code</b>: it is derived from the
-     * account while a permission snapshot or a UI context is built. A stored grant could not
+     * membership while a permission snapshot or a UI context is built. A stored grant could not
      * survive what this principal has to survive — the entitlement cleanup hard-deletes role grants
      * on a plan downgrade and never restores them, and this role is not visible in the tenant's role
      * management, so nobody could put them back. Derived, the reach follows the plan on its own.

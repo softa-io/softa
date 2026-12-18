@@ -91,7 +91,7 @@ public class UserAccessController {
         FlexQuery q = new FlexQuery();
         q.setLimitSize(USER_PAGE_CAP);
         q.setFields(List.of(
-                "id", "preferredName", "username", "email", "mobile",
+                "id", "nickname", "username", "email", "mobile",
                 "status", "createdTime", "updatedTime"));
         // Through the roster scope, like every other UserAccount read — and additionally without
         // consultants, which is the one place that distinction matters.
@@ -115,7 +115,7 @@ public class UserAccessController {
             EmployeeOrgView ctx = ctxByUser.get(id);
             out.add(new UserRef(
                     id,
-                    asString(u.get("preferredName")),
+                    asString(u.get("nickname")),
                     asString(u.get("username")),
                     asString(u.get("email")),
                     asString(u.get("mobile")),

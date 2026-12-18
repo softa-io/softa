@@ -56,19 +56,4 @@ class MetadataDtoMapperTest {
             assertThat(MetadataDtoMapper.toModelDTO("Customer").isEnableAuditLog()).isTrue();
         }
     }
-
-    @Test
-    void carriesTheImportExportSwitchSoTheListCanHideItsFileActions() {
-        MetaModel model = Mockito.mock(MetaModel.class);
-        Mockito.when(model.getModelName()).thenReturn("Customer");
-        try (MockedStatic<ModelManager> manager = Mockito.mockStatic(ModelManager.class)) {
-            manager.when(() -> ModelManager.getModel("Customer")).thenReturn(model);
-            manager.when(() -> ModelManager.getModelFields("Customer")).thenReturn(List.of());
-            manager.when(() -> ModelManager.isImportExportEnabled("Customer")).thenReturn(false);
-            assertThat(MetadataDtoMapper.toModelDTO("Customer").isEnableImportExport()).isFalse();
-
-            manager.when(() -> ModelManager.isImportExportEnabled("Customer")).thenReturn(true);
-            assertThat(MetadataDtoMapper.toModelDTO("Customer").isEnableImportExport()).isTrue();
-        }
-    }
 }

@@ -39,14 +39,17 @@ public interface AppPushDeviceService extends EntityService<AppPushDevice, Long>
     int dropStale();
 
     /**
-     * Forget one device token — only when it is registered to this account. The token arrives in a request body, and
-     * a caller must not be able to drop someone else's device by naming it.
+     * Forget one device token — only when it is registered to this person. The token arrives in a request body, and a
+     * caller must not be able to drop someone else's device by naming it.
      */
-    void unregisterDevice(String deviceToken, Long accountId);
+    void unregisterDevice(String deviceToken, Long profileId);
+
+    /** Forget every device registered to any account of this person. */
+    void unregisterPerson(Long profileId);
 
     /**
-     * Forget every device registered to this account: it was frozen or closed, or its password or sign-in contact
-     * changed, and a notification must not reach a device that may no longer be its holder's.
+     * Forget every device registered to this account: it was frozen or closed, and a notification from a company the
+     * person can no longer enter must not reach them.
      */
     void unregisterAccount(Long accountId);
 }

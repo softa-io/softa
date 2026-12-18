@@ -40,7 +40,7 @@ final class InvitationServiceTestSupport {
 
     static UserSecurityLogService quiet(UserInvitationServiceImpl service) {
         UserSecurityLogService securityLog = mock(UserSecurityLogService.class);
-        when(securityLog.entry(any(), any(), any())).thenAnswer(invocation -> {
+        when(securityLog.entry(any(), any(), any(), any())).thenAnswer(invocation -> {
             UserSecurityLog row = new UserSecurityLog();
             row.setAction(invocation.getArgument(0));
             return row;
@@ -48,10 +48,6 @@ final class InvitationServiceTestSupport {
         ReflectionTestUtils.setField(service, "mobileFormat", mobileFormat());
         ReflectionTestUtils.setField(service, "securityLog", securityLog);
         ReflectionTestUtils.setField(service, "sessionService", mock(io.softa.starter.user.service.UserSessionService.class));
-        ReflectionTestUtils.setField(service, "credentialService",
-                mock(io.softa.starter.user.service.UserCredentialService.class));
-        ReflectionTestUtils.setField(service, "administrators", mock(AdministratorAccounts.class));
-        ReflectionTestUtils.setField(service, "passwordNotices", mock(PasswordChangeNotices.class));
         return securityLog;
     }
 }

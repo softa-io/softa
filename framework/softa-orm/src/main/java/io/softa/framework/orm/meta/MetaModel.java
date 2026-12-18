@@ -74,11 +74,6 @@ public class MetaModel implements Serializable {
     // (a scanner-off environment before its migration), where SELECT * returns no value.
     private Boolean enableAuditLog = Boolean.TRUE;
 
-    // A Boolean for the same reasons as enableAuditLog: only an explicit false refuses the file
-    // module (ModelManager.isImportExportEnabled), and a sys_model without the column yet reads as
-    // enabled.
-    private Boolean enableImportExport = Boolean.TRUE;
-
     /** Read-only projection over a table another model (or an external process) owns; writes are rejected. */
     private boolean projection;
 

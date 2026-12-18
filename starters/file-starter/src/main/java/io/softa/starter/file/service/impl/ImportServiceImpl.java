@@ -61,7 +61,6 @@ import io.softa.starter.file.service.ImportHistoryService;
 import io.softa.starter.file.service.ImportService;
 import io.softa.starter.file.service.ImportTemplateFieldService;
 import io.softa.starter.file.service.ImportTemplateService;
-import io.softa.starter.file.support.ImportExportSwitch;
 import io.softa.starter.file.vo.ImportWizard;
 
 import static io.softa.framework.orm.constant.FileConstant.FAILED_REASON;
@@ -409,7 +408,6 @@ public class ImportServiceImpl implements ImportService {
      */
     private void checkImportAccess(String modelName) {
         Assert.notBlank(modelName, "The model to import must be specified.");
-        ImportExportSwitch.assertImportable(modelName);
         if (!permissionService.hasModelImportGrant(modelName)) {
             throw new PermissionException("You are not permitted to import {0}.", modelName);
         }

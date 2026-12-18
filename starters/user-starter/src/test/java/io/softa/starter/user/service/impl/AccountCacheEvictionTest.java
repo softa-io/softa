@@ -5,7 +5,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.service.AccountInfoService;
+import io.softa.starter.user.service.UserProfileService;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,14 +26,14 @@ class AccountCacheEvictionTest {
 
     @SuppressWarnings("unchecked")
     private final ModelService<Long> modelService = mock(ModelService.class);
-    private final AccountInfoService accountInfoService = mock(AccountInfoService.class);
+    private final UserProfileService profileService = mock(UserProfileService.class);
     private final UserAccountServiceImpl accountService = new UserAccountServiceImpl();
     private final io.softa.starter.user.service.UserSecurityLogService securityLog =
             AccountServiceTestSupport.quiet(accountService);
 
     AccountCacheEvictionTest() {
         ReflectionTestUtils.setField(accountService, "modelService", modelService);
-        ReflectionTestUtils.setField(accountService, "accountInfoService", accountInfoService);
+        ReflectionTestUtils.setField(accountService, "profileService", profileService);
         when(modelService.updateOne(anyString(), any())).thenReturn(true);
     }
 
@@ -46,13 +46,13 @@ class AccountCacheEvictionTest {
     @Test
     void singleArgUpdate_evicts() {
         accountService.updateOne(account());
-        verify(accountInfoService).evictUserInfo(100L);
+        verify(profileService).evictUserInfo(100L);
     }
 
     @Test
     void twoArgUpdate_evicts_too() {
         // The one that was missing: unbind/reset/revive write through here to clear a column.
         accountService.updateOne(account(), false);
-        verify(accountInfoService).evictUserInfo(100L);
+        verify(profileService).evictUserInfo(100L);
     }
 }

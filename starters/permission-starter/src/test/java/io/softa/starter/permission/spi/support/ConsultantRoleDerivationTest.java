@@ -16,7 +16,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * The consultant principal is derived from the account, not from a stored role row.
+ * The consultant principal is derived from the membership, not from a stored role row.
  *
  * <p>Worth its own class because of how the missing half failed. Everything downstream of the role
  * code was written first — seven data-plane call sites moved onto {@code hasFullDataAccess}, the menu
@@ -40,15 +40,16 @@ class ConsultantRoleDerivationTest {
      * which is the whole point — the old code reached {@code activeRoles.isEmpty()} and stopped.
      */
     @SuppressWarnings("unchecked")
-    private static DefaultPermissionSnapshotProvider providerFor(Long consultantId) {
+    private static DefaultPermissionSnapshotProvider providerFor(Object consultantFlag) {
         ModelService<Long> modelService = mock(ModelService.class);
         // No stored roles for this account.
         when(modelService.searchList(eq("UserRoleRel"), any(FlexQuery.class), any(Class.class)))
                 .thenReturn(List.of());
-        // The account itself — the only place the consultant fact lives: the consultant it names.
+        // The membership itself — the only place the consultant fact lives.
         when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class)))
-                .thenReturn(List.of(consultantId == null ? Map.of("id", ACCOUNT)
-                        : Map.of("id", ACCOUNT, "consultantId", consultantId)));
+                .thenReturn(consultantFlag == null
+                        ? List.of()
+                        : List.of(Map.of("consultant", consultantFlag)));
         // The catalogue a tenant-admin-shaped snapshot is computed from.
         when(modelService.searchList(eq("Navigation"), any(FlexQuery.class), any(Class.class)))
                 .thenReturn(List.of(navigation("navigation.hcm.employee")));
@@ -71,8 +72,8 @@ class ConsultantRoleDerivationTest {
     }
 
     @Test
-    void consultantAccountIsTheThirdPrincipal() {
-        PermissionInfo info = providerFor(42L).doLoadFromDb(TENANT, ACCOUNT);
+    void consultantMembershipIsTheThirdPrincipal() {
+        PermissionInfo info = providerFor(Boolean.TRUE).doLoadFromDb(TENANT, ACCOUNT);
 
         // The code the whole feature hangs off, derived with no role row behind it.
         assertThat(info.getRoleCodes()).contains("CONSULTANT");
@@ -85,8 +86,8 @@ class ConsultantRoleDerivationTest {
     }
 
     @Test
-    void aRolelessOrdinaryAccountStaysEmpty() {
-        PermissionInfo info = providerFor(null).doLoadFromDb(TENANT, ACCOUNT);
+    void aRolelessOrdinaryMembershipStaysEmpty() {
+        PermissionInfo info = providerFor(Boolean.FALSE).doLoadFromDb(TENANT, ACCOUNT);
 
         assertThat(info.getRoleCodes()).doesNotContain("CONSULTANT");
         assertThat(info.isConsultant()).isFalse();
@@ -94,5 +95,24 @@ class ConsultantRoleDerivationTest {
         // The point of the pair: a predicate stuck on true would hand this user the menus above.
         assertThat(info.getNavigations()).isEmpty();
         assertThat(info.getPermissions()).isEmpty();
+    }
+
+    @Test
+    void aMissingMembershipRowIsNotAConsultant() {
+        // The account read comes back empty when the id names no row — a stale session, a deleted
+        // membership. Fail closed rather than treating "unknown" as "consultant".
+        PermissionInfo info = providerFor(null).doLoadFromDb(TENANT, ACCOUNT);
+
+        assertThat(info.isConsultant()).isFalse();
+        assertThat(info.getNavigations()).isEmpty();
+    }
+
+    @Test
+    void theFlagIsReadThroughWhicheverWayTheDriverMapsIt() {
+        // MySQL hands a TINYINT(1) back as an Integer through the generic map read, not a Boolean.
+        // Read only as a Boolean, the derivation silently answers false on a live database while
+        // every mock-based test above stays green.
+        assertThat(providerFor(1).doLoadFromDb(TENANT, ACCOUNT).isConsultant()).isTrue();
+        assertThat(providerFor(0).doLoadFromDb(TENANT, ACCOUNT).isConsultant()).isFalse();
     }
 }

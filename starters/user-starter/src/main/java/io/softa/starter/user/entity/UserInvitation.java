@@ -17,10 +17,9 @@ import io.softa.framework.orm.enums.IdStrategy;
 import io.softa.framework.orm.enums.WidgetType;
 
 /**
- * A link token record ("邀请明细") — issued when an account is invited or re-invited, and when an
- * administrator copies a Reset Password link. One row per issuance; a resend REVOKEs the prior
- * PENDING row and issues a new one. Rows of purpose {@code PasswordReset} are from the mailed reset
- * link this module once had.
+ * A password-set-by-email token record ("邀请明细") — issued when Ops invites a user (first-time
+ * password set for an INVITED account) or when a user requests a forgot-password reset. One row per
+ * issuance; a resend REVOKEs the prior PENDING row and issues a new one.
  *
  * <p>Lives in its OWN package ({@code io.softa.starter.user.invitation}) so the metadata scanner can
  * reconcile just this new model via a narrow {@code scanner-scope} — annotation-scanning the shared
@@ -29,23 +28,19 @@ import io.softa.framework.orm.enums.WidgetType;
  *
  * <p><b>Multi-tenant</b>: each row carries a {@code tenant_id}, stamped &amp; filtered by the framework
  * so the authed 明细 view is naturally tenant-scoped. Issuance pins the context to the invited account's
- * tenant ({@code UserInvitationServiceImpl#newLink}). The public accept / inspect token
+ * tenant ({@code UserInvitationServiceImpl#issue}) — the self-service forgot-password path is public and
+ * has no ambient tenant, so the context is set there explicitly. The public accept / inspect token
  * endpoints run under {@link io.softa.framework.orm.annotation.CrossTenant} (no tenant context) and match
  * the row by {@link #tokenHash} globally — the token hash is the unique key ({@code uk_user_invitation_token}).
  *
  * <p>Security: the raw token is emailed to the user and NEVER stored — only its SHA-256 hash lives
  * here (a DB leak can't yield usable tokens). The token is single-use (see {@link InvitationStatus})
  * and expires at {@link #expiresAt}.
- *
- * <p>Kept out of export and import ({@code enableImportExport = false}): a link is found by its token hash, so
- * a row written from a file would be a password link nobody sent, and {@code acceptToken} would honour it
- * for the account whose email it names.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Model(idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true,
-        description = "User invitation / password-set token record",
-        enableImportExport = false)
+        description = "User invitation / password-set token record")
 @Index(indexName = "uk_user_invitation_token", fields = {"tokenHash"}, unique = true)
 public class UserInvitation extends AuditableModel {
 
@@ -73,15 +68,15 @@ public class UserInvitation extends AuditableModel {
     private String mobile;
 
     @Field(description = "Why the token was issued: INVITE (onboarding) / PASSWORD_RESET "
-            + "(self-service) / REINVITE (the account was bound to the wrong person)")
+            + "(self-service) / REINVITE (the membership was bound to the wrong person)")
     private InvitationPurpose purpose;
 
     @Field(length = 500,
-            description = "Why the account was unbound, required for REINVITE and null "
+            description = "Why the membership was unbound, required for REINVITE and null "
                     + "otherwise. Kept on the invitation rather than only in the audit log because "
-                    + "unbinding detaches a person from an account that keeps its roles: the row "
+                    + "unbinding detaches a person from a membership that keeps its roles: the row "
                     + "that caused it has to carry the account of why, where anyone reviewing the "
-                    + "account will actually see it")
+                    + "membership will actually see it")
     private String reason;
 
     @Field(length = 64, copyable = false,
@@ -91,16 +86,10 @@ public class UserInvitation extends AuditableModel {
     @Field(description = "Lifecycle: PENDING / ACCEPTED / EXPIRED / REVOKED")
     private InvitationStatus status;
 
-    // A reference, not a bare id, so the list shows who it was. Empty when nobody issued it: the system
-    // sent it (an employee's invitation on the hire date) or the person asked for a password reset.
-    // Accounts are never deleted, so the reference always has a row to point at.
-    @Field(label = "Invited By", fieldType = FieldType.MANY_TO_ONE, relatedModel = UserAccount.class,
-            description = "Who issued it; empty when nobody did — sent by the system, or a password reset the "
-                    + "person asked for themselves")
+    @Field(description = "Who issued it (inviter userId; null for self-service reset)")
     private Long invitedBy;
 
-    @Field(copyable = false, description = "When the invitation was sent; empty for a link an administrator "
-            + "copied to pass on themselves, which nothing was sent for")
+    @Field(copyable = false, description = "When the invitation email was sent")
     private LocalDateTime sentAt;
 
     @Field(copyable = false, description = "Token expiry — after this the token is rejected")

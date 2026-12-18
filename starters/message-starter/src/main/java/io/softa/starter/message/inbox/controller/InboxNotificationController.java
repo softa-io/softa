@@ -70,7 +70,8 @@ public class InboxNotificationController
     // granted references it — so PermissionServiceImpl.scopeWithoutGrant finds no referencer and
     // fails closed to matchNone(). The filters below already pin every row to the caller, so row
     // scope cannot narrow anything; it can only empty the result. And it does so silently: the bell
-    // reports zero unread and an empty list rather than an error, which is why this went unnoticed.
+    // reports zero unread and an empty list rather than an error, which is why this went unnoticed
+    // while the same defect on UserProfile surfaced as a 400.
     //
     // That these endpoints are open to any authenticated caller is already declared in the
     // application's permission.authenticated-bypass-patterns (/InboxNotification/my*). That

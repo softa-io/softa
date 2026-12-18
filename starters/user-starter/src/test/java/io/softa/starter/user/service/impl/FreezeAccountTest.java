@@ -8,7 +8,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.starter.user.entity.UserAccount;
+import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.enums.AccountStatus;
+import io.softa.starter.user.service.UserIdentityService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -19,15 +21,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import io.softa.starter.user.service.UserCredentialService;
-import io.softa.starter.user.entity.UserCredential;
 
 /**
  * Freeze / Unfreeze, which replaced Lock / Unlock.
  *
  * <p>A manual lock and the automatic password lockout were two mechanisms for two different
  * things wearing one name: the lockout reacts to guessing, lives on the credential and expires by
- * itself, while freezing is an administrator's decision about an account that only an
+ * itself, while freezing is an administrator's decision about a membership that only an
  * administrator lifts. The cell that matters most is Freeze-on-Locked: it clears the password lock
  * on the way through, or lifting the freeze hands back an account the lockout still refuses and the
  * administrator who lifted it cannot see why.
@@ -35,25 +35,30 @@ import io.softa.starter.user.entity.UserCredential;
 class FreezeAccountTest {
 
     private static final Long ACCOUNT = 100L;
+    private static final Long PROFILE = 7L;
 
+    private final UserIdentityService identityService = mock(UserIdentityService.class);
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
     private final io.softa.starter.user.service.UserSecurityLogService securityLog =
             AccountServiceTestSupport.quiet(accountService);
 
     FreezeAccountTest() {
+        ReflectionTestUtils.setField(accountService, "identityService", identityService);
     }
 
     private UserAccount given(AccountStatus status) {
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
+        account.setProfileId(PROFILE);
         account.setStatus(status);
         doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
         doReturn(true).when(accountService).updateOne(any(UserAccount.class));
+        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.empty());
         return account;
     }
 
     @Test
-    void anActiveAccountCanBeFrozen() {
+    void anActiveMembershipCanBeFrozen() {
         UserAccount account = given(AccountStatus.ACTIVE);
 
         accountService.freezeAccount(ACCOUNT, "Under investigation");
@@ -99,19 +104,18 @@ class FreezeAccountTest {
     @Test
     void freezingALockedAccount_clearsThePasswordLockOnTheWayThrough() {
         UserAccount account = given(AccountStatus.LOCKED);
-        UserCredentialService credentials = (UserCredentialService)
-                ReflectionTestUtils.getField(accountService, "credentialService");
-        UserCredential credential = new UserCredential();
-        credential.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(20));
-        when(credentials.findByAccount(ACCOUNT)).thenReturn(Optional.of(credential));
+        UserIdentity person = new UserIdentity();
+        person.setId(11L);
+        person.setProfileId(PROFILE);
+        person.setPasswordLockedUntil(LocalDateTime.now().plusMinutes(20));
+        when(identityService.findByProfile(PROFILE)).thenReturn(Optional.of(person));
 
         accountService.freezeAccount(ACCOUNT, "Under investigation");
 
         assertThat(account.getStatus()).isEqualTo(AccountStatus.FROZEN);
-        // This account's lock and count, nobody else's: lifting the freeze must not hand back an
-        // account the lockout still refuses.
-        verify(credentials).clearPasswordLock(ACCOUNT);
-        verify(credentials).clearPasswordFailures(ACCOUNT);
+        // The lock column alone: writing the row that was read would also put back its password.
+        verify(identityService).clearPasswordLock(11L);
+        verify(identityService).clearPasswordFailures(11L);
     }
 
     @Test
@@ -124,7 +128,7 @@ class FreezeAccountTest {
     }
 
     @Test
-    void anInvitedOrOffBoardedAccountCannotBeFrozen() {
+    void anInvitedOrOffBoardedMembershipCannotBeFrozen() {
         for (AccountStatus status : new AccountStatus[] {
                 AccountStatus.PENDING, AccountStatus.INVITED, AccountStatus.DEACTIVATED }) {
             given(status);

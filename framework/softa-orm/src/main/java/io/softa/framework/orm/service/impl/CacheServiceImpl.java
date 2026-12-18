@@ -67,20 +67,6 @@ public class CacheServiceImpl implements CacheService {
             return 1
             """, Long.class);
 
-    // Read the lifetime and write in one server-side step rather than SET XX KEEPTTL, which needs Redis 6.0.
-    private static final RedisScript<Long> REPLACE_IF_PRESENT_SCRIPT = RedisScript.of("""
-            local ttl = redis.call('PTTL', KEYS[1])
-            if ttl == -2 or ttl == 0 then
-                return 0
-            end
-            if ttl == -1 then
-                redis.call('SET', KEYS[1], ARGV[1])
-            else
-                redis.call('SET', KEYS[1], ARGV[1], 'PX', ttl)
-            end
-            return 1
-            """, Long.class);
-
     /** Keys requested per SCAN step, and removed per UNLINK. */
     private static final int SCAN_BATCH = 1000;
 
@@ -267,13 +253,6 @@ public class CacheServiceImpl implements CacheService {
     @Override
     public String getAndClear(String key) {
         return stringRedisTemplate.execute(GET_AND_CLEAR_SCRIPT, List.of(this.getKeyPath(key)));
-    }
-
-    @Override
-    public boolean replaceIfPresent(String key, Object object) {
-        Long replaced = stringRedisTemplate.execute(REPLACE_IF_PRESENT_SCRIPT, List.of(this.getKeyPath(key)),
-                JsonUtils.objectToString(object));
-        return Long.valueOf(1L).equals(replaced);
     }
 
     /**

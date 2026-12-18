@@ -43,7 +43,7 @@ class PasswordUtilsTest {
         String hash = PasswordUtils.hash(PASSWORD);
 
         assertThat(hash).matches("pbkdf2-sha256\\$600000\\$[A-Za-z0-9+/]{22}\\$[A-Za-z0-9+/]{43}");
-        // UserCredential.password is 256 wide. The 64-character type default would truncate it, and
+        // UserIdentity.password is 256 wide. The 64-character type default would truncate it, and
         // no credential could be written at all.
         assertThat(hash).hasSize(87);
     }

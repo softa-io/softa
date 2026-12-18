@@ -60,23 +60,6 @@ oss:
 - General path: `modelName/uuid/fileName`
 - Multi-tenancy path: `tenantId/modelName/uuid/fileName`
 
-**A model that turns the file module off** (`@Model(enableImportExport = false)`) is refused by every way
-in or out of a file — export, export for re-import, import, a document generated from a row — whoever
-asks, the platform administrator included, before any permission is asked (`ImportExportSwitch`). These
-endpoints name the model in a parameter, so a model whose own endpoints are refused would otherwise still
-be reachable here. An export reads an `encrypted` field decrypted, and unmasked — `@DataMask` is on for
-the API reads, not for a file — and an import writes through `ModelService`, past the rules a model's own
-controller holds. So softa turns it off for:
-
-- every model that stores a credential in an encrypted field: the four mail server models and
-  `SmsProviderConfig` (message-starter), `AiModel` (ai-starter), `DesignAppEnv` (studio-starter);
-- `SysDataSource` (metadata-starter), whose database password is stored as it is;
-- `UserCredential` (password hashes) and `UserInvitation` (a row written from a file would be a password
-  link nobody sent).
-
-demo-app's `SoftaModelsKeptOutOfFilesTest` holds every softa model with an encrypted field, and these, to
-the switch. An application's own model that stores a credential sets it the same way.
-
 ## A. Data Import
 File Starter supports two import modes:
 1. Import by configured template (ImportTemplate + ImportTemplateField)

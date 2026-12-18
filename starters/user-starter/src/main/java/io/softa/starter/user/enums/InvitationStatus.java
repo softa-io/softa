@@ -12,9 +12,9 @@ import io.softa.framework.base.annotation.OptionSet;
 @AllArgsConstructor
 @OptionSet
 public enum InvitationStatus {
-    PENDING("Pending"),     // issued and not yet used; past expiresAt it no longer works, and stays Pending
+    PENDING("Pending"),     // issued, not yet used, not expired
     ACCEPTED("Accepted"),   // password set via the token (terminal)
-    EXPIRED("Expired"),     // never written here: expiry is read off expiresAt
+    EXPIRED("Expired"),     // past expiresAt without use (terminal)
     REVOKED("Revoked"),     // superseded by a resend or manually revoked (terminal)
     ;
 

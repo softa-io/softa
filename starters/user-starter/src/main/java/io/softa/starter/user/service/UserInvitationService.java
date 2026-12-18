@@ -1,7 +1,6 @@
 package io.softa.starter.user.service;
 
 import io.softa.framework.orm.service.EntityService;
-import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinContacts;
 import io.softa.starter.user.dto.JoinEntry;
@@ -44,7 +43,7 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     JoinEntry inspectJoinToken(String rawToken);
 
     /**
-     * Whether this token is an Unbind &amp; Re-invite link. The account exists already, so the
+     * Whether this token is an Unbind &amp; Re-invite link. The membership exists already, so the
      * flow ends when the password is set: no confirm-join step.
      */
     boolean isRebindLink(String rawToken);
@@ -74,7 +73,14 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     JoinContacts resolveJoinContacts(String rawToken);
 
     /**
-     * The account a usable invitation is for.
+     * The membership a usable invitation is for — so /join can see whether the account already
+     * belongs to a person before it goes looking for one by address.
+     *
+     * <p>Exists for the re-hired leaver: their revived row still carries their profileId, while
+     * the address on the invitation resolves to nobody (off-boarding released it from their
+     * identity). Find-or-create by address would then mint a second person and confirmJoin would
+     * hand the row to it, orphaning the real one — password, other-company memberships and all.
+     * The row already knows who it is for; this is how the flow asks it.
      *
      * <p>Server-internal, same reasoning as {@link #resolveJoinChannel}. Empty when the token is
      * not usable — callers that already passed the gate treat that as a race, not as "unbound".
@@ -82,20 +88,21 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     java.util.Optional<io.softa.starter.user.entity.UserAccount> resolveJoinAccount(String rawToken);
 
     /**
-     * Accept the invitation: the account becomes Active.
+     * Confirm joining: bind the verified person to the membership and activate it.
      *
-     * <p>Joined with a code, nothing else happens to it: no password is set — the account signs in
-     * with a verification code until its holder sets one — and nobody is looked up or linked: the
-     * account is the invitation's, in the invitation's tenant. Joined by setting a password
-     * ({@link JoinEntry#setsPassword}: no contact a code can reach), that password is set.
+     * <p>Separate from setting a password because they mean different things — see the
+     * implementation for why activation waits for this call.
      *
-     * <p>Repeating the call after it succeeded does nothing and does not fail.
-     *
-     * @param proof       the value verifyJoinCode returned; required to name this invitation, and spent
-     *                    here on success. Not asked for when the link sets a password
-     * @param newPassword the password a join without a code sets; only then
+     * @param proof the value verifyJoinCode returned; required to name this invitation and this
+     *              person, and spent here on success
      */
-    void confirmJoin(String rawToken, String proof, String newPassword);
+    void confirmJoin(String rawToken, Long profileId, String proof);
+
+    /**
+     * Whether {@code profileId} is only the placeholder person created together with this account —
+     * no password, nothing else joined — whom /join may replace with the person it verified.
+     */
+    boolean isPlaceholderPerson(Long profileId, Long accountId);
 
     /**
      * Issue (or re-issue) an INVITE token for a user and email the set-password link. Any prior
@@ -120,57 +127,23 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void inviteWithoutDeliveryCheck(Long userId, Long invitedBy);
 
     /**
-     * A fresh link to a pending or invited account's invitation, for the administrator to pass on
-     * themselves — nothing is sent. A pending account moves on to Invited, as sending would move it.
+     * Unbind a membership from the person it was wrongly bound to, and re-invite it.
      *
-     * <p>The link replaces the outstanding one, which stops working: only a hash of a link is kept, so
-     * the one sent earlier cannot be read back. With an email, or a mobile a code can be texted to,
-     * handing the link over gives nobody the account — the join page sends its code there, and joining
-     * needs that code. With neither, the link alone joins, by setting a password
-     * ({@link AccountLinkResult#setsPassword}); refused then when the account may not sign in with a
-     * password (an administrator's, one that signs in with codes only) or has no Employee ID to sign
-     * in with one.
-     *
-     * @param userId   the pending or invited account
-     * @param issuedBy the administrator's userId
-     */
-    AccountLinkResult invitationLink(Long userId, Long issuedBy);
-
-    /**
-     * Reset Password: a link that sets the password of an account already in use, for the
-     * administrator to pass on — nothing is sent, and nothing changes until the link is used: the
-     * password in use keeps working. Using it is a password reset: every session of the account ends,
-     * and its mobile and email are told. One link per account; it works once, for seven days, and
-     * replaces any earlier one.
-     *
-     * <p>Only for an account no verification code reaches — no login email, and no mobile in a country
-     * texts go to. Anyone else resets with a code (Forgot password) and needs no administrator; a link
-     * handed over by somebody else is a way in that the code route never gives out. Checked again when
-     * the link is opened and used: a contact a code reaches added since leaves it invalid.
-     *
-     * <p>Refused for the administrator's own account, one not joined yet (the invitation link is its
-     * way in), a frozen or closed one, one that signs in with codes only, a tenant administrator's, one
-     * with no Employee ID, and one a code reaches.
-     */
-    AccountLinkResult resetPasswordLink(Long userId, Long issuedBy);
-
-    /**
-     * Take an account back from the wrong person who joined it, and re-invite it.
-     *
-     * <p>The remedy for an account the wrong person joined: an invitation went to the wrong mobile,
-     * somebody else accepted it, and they are now signed in as this employee. Editing the contact
-     * does not undo that.
+     * <p>The remedy for a mis-binding: an invitation went to the wrong address, someone else
+     * accepted it, and the membership now belongs to a person who should never have had it.
+     * Editing the work contact does not undo that — the person is already attached, and their
+     * login identifiers may still carry an address this company issued.
      *
      * <p>Four things happen together, and leaving any one out is a defect:
      *
      * <ol>
-     *   <li><b>the wrong person is signed out</b> on every device, and what was theirs on the
-     *       account goes with them — its password, its push devices;</li>
-     *   <li><b>the account goes back to Invited</b> ({@code activationTime} cleared) — nobody is in
-     *       it until the right person accepts;</li>
-     *   <li><b>the corrected mobile and email are written</b>, read from the employee record,
-     *       refusing an address another account of the tenant already holds rather than surfacing
-     *       a constraint violation;</li>
+     *   <li><b>the work contacts are released from the OLD person's login identifiers</b> — the
+     *       security half: otherwise the wrong person keeps a working login route into this
+     *       company's address, and a verification code to it still reaches them;</li>
+     *   <li><b>the membership is detached</b> ({@code profileId} and {@code activationTime}
+     *       cleared) — it is nobody's until the right person accepts;</li>
+     *   <li><b>the new work contacts are recorded</b>, refusing an address another account already
+     *       holds rather than surfacing a constraint violation;</li>
      *   <li><b>a fresh REINVITE token is issued</b> and every outstanding one revoked, so the link
      *       the wrong person may still be holding stops working.</li>
      * </ol>
@@ -179,25 +152,22 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
      * what this row represents. Off-boarding clears them because the position itself is closing;
      * unbinding is the opposite — the position stands and only its holder was wrong.
      *
-     * <p>On a tenant administrator's account this is an administrator's to do
-     * ({@code AdministratorAccounts.requireAdministratorFor}).
-     *
      * @param reason required, at most 500 characters. Mandatory because this is the one operation
-     *               that takes an account from its holder while the account keeps its authority, and
+     *               that detaches a person from a membership that keeps its authority, and
      *               "who did this and why" is the only thing a later review has to go on
-     * @return whether the new invitation could be sent. False when the record's mobile is in a
-     *         country no text reaches and there is no email: the account is unbound and its link is
-     *         issued all the same, for the caller to copy and pass on
      */
-    boolean unbindAndReinvite(Long userId, String reason, Long operatedBy);
+    void unbindAndReinvite(Long userId, String reason, Long operatedBy);
 
     /**
-     * Set a new password with a set-password link: an administrator's ({@link #resetPasswordLink}), or
-     * one mailed by the forgot-password endpoint this module no longer has, good until it expires
-     * while its account is still registered with the address it went to. Validates the
-     * link (PENDING, unexpired), sets that account's password, signs the account out everywhere, marks
-     * the link ACCEPTED and tells the account's contacts. Public entry point — throws a generic
-     * {@code BusinessException} on any invalid link.
+     * Self-service forgot-password: issue a PASSWORD_RESET token for the email. Silently no-ops when
+     * the email is unknown (no account enumeration).
+     */
+    void forgotPassword(String email);
+
+    /**
+     * Set the password via a token (invite accept OR reset). Validates the token (PENDING +
+     * unexpired), sets a fresh salted hash, activates an INVITED account, and marks the token
+     * ACCEPTED. Public entry point — throws a generic {@code BusinessException} on any invalid token.
      */
     void acceptToken(String rawToken, String newPassword);
 

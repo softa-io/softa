@@ -25,7 +25,7 @@ public class FlowDelegationView {
     @Schema(description = "The approver whose tasks the rule routes, a user id")
     private String delegatorId;
 
-    @Schema(description = "The delegator's name: their employee name, else their account's preferred name or username")
+    @Schema(description = "The delegator's name: their employee name, else their account's nickname or username")
     private String delegatorName;
 
     @Schema(description = "Whom the tasks go to, a user id")

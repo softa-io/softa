@@ -259,7 +259,7 @@ class TenantProvisioningServiceTest {
         ArgumentCaptor<TenantProvisionedEvent> captor = ArgumentCaptor.forClass(TenantProvisionedEvent.class);
         verify(eventPublisher).publishEvent(captor.capture());
         assertThat(captor.getValue().tenantId()).isEqualTo(TENANT_ID);
-        assertThat(captor.getValue().code()).isEqualTo("ACMECORP");
+        assertThat(captor.getValue().code()).isEqualTo("acme-corp");
     }
 
     // ─── retrying a failed setup ───
@@ -276,7 +276,7 @@ class TenantProvisioningServiceTest {
         order.verify(provisioningStatusService).beginProvisioning(TENANT_ID);
         ArgumentCaptor<TenantProvisionedEvent> captor = ArgumentCaptor.forClass(TenantProvisionedEvent.class);
         order.verify(eventPublisher).publishEvent(captor.capture());
-        assertThat(captor.getValue()).isEqualTo(new TenantProvisionedEvent(TENANT_ID, "ACMECORP", "Acme Corp"));
+        assertThat(captor.getValue()).isEqualTo(new TenantProvisionedEvent(TENANT_ID, "acme-corp", "Acme Corp"));
     }
 
     @Test
@@ -303,63 +303,37 @@ class TenantProvisioningServiceTest {
         verify(eventPublisher, never()).publishEvent(any(TenantProvisionedEvent.class));
     }
 
-    // ─── the tenant code ───
+    // ─── the code slug ───
 
     @Test
-    @DisplayName("a supplied code is stored upper case, whatever case it was typed in")
-    void suppliedCode_storedUpperCase() {
-        ProvisionTenantRequest request = request(null);
-        request.setCode("  acme01 ");
-
-        assertThat(service.provision(request).code()).isEqualTo("ACME01");
-    }
-
-    @Test
-    @DisplayName("a supplied code with punctuation, or too short or too long, is refused — not reshaped")
-    void malformedCode_refused() {
-        // People type this code to sign in: a code silently reshaped into something else is one nobody
-        // was told.
-        for (String code : List.of("Acme_APAC", "acme corp", "ab", "A".repeat(21))) {
-            ProvisionTenantRequest request = request(null);
-            request.setCode(code);
-
-            assertThatThrownBy(() -> service.provision(request)).as(code)
-                    .isInstanceOf(BusinessException.class).hasMessageContaining("3 to 20 letters, digits and hyphens");
-        }
-        verify(tenantInfoService, never()).createOne(any(TenantInfo.class));
-    }
-
-    @Test
-    @DisplayName("a blank code is made from the letters and digits of the name")
-    void blankCode_madeFromName() {
+    @DisplayName("a blank code is slugged from the name")
+    void blankCode_sluggedFromName() {
         ProvisionTenantRequest request = request(null);
         request.setName("  Acme Corp (APAC)!  ");
         request.setCode(null);
 
-        assertThat(service.provision(request).code()).isEqualTo("ACMECORPAPAC");
+        assertThat(service.provision(request).code()).isEqualTo("acme-corp-apac");
     }
 
     @Test
-    @DisplayName("a long name gives a code cut to the longest a code may be")
-    void blankCode_longName_cut() {
+    @DisplayName("a name with nothing sluggable still yields a usable code")
+    void unsluggableName_fallsBackRatherThanEmpty() {
+        // An empty code would collide with every other empty code on the unique index, so the second such
+        // tenant could never be created.
         ProvisionTenantRequest request = request(null);
-        request.setName("International Business Holdings Pte Ltd");
-        request.setCode(" ");
-
-        assertThat(service.provision(request).code()).isEqualTo("INTERNATIONALBUSINES");
-    }
-
-    @Test
-    @DisplayName("a name no code can be made from asks for a code rather than inventing one")
-    void blankCode_unusableName_refused() {
-        // A shared placeholder would collide on the unique index for the second such tenant, and nobody
-        // could have guessed it at sign-in.
-        ProvisionTenantRequest request = request(null);
-        request.setName("星辰科技");
+        request.setName("...");
         request.setCode(null);
 
-        assertThatThrownBy(() -> service.provision(request))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("Enter a tenant code");
+        assertThat(service.provision(request).code()).isEqualTo("tenant");
+    }
+
+    @Test
+    @DisplayName("a supplied code wins over the name")
+    void suppliedCodeWins() {
+        ProvisionTenantRequest request = request(null);
+        request.setCode("Acme_APAC");
+
+        assertThat(service.provision(request).code()).isEqualTo("acme-apac");
     }
 
     // ─── fixtures ───
@@ -387,7 +361,7 @@ class TenantProvisioningServiceTest {
     private TenantInfo tenantIn(TenantStatus status) {
         TenantInfo tenant = provisionedTenant();
         tenant.setName("Acme Corp");
-        tenant.setCode("ACMECORP");
+        tenant.setCode("acme-corp");
         tenant.setStatus(status);
         return tenant;
     }

@@ -14,13 +14,9 @@ import io.softa.framework.orm.enums.IdStrategy;
  * manages only its own rows; what arrives through it is stored as that
  * tenant's {@link MailReceiveRecord}. A tenant without one receives nothing —
  * never the platform's mailbox.
- *
- * <p>Kept out of export and import ({@code enableImportExport = false}): an export reads an encrypted field
- * decrypted and unmasked, so it would hand back the mailbox password that every API read masks.
  */
 @Data
-@Model(idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true, activeControl = true,
-        defaultOrder = {"sequence", "name"}, enableImportExport = false)
+@Model(idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true, activeControl = true, defaultOrder = {"sequence", "name"})
 @Index(indexName = "idx_mail_recv_cfg_default", fields = {"tenantId", "isDefault"})
 @EqualsAndHashCode(callSuper = true)
 public class MailReceiveServerConfig extends AbstractMailReceiveServer {

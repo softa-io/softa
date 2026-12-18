@@ -1,5 +1,6 @@
 package io.softa.starter.user.service.impl;
 
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -19,6 +20,8 @@ import io.softa.framework.orm.service.CompanyClock;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
+import io.softa.starter.user.entity.UserProfile;
+import io.softa.starter.user.service.UserProfileService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -29,7 +32,7 @@ import static org.mockito.Mockito.when;
 /**
  * Reading the work contacts from the employee record.
  *
- * <p>Where they are read from is the whole point. Update Login Contacts notifies the address it is REPLACING,
+ * <p>Where they are read from is the whole point. Reset User notifies the address it is REPLACING,
  * so the account has to still hold the old value when it runs — which is only true because nothing
  * pushes the record's value onto the account ahead of time. Read the new value from the record and
  * the old one from the account, at the same moment, and both are available; propagate on the
@@ -132,29 +135,35 @@ class ArchiveWorkContactsTest {
 
     // ─────────────────────── the name a notice greets the person by ───────────────────────
 
-    private UserAccount reopenedAccount() {
-        // An account reopened for a re-hire loses its preferred name, and joining again gives none back.
+    private UserAccount reopenedMembership() {
+        // A membership reopened for a re-hire loses its nickname, and joining again gives none back.
         UserAccount account = new UserAccount();
         account.setId(ACCOUNT);
+        account.setProfileId(7L);
         return account;
     }
 
     @Test
     void aNoticeGreetsThePersonByTheNameOnTheRecord() {
         archiveRow(Map.of("fullName", " Ada Lovelace "));
-        UserAccount account = reopenedAccount();
-        account.setPreferredName("ada");
+        UserAccount account = reopenedMembership();
+        account.setNickname("ada");
 
         assertThat(accountService.noticeNameOf(account)).isEqualTo("Ada Lovelace");
     }
 
     @Test
-    void withNoRecord_thePreferredNameStandsIn_andWithNeitherTheNoticeNamesNobody() {
+    void withNoRecord_theNicknameAndThenThePersonsNameStandIn() {
         archiveRow(null);
-        UserAccount account = reopenedAccount();
+        UserAccount account = reopenedMembership();
+        UserProfile profile = new UserProfile();
+        profile.setFullName("Ada L.");
+        UserProfileService profiles = mock(UserProfileService.class);
+        when(profiles.getById(7L)).thenReturn(Optional.of(profile));
+        ReflectionTestUtils.setField(accountService, "profileService", profiles);
 
-        assertThat(accountService.noticeNameOf(account)).isEmpty();
-        account.setPreferredName("ada");
+        assertThat(accountService.noticeNameOf(account)).isEqualTo("Ada L.");
+        account.setNickname("ada");
         assertThat(accountService.noticeNameOf(account)).isEqualTo("ada");
     }
 
@@ -162,7 +171,7 @@ class ArchiveWorkContactsTest {
     void anUnreadableRecord_stillGivesAName_neverNull() {
         when(modelService.searchOne(anyString(), any(FlexQuery.class))).thenThrow(new IllegalStateException("boom"));
 
-        assertThat(accountService.noticeNameOf(reopenedAccount())).isEmpty();
+        assertThat(accountService.noticeNameOf(reopenedMembership())).isEmpty();
         assertThat(accountService.noticeNameOf(null)).isEmpty();
     }
 
@@ -170,10 +179,10 @@ class ArchiveWorkContactsTest {
 
     /** Now in {@code zone} as a notice prints it, read before and after so a minute rollover cannot flake. */
     private static List<String> nowIn(ZoneId zone, Runnable between) {
-        DateTimeFormatter minute = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm '('O')'", java.util.Locale.ENGLISH);
-        String before = java.time.ZonedDateTime.now(zone).format(minute);
+        DateTimeFormatter minute = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+        String before = LocalDateTime.now(zone).format(minute);
         between.run();
-        return List.of(before, java.time.ZonedDateTime.now(zone).format(minute));
+        return List.of(before, LocalDateTime.now(zone).format(minute));
     }
 
     @Test
@@ -184,21 +193,19 @@ class ArchiveWorkContactsTest {
         CompanyClock clock = mock(CompanyClock.class);
         when(clock.zoneOf(42L)).thenReturn(kiritimati);
         ReflectionTestUtils.setField(accountService, "companyClock", clock);
-        UserAccount account = reopenedAccount();
+        UserAccount account = reopenedMembership();
         String[] printed = new String[1];
 
         List<String> expected = nowIn(kiritimati, () -> printed[0] = accountService.noticeTimeOf(account));
 
         assertThat(expected).contains(printed[0]);
-        // With the offset of that clock, so a reader elsewhere knows which 14:30 it was.
-        assertThat(printed[0]).endsWith(" (GMT+14)");
     }
 
     @Test
     void withNoLegalEntity_aNoticePrintsTheServersTime() {
         archiveRow(null);
         ReflectionTestUtils.setField(accountService, "companyClock", mock(CompanyClock.class));
-        UserAccount account = reopenedAccount();
+        UserAccount account = reopenedMembership();
         String[] printed = new String[1];
 
         List<String> expected = nowIn(ZoneId.systemDefault(), () -> printed[0] = accountService.noticeTimeOf(account));

@@ -1,7 +1,7 @@
 package io.softa.starter.user.controller;
 
-import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,6 +19,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.config.SystemConfig;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.context.Context;
+import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.utils.IdUtils;
@@ -28,14 +29,14 @@ import io.softa.framework.web.dto.GetByIdParams;
 import io.softa.framework.web.dto.SearchListParams;
 import io.softa.framework.web.response.ApiResponse;
 import io.softa.starter.user.constant.RoleConstant;
-import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.ResetWorkContactsDTO;
 import io.softa.starter.user.dto.UnbindAndReinviteDTO;
+import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserCredentialService;
+import io.softa.starter.user.service.UserIdentityService;
 import io.softa.starter.user.service.UserInvitationService;
 import io.softa.starter.user.service.UserRoleRelService;
 import io.softa.starter.user.service.UserRosterScope;
@@ -93,7 +94,7 @@ class UserAccountControllerTest {
         // The account service carries a contact edit's login identifier before the write it is
         // handed; these cases are about the write, so it simply runs it.
         UserAccountService accountService = mock(UserAccountService.class);
-        when(accountService.updateKeepingJoinedContacts(any(), any()))
+        when(accountService.updateCarryingLoginIdentifiers(any(), any()))
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         ReflectionTestUtils.setField(controller, "service", accountService);
         // The roster window + bounds moved to UserRosterScope; the controller now delegates. Bare
@@ -116,7 +117,7 @@ class UserAccountControllerTest {
     private static Map<String, Object> row(Object id, boolean withRoles) {
         Map<String, Object> row = new HashMap<>();
         row.put("id", id);
-        row.put("preferredName", "Alice");
+        row.put("nickname", "Alice");
         if (withRoles) row.put("roles", List.of("r1", "r2"));
         return row;
     }
@@ -201,7 +202,7 @@ class UserAccountControllerTest {
         // that is orphaned on an upgraded database and absent on a converged one.
         assertThat(sent.getValue()).doesNotContainKey("locked");
         // ...and the strip is surgical — the rest of the form still saves.
-        assertThat(sent.getValue()).containsEntry("preferredName", "Alice").containsEntry("id", 7L);
+        assertThat(sent.getValue()).containsEntry("nickname", "Alice").containsEntry("id", 7L);
     }
 
     @Test
@@ -216,7 +217,7 @@ class UserAccountControllerTest {
 
         verify(modelService).updateOneAndFetch(eq("UserAccount"), sent.capture(), any());
         assertThat(sent.getValue()).doesNotContainKey("locked");
-        assertThat(sent.getValue()).containsEntry("preferredName", "Alice").containsEntry("id", 7L);
+        assertThat(sent.getValue()).containsEntry("nickname", "Alice").containsEntry("id", 7L);
     }
 
     @Test
@@ -225,9 +226,9 @@ class UserAccountControllerTest {
         // reads named keys and builds the account itself. This pins that: only the policyId patch
         // reaches modelService, and it carries id + policyId, nothing the caller smuggled in.
         UserAccountService accountService = mock(UserAccountService.class);
-        UserAccount created = new UserAccount();
-        created.setId(7L);
-        when(accountService.registerInvitedUser(any(), any(), any(), any())).thenReturn(created);
+        UserInfo created = new UserInfo();
+        created.setUserId(7L);
+        when(accountService.registerInvitedUser(any(), any(), any())).thenReturn(created);
         ReflectionTestUtils.setField(controller, "service", accountService);
 
         Map<String, Object> row = rowWithLock(null);
@@ -318,24 +319,18 @@ class UserAccountControllerTest {
         return roleService;
     }
 
-    // ─── the derived password flags on the roster ───
+    // ─── the derived password lock on the roster ───
 
     /**
-     * The lock lives on the account's credential, and a row reports it as an extra axis next to its
-     * status — so the list derives it per row, and cheaply.
+     * The lock is the PERSON's ({@code UserIdentity.passwordLockedUntil}) and the row reports it as
+     * a SECOND AXIS next to its status — so the list has to derive it per row, and cheaply.
      */
-    private static Map<String, Object> accountRow(Object accountId) {
+    private static Map<String, Object> accountRow(Long accountId, Object profileId) {
         Map<String, Object> row = new HashMap<>();
         row.put("id", accountId);
+        row.put("profileId", profileId);
         row.put("status", "Active");
         return row;
-    }
-
-    private UserCredentialService credentials(Set<Long> locked) {
-        UserCredentialService credentialService = mock(UserCredentialService.class);
-        when(credentialService.findPasswordLockedAccounts(any())).thenReturn(locked);
-        ReflectionTestUtils.setField(controller, "credentialService", credentialService);
-        return credentialService;
     }
 
     private List<Map<String, Object>> searchListAsHr(List<Map<String, Object>> stored) {
@@ -347,51 +342,101 @@ class UserAccountControllerTest {
     }
 
     @Test
-    void searchList_badgesEachAccountsOwnLock_inOneRead() {
-        // 100 is locked. The status stays whatever it was — the lock is an extra axis, not a status value.
-        UserCredentialService credentialService = credentials(Set.of(100L));
+    void searchList_badgesTheLockOfTheRowsPerson_inOneQuery() {
+        // Two memberships, two people: A is locked, B is not. The status stays whatever it was —
+        // the lock is an extra axis, not a status value.
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
 
-        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L), accountRow(200L)));
+        List<Map<String, Object>> rows = searchListAsHr(List.of(
+                accountRow(100L, 1L), accountRow(200L, 2L)));
 
         assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("status", "Active");
         assertThat(rows.get(1)).containsEntry("locked", false);
-        assertThat(rows.get(0)).doesNotContainKey("initialPassword");
-        // The whole page is resolved together. Per-row lookups would put one credential query on
-        // the roster read for every account listed.
-        verify(credentialService, times(1)).findPasswordLockedAccounts(Set.of(100L, 200L));
+        // The whole page's people are resolved together. Per-row lookups would put one credential
+        // query on the roster read for every account listed.
+        verify(identityService, times(1)).findPasswordLockedProfiles(Set.of(1L, 2L));
     }
 
     @Test
-    void searchList_anAccountWithoutAPassword_isNotLocked() {
-        // False, not null: the badge reads a boolean.
-        credentials(Set.of());
+    void searchList_aRowWithNoPerson_isNotLocked() {
+        // A membership not yet paired with a person cannot carry a person's lock. False, not null:
+        // the badge reads a boolean.
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of());
 
-        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L)));
+        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L, null)));
 
         assertThat(rows.get(0)).containsEntry("locked", false);
     }
 
     @Test
-    void searchList_readsTheIdInWhateverShapeTheRowCarriesIt() {
-        // Ids reach a browser as strings (a 19-digit long loses precision in JS). Read wrongly,
-        // every row silently reports "not locked".
-        credentials(Set.of(100L));
+    void searchList_readsThePersonIdInWhateverShapeTheRowCarriesIt() {
+        // REFERENCE conversion renders profileId as {id, displayName}, and ids reach a browser as
+        // strings (a 19-digit long loses precision in JS). Read from either and the badge is right;
+        // read from neither and every row silently reports "not locked".
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L, 2L));
 
-        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow("100")));
+        List<Map<String, Object>> rows = searchListAsHr(List.of(
+                accountRow(100L, "1"), accountRow(200L, Map.of("id", 2L))));
 
-        assertThat(rows.get(0)).containsEntry("locked", true);
+        assertThat(rows).allSatisfy(row -> assertThat(row).containsEntry("locked", true));
     }
 
-    // ─── the caller's own account is read past row scope ───
+    // ─── saveMyAccount ───
+
+    @Test
+    void saveMyAccount_writesOnlyTheNickname() {
+        // Work contacts are the employee record's, and the login contact changes through a verified
+        // flow on UserProfile. A self-service save that copied email/mobile from the body would let
+        // any signed-in person move where their invitations and notices are delivered, unverified,
+        // and straight into uk_user_account_tenant_email.
+        UserAccountService accountService = mock(UserAccountService.class);
+        ReflectionTestUtils.setField(controller, "service", accountService);
+        UserAccount stored = new UserAccount();
+        stored.setId(42L);
+        stored.setNickname("Old Name");
+        stored.setEmail("alice@acme.com");
+        stored.setMobile("+6591234567");
+        when(accountService.getMyOwnAccount(42L)).thenReturn(java.util.Optional.of(stored));
+        when(accountService.updateOne(any(UserAccount.class))).thenReturn(true);
+
+        UserAccountDTO body = new UserAccountDTO();
+        body.setNickname("New Name");
+        body.setEmail("attacker@evil.example");
+        body.setMobile("+6500000000");
+
+        Context ctx = new Context();
+        ctx.setUserId(42L);
+        ctx.setTenantId(9L);
+        AtomicReference<ApiResponse<Void>> response = new AtomicReference<>();
+        ContextHolder.runWith(ctx, () -> response.set(controller.saveMyAccount(body)));
+
+        assertThat(response.get().isSuccess()).isTrue();
+        ArgumentCaptor<UserAccount> written = ArgumentCaptor.forClass(UserAccount.class);
+        verify(accountService).updateOne(written.capture());
+        assertThat(written.getValue().getNickname()).isEqualTo("New Name");
+        assertThat(written.getValue().getEmail()).isEqualTo("alice@acme.com");
+        assertThat(written.getValue().getMobile()).isEqualTo("+6591234567");
+    }
+
+    // ─── the caller's own account is read and written past row scope ───
 
     /**
-     * The self-service read takes the session's own row through {@code getMyOwnAccount}, which
-     * skips row scope — see its test on the service.
+     * The self-service endpoints read the session's own row through {@code getMyOwnAccount} (which
+     * skips row scope — see its test on the service) and write it with the scope skipped too; the
+     * mock refuses the write otherwise, as the real scope would for a role without a grant.
      */
     private UserAccountService ownAccount(UserAccount stored) {
         UserAccountService accountService = mock(UserAccountService.class);
         ReflectionTestUtils.setField(controller, "service", accountService);
         when(accountService.getMyOwnAccount(stored.getId())).thenReturn(java.util.Optional.of(stored));
+        when(accountService.updateOne(any(UserAccount.class))).thenAnswer(call ->
+                ContextHolder.getContext().isSkipPermissionCheck());
         return accountService;
     }
 
@@ -406,15 +451,34 @@ class UserAccountControllerTest {
     void getMyAccount_readsTheSessionsOwnRow() {
         UserAccount stored = new UserAccount();
         stored.setId(42L);
-        stored.setPreferredName("Alice");
+        stored.setNickname("Alice");
         UserAccountService accountService = ownAccount(stored);
 
         AtomicReference<ApiResponse<UserAccount>> response = new AtomicReference<>();
         ContextHolder.runWith(signedInAs(42L), () -> response.set(controller.getMyAccount()));
 
         assertThat(response.get().isSuccess()).isTrue();
-        assertThat(response.get().getData().getPreferredName()).isEqualTo("Alice");
+        assertThat(response.get().getData().getNickname()).isEqualTo("Alice");
         verify(accountService, never()).getById(any());
+    }
+
+    @Test
+    void saveMyAccount_writesTheCallersOwnRow_pastRowScope() {
+        UserAccount stored = new UserAccount();
+        stored.setId(42L);
+        stored.setNickname("Old Name");
+        UserAccountService accountService = ownAccount(stored);
+
+        UserAccountDTO body = new UserAccountDTO();
+        body.setNickname("New Name");
+        Context ctx = signedInAs(42L);
+        AtomicReference<ApiResponse<Void>> response = new AtomicReference<>();
+        ContextHolder.runWith(ctx, () -> response.set(controller.saveMyAccount(body)));
+
+        assertThat(response.get().isSuccess()).isTrue();
+        verify(accountService).updateOne(any(UserAccount.class));
+        // The skip is confined to the write: the caller's own context is left as it was.
+        assertThat(ctx.isSkipPermissionCheck()).isFalse();
     }
 
     @Test
@@ -519,92 +583,96 @@ class UserAccountControllerTest {
         verify(accountService).rehire(7L);
     }
 
-    // ─── links to hand over ───
+    // ─── the lock on a read that names its own fields ───
 
-    private static AccountLinkResult linkFor(String link, boolean setsPassword) {
-        return new AccountLinkResult(link, LocalDateTime.of(2026, 12, 21, 10, 0), "Ada L", "Acme", "ACME", "E0042",
-                setsPassword);
-    }
-
-    @Test
-    void resetPasswordLink_onTheCallersOwnTenantsRow_returnsWhatTheServiceIssued() {
-        rosterSeesTheRow();
-        accountServiceHolding(7L, 2L);
-        UserInvitationService invitationService = mock(UserInvitationService.class);
-        ReflectionTestUtils.setField(controller, "invitationService", invitationService);
-        AccountLinkResult issued = linkFor("https://hcm.example/set-password?token=t", true);
-        when(invitationService.resetPasswordLink(7L, 1L)).thenReturn(issued);
-        AtomicReference<AccountLinkResult> answer = new AtomicReference<>();
-
-        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.resetPasswordLink(7L).getData()));
-
-        assertThat(answer.get()).isEqualTo(issued);
-    }
-
-    @Test
-    void resetPasswordLink_onAnotherTenantsRow_orOnesOwn_isRefused_andNoLinkIsIssued() {
-        accountServiceHolding(7L, 9L);
-        UserInvitationService invitationService = mock(UserInvitationService.class);
-        ReflectionTestUtils.setField(controller, "invitationService", invitationService);
-
-        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.resetPasswordLink(7L)))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("User not found.");   // same answer as a nonexistent id: no existence leak
-        // The caller is account 1.
-        assertThatThrownBy(() -> asCallerIn(2L, Set.of("HR"), () -> controller.resetPasswordLink(1L)))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("You cannot reset the password of your own account.");
-
-        verify(invitationService, never()).resetPasswordLink(any(), any());
-    }
-
-    @Test
-    void invitationLink_answersTheWholeResult_notABareLink() {
-        rosterSeesTheRow();
-        accountServiceHolding(7L, 2L);
-        UserInvitationService invitationService = mock(UserInvitationService.class);
-        ReflectionTestUtils.setField(controller, "invitationService", invitationService);
-        AccountLinkResult issued = linkFor("https://hcm.example/join?token=t", false);
-        when(invitationService.invitationLink(7L, 1L)).thenReturn(issued);
-        AtomicReference<AccountLinkResult> answer = new AtomicReference<>();
-
-        asCallerIn(2L, Set.of("HR"), () -> answer.set(controller.invitationLink(7L).getData()));
-
-        assertThat(answer.get()).isEqualTo(issued);
-    }
-
-    // ─── the flags on a read that names its own fields ───
-
-    @Test
-    void searchList_withAnExplicitFieldList_readsWhatWasAskedFor_andStillBadgesTheRows() {
-        // The shape the production caller sends: a field list built from the table's columns. The
-        // flags are keyed by the row's id, which the ORM always returns, so nothing is added to
-        // the selection and nothing has to be taken back out.
-        credentials(Set.of(100L));
-        AtomicReference<List<String>> asked = new AtomicReference<>();
+    /**
+     * The roster table does not send "give me everything": it sends the field list built from its
+     * declared columns, and profileId is not among them. The ORM only auto-adds id / version /
+     * sliceId to a caller-supplied set, so the read came back with no person on any row and the
+     * lock badge was stamped false for the whole page — on every real request, while the
+     * hand-built rows above (which carry profileId already) stayed green.
+     *
+     * <p>Stubbed the way the ORM actually answers: profileId appears in the row only if the query
+     * asked for it.
+     */
+    private List<Map<String, Object>> searchListWithFields(List<String> fields, Map<Long, Long> peopleByAccount) {
         when(modelService.searchList(eq("UserAccount"), any())).thenAnswer(invocation -> {
-            asked.set(invocation.<FlexQuery>getArgument(1).getFields());
-            return List.of(accountRow(100L), accountRow(200L));
+            FlexQuery query = invocation.getArgument(1);
+            List<String> asked = query.getFields();
+            return peopleByAccount.entrySet().stream().map(entry -> {
+                Map<String, Object> row = new HashMap<>();
+                row.put("id", entry.getKey());
+                row.put("status", "Active");
+                if (asked == null || asked.isEmpty() || asked.contains("profileId")) {
+                    row.put("profileId", entry.getValue());
+                }
+                return row;
+            }).toList();
         });
         SearchListParams params = new SearchListParams();
-        params.setFields(List.of("status"));
+        params.setFields(fields);
         Context ctx = new Context();
         ctx.setTenantId(9L);
         ctx.setRoleCodes(Set.of("HR"));
+        return ContextHolder.callWith(ctx, () -> controller.searchList(params).getData());
+    }
 
-        List<Map<String, Object>> rows = ContextHolder.callWith(ctx, () -> controller.searchList(params).getData());
+    @Test
+    void searchList_withAnExplicitFieldList_stillBadgesTheLock_andHandsBackNoProfileId() {
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
 
-        assertThat(asked.get()).containsExactly("status");
+        // The shape the production caller sends: an explicit list built from the table's columns.
+        Map<Long, Long> peopleByAccount = new LinkedHashMap<>();
+        peopleByAccount.put(100L, 1L);
+        peopleByAccount.put(200L, 2L);
+        List<Map<String, Object>> rows = searchListWithFields(List.of("status"), peopleByAccount);
+
+        // Load-bearing: without borrowing profileId for the read, both rows report false here.
         assertThat(rows.get(0)).containsEntry("locked", true);
         assertThat(rows.get(1)).containsEntry("locked", false);
+        verify(identityService, times(1)).findPasswordLockedProfiles(Set.of(1L, 2L));
+        // Borrowed, not granted: the caller asked for status, so the person id goes back out again.
+        assertThat(rows).allSatisfy(row -> assertThat(row).doesNotContainKey("profileId"));
+    }
+
+    @Test
+    void searchList_whenTheCallerAskedForProfileId_itStaysInTheRow() {
+        // Only a BORROWED key is removed. Stripping one the caller named would break the column
+        // they asked to display.
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
+
+        List<Map<String, Object>> rows =
+                searchListWithFields(List.of("status", "profileId"), Map.of(100L, 1L));
+
+        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("profileId", 1L);
+    }
+
+    @Test
+    void searchList_withNoFieldList_isLeftAlone() {
+        // An empty/absent set already means every field — widening it would be a no-op that only
+        // risked turning "all fields" into "these two".
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
+
+        List<Map<String, Object>> rows = searchListWithFields(null, Map.of(100L, 1L));
+
+        assertThat(rows.get(0)).containsEntry("locked", true).containsEntry("profileId", 1L);
     }
 
     @Test
     void searchList_anAggregateQuery_isPassedThroughUntouched() {
         // The shape a chart sends: "count the accounts per status" — a field list plus groupBy,
-        // which is what flips FlexQuery.aggregate. A grouped row is not an account: there is
-        // nothing to badge and nobody to ask about.
-        UserCredentialService credentialService = credentials(Set.of());
+        // which is what flips FlexQuery.aggregate. Borrowing profileId into THAT selection is not a
+        // widening: the column would have to join the GROUP BY (one group per person, so the counts
+        // stop being per status) or be wrapped in an aggregate function. Either way the caller gets
+        // back a different result than it asked for.
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
         AtomicReference<List<String>> asked = new AtomicReference<>();
         when(modelService.searchList(eq("UserAccount"), any())).thenAnswer(invocation -> {
             FlexQuery query = invocation.getArgument(1);
@@ -628,16 +696,27 @@ class UserAccountControllerTest {
 
         // Load-bearing: the field set reaches the ORM exactly as the caller sent it.
         assertThat(asked.get()).containsExactly("status");
-        verify(credentialService, never()).findPasswordLockedAccounts(any());
-        assertThat(rows.get(0)).doesNotContainKey("locked");
+        // A grouped row is not an account, so there is nothing to badge and nobody to ask about.
+        verify(identityService, never()).findPasswordLockedProfiles(any());
+        assertThat(rows.get(0)).doesNotContainKey("locked").doesNotContainKey("profileId");
     }
 
     @Test
-    void getById_badgesTheRowToo() {
+    void getById_withAnExplicitFieldList_stillBadgesTheLock_andHandsBackNoProfileId() {
         rosterSeesTheRow();
-        credentials(Set.of(100L));
-        when(modelService.getById(eq("UserAccount"), any(), any(), any(), any()))
-                .thenAnswer(invocation -> Optional.of(accountRow(100L)));
+        UserIdentityService identityService = mock(UserIdentityService.class);
+        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of(1L));
+        when(modelService.getById(eq("UserAccount"), any(), any(), any(), any())).thenAnswer(invocation -> {
+            List<String> asked = invocation.getArgument(2);
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", 100L);
+            row.put("status", "Active");
+            if (asked != null && asked.contains("profileId")) {
+                row.put("profileId", 1L);
+            }
+            return Optional.of(row);
+        });
 
         GetByIdParams params = new GetByIdParams();
         params.setId(100L);
@@ -651,6 +730,6 @@ class UserAccountControllerTest {
             row = ContextHolder.callWith(ctx, () -> controller.getById(params).getData());
         }
 
-        assertThat(row).containsEntry("locked", true);
+        assertThat(row).containsEntry("locked", true).doesNotContainKey("profileId");
     }
 }

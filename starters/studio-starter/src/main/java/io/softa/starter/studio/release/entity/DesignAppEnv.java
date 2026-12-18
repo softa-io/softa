@@ -30,17 +30,13 @@ import io.softa.starter.studio.release.enums.DesignAppEnvType;
  * Ed25519 keypairs. Studio signs outgoing upgrade requests with {@code privateKey};
  * the runtime verifies against the corresponding {@code publicKey}. Rotation scope
  * is one env at a time — reissuing a keypair here does not disturb other runtimes.
- *
- * <p>Kept out of export and import ({@code enableImportExport = false}): an export reads an encrypted field
- * decrypted, so it would hand back the JDBC password and the signing private key.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Model(
         idStrategy = IdStrategy.DISTRIBUTED_LONG,
         versionLock = true,
-        defaultOrder = {"sequence", "name"},
-        enableImportExport = false
+        defaultOrder = {"sequence", "name"}
 )
 public class DesignAppEnv extends AuditableModel {
 

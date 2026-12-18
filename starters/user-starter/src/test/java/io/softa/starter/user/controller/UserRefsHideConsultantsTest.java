@@ -27,7 +27,7 @@ import static org.mockito.Mockito.when;
  * The member dialogs offer the same roster the User Accounts page does — consultants excluded.
  *
  * <p>This endpoint read the UserAccount model raw while every other roster read went through
- * {@link UserRosterScope}. So consultant accounts, hidden from the page since they were
+ * {@link UserRosterScope}. So consultant memberships, hidden from the page since they were
  * introduced, still turned up in Add-Members and Assign-Roles, where an administrator could grant a
  * role to somebody the tenant cannot see, edit, or deactivate.
  *
@@ -72,7 +72,10 @@ class UserRefsHideConsultantsTest {
         verify(modelService).searchList(eq("UserAccount"), sent.capture());
 
         String filters = String.valueOf(sent.getValue().getFilters());
-        assertThat(filters).contains("consultantId");
+        assertThat(filters).contains("consultant");
+        // Both halves: the flag is null on every membership that predates consultants, and a bare
+        // equals-false would empty the dialog of the entire existing roster.
+        assertThat(filters.toUpperCase()).contains("OR");
     }
 
     @Test

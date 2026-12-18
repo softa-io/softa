@@ -146,17 +146,6 @@ public @interface Model {
     boolean enableAuditLog() default true;
 
     /**
-     * Whether the file module may carry this model's rows into or out of a file: the export of a
-     * list (dynamic, by export template, or for re-import), the import, and a document generated
-     * from a row. Set {@code false} on a model whose rows must never leave the code that owns them —
-     * a password hash: every such request for the model is then refused, the platform
-     * administrator's included, before any permission is asked. The export and import endpoints
-     * serve every model by a parameter, so a model whose own endpoints are refused would still be
-     * reachable through them. Exposed as {@code SysModel.enableImportExport}.
-     */
-    boolean enableImportExport() default true;
-
-    /**
      * Marks a read-only model over a table it does NOT own — the table belongs to
      * another model in this app (e.g. a report projecting {@code Employee}'s table)
      * or to an external process (e.g. a BI pipeline). Effects:

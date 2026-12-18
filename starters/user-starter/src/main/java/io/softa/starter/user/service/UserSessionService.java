@@ -1,39 +1,38 @@
 package io.softa.starter.user.service;
 
-import java.util.Optional;
-
-import io.softa.framework.web.session.SessionRecord;
 import io.softa.framework.web.session.SessionRevokeReason;
 
 /**
- * Ending the sessions of an account from the account flows.
+ * Ending sessions by account or by person, on top of the framework's {@code SessionStore}.
  *
- * <p>Every method that revokes runs AFTER the surrounding transaction commits (immediately when
- * there is none): a session revoked by a change that then rolled back would sign people out for
- * nothing.
+ * <p>"A person's sessions" is the union of the sessions of every account the person holds; there is
+ * no per-person index to keep in step (see {@code SessionStore}).
  */
 public interface UserSessionService {
 
-    /** The session id the current request carries; null outside a request. */
+    /**
+     * The session id of the current request (cookie or {@code X-Session-Id}), or null outside a
+     * request or when it carries none.
+     */
     String currentSessionId();
 
-    /** The session the current request carries, read without sliding it; empty outside a request. */
-    Optional<SessionRecord> currentSession();
-
     /**
-     * Record on the current session that a verification code has just proven {@code identifier} to
-     * be its holder's — after they changed their mobile or email to it, so the session goes on
-     * listing the tenants that value opens without being asked to verify it again.
+     * End every session of one account — inside a transaction, once it commits (then returning 0).
      */
-    void proveCurrent(String identifier);
-
-    /** End every session of the account. */
     int revokeAccount(Long accountId, SessionRevokeReason reason);
 
     /**
-     * End the account's sessions because its password or its sign-in contact changed, sparing one.
-     *
-     * @param keepSessionId the session making the change, which stays; null ends them all
+     * End every session of every account of this person, except {@code keepSessionId} when given —
+     * the session the change was made from. Also voids every sign-in step this person has started
+     * but not finished (see {@link #credentialsChangedSince}). Inside a transaction the sessions end
+     * once it commits (then returning 0).
      */
-    int revokeAccount(Long accountId, String keepSessionId, SessionRevokeReason reason);
+    int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason);
+
+    /**
+     * Whether this person's sessions were ended for a credential change after {@code issuedAtMillis}.
+     * A single-use sign-in token issued before that must not be redeemed: whoever authenticated with
+     * the old number or password would otherwise still get a fresh session out of it.
+     */
+    boolean credentialsChangedSince(Long profileId, long issuedAtMillis);
 }

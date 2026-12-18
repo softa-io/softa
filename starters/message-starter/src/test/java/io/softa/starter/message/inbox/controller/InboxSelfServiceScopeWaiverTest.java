@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  *
  * <p><b>Why this is worth pinning</b>: it empties silently. The bell reports zero unread and an empty
  * list, which reads as "no notifications" rather than as a failure — the same defect on
- * the caller's own profile announced itself as a 400 and was fixed within the hour, while this one can sit
+ * {@code UserProfile} announced itself as a 400 and was fixed within the hour, while this one can sit
  * in a release indefinitely. Nobody files a bug against a quiet bell.
  *
  * <p>The waiver belongs on the controller, not on {@link InboxNotificationService}: this is the layer

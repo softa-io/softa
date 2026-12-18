@@ -20,20 +20,16 @@ public class UserAccountDTO {
     @Schema(description = "Username")
     private String username;
 
-    @Schema(description = "Preferred name")
-    private String preferredName;
-
-    @Schema(description = "Photo file ID")
-    private Long photoId;
+    @Schema(description = "Nickname")
+    private String nickname;
 
     /**
      * Create social account registration DTO
      */
-    public static UserAccountDTO forSocialRegistration(String username, String preferredName, Long photoId) {
+    public static UserAccountDTO forSocialRegistration(String username, String nickname) {
         UserAccountDTO dto = new UserAccountDTO();
         dto.setUsername(username);
-        dto.setPreferredName(preferredName);
-        dto.setPhotoId(photoId);
+        dto.setNickname(nickname);
         return dto;
     }
 

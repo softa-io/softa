@@ -19,7 +19,6 @@ import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.framework.orm.service.impl.EntityServiceImpl;
 import io.softa.starter.tenant.entity.TenantInfo;
 import io.softa.starter.tenant.enums.TenantStatus;
-import io.softa.starter.tenant.util.TenantCodes;
 
 /**
  * Default implementation of the framework {@link TenantInfoService} SPI, living in
@@ -92,27 +91,6 @@ public class TenantInfoServiceImpl extends EntityServiceImpl<TenantInfo, Long> i
         }
         TenantInfo tenantInfo = getTenantInfo(tenantId);
         return tenantInfo == null ? null : tenantInfo.getName();
-    }
-
-    @Override
-    public String getTenantCode(Long tenantId) {
-        if (tenantId == null) {
-            return null;
-        }
-        TenantInfo tenantInfo = getTenantInfo(tenantId);
-        return tenantInfo == null ? null : tenantInfo.getCode();
-    }
-
-    @Override
-    public Long findTenantIdByCode(String code) {
-        String stored = TenantCodes.normalize(code);
-        // Not a code at all: no tenant has it, and there is nothing to read.
-        if (!TenantCodes.isWellFormed(stored)) {
-            return null;
-        }
-        return this.searchOne(new Filters().eq(TenantInfo::getCode, stored))
-                .map(TenantInfo::getId)
-                .orElse(null);
     }
 
     @Override

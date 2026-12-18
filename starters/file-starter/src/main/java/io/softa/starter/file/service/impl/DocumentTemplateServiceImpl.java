@@ -29,7 +29,6 @@ import io.softa.starter.file.entity.DocumentTemplate;
 import io.softa.starter.file.enums.DocumentTemplateType;
 import io.softa.starter.file.pdf.PdfFileGenerator;
 import io.softa.starter.file.service.DocumentTemplateService;
-import io.softa.starter.file.support.ImportExportSwitch;
 import io.softa.starter.file.word.WordFileGenerator;
 
 /**
@@ -58,8 +57,6 @@ public class DocumentTemplateServiceImpl extends EntityServiceImpl<DocumentTempl
     public FileInfo generateDocument(Long templateId, Serializable rowId) {
         DocumentTemplate template = getTemplateById(templateId);
         String modelName = template.getModelName();
-        // A document of a row carries the row out as an export does.
-        ImportExportSwitch.assertExportable(modelName);
         Serializable formattedRowId = IdUtils.formatId(modelName, rowId);
         // Extract variables from template based on template type
         List<String> variables = extractTemplateVariables(template);

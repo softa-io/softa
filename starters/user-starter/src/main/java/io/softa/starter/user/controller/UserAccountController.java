@@ -23,6 +23,7 @@ import io.softa.framework.base.constant.BaseConstant;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.meta.ModelManager;
+import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.enums.ResponseCode;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.exception.UserNotFoundException;
@@ -33,6 +34,7 @@ import io.softa.framework.orm.domain.*;
 import io.softa.framework.orm.enums.ConvertType;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.utils.IdUtils;
+import io.softa.framework.orm.vo.ModelReference;
 import io.softa.framework.web.controller.EntityController;
 import io.softa.framework.web.dto.*;
 import io.softa.framework.web.response.ApiResponse;
@@ -46,7 +48,6 @@ import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.*;
 import io.softa.starter.message.push.service.AppPushDeviceService;
-import io.softa.starter.user.service.UserCredentialService;
 
 /**
  * UserAccount Controller
@@ -65,11 +66,12 @@ public class UserAccountController extends EntityController<UserAccountService, 
             "An account's status changes only through its actions: invite, revoke, freeze, unfreeze, unbind and re-hire.";
     private static final String NOT_DELETED =
             "Accounts are not deleted. Do not invite the person, or freeze the account, to keep them out.";
+    private static final String PROFILE_FIELD = "profileId";
     /** {@link UserAccount#getLocked()} — derived per row, never stored. */
     private static final String LOCKED_FIELD = "locked";
-    /** {@link UserAccount#getConsultantId()} — set when the platform mints a consultant's account,
-     *  never by a write that arrives here. See {@link #dropConsultantId}. */
-    private static final String CONSULTANT_ID_FIELD = "consultantId";
+    /** {@link UserAccount#getConsultant()} — set when the platform mints the membership, never by a
+     *  write that arrives here. See {@link #dropConsultantFlag}. */
+    private static final String CONSULTANT_FIELD = "consultant";
 
     @Autowired
     private SessionStore sessionStore;
@@ -93,15 +95,15 @@ public class UserAccountController extends EntityController<UserAccountService, 
     private UserRosterScope rosterScope;
 
     @Autowired
-    private UserCredentialService credentialService;
+    private UserIdentityService identityService;
 
     /**
      * Create a UserAccount from the standard create form. Routes through
-     * {@link #inviteFromRow}, so the account is made the way every account is — its names checked
-     * against the tenant's, a leaver's closed account reopened rather than doubled. Spring routes
-     * here over the templated {@code /{modelName}/createOne} (literal path is more specific).
+     * {@link #inviteFromRow} so the account is provisioned as INVITED and paired with a UserProfile
+     * (a bare generic create would leave it profile-less → login fails). Spring routes here over the
+     * templated {@code /{modelName}/createOne} (literal path is more specific).
      */
-    @Operation(summary = "Create a UserAccount through account provisioning")
+    @Operation(summary = "Create a UserAccount — provisions an INVITED account paired with a UserProfile")
     @PostMapping("/createOne")
     @DataMask
     @Transactional
@@ -109,7 +111,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success(inviteFromRow(row));
     }
 
-    @Operation(summary = "Create a UserAccount through account provisioning, and fetch it")
+    @Operation(summary = "Create a UserAccount and fetch — provisions an INVITED account paired with a UserProfile")
     @PostMapping("/createOneAndFetch")
     @DataMask
     @Transactional
@@ -117,7 +119,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success(fetchRef(inviteFromRow(row)));
     }
 
-    @Operation(summary = "Create UserAccounts, each through account provisioning")
+    @Operation(summary = "Create UserAccounts — each provisioned as an INVITED account paired with a UserProfile")
     @PostMapping("/createList")
     @Transactional
     public ApiResponse<List<Long>> createList(@RequestBody List<Map<String, Object>> rows) {
@@ -125,7 +127,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success(rows.stream().map(this::inviteFromRow).toList());
     }
 
-    @Operation(summary = "Create UserAccounts, each through account provisioning, and fetch them")
+    @Operation(summary = "Create UserAccounts and fetch — each provisioned as an INVITED account paired with a UserProfile")
     @PostMapping("/createListAndFetch")
     @DataMask
     @Transactional
@@ -135,25 +137,30 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Create an account from a UserAccount create payload through
-     * {@link UserAccountService#registerInvitedUser}, rather than as a bare row insert: that is
-     * where a new account's rules live — Pending, no password, names unique in the tenant, a
-     * leaver's closed account reopened. An admin then sends the invitation with the Invite action,
-     * or copies the invitation link.
+     * Provision a UserAccount create payload as an INVITED account paired with a UserProfile, rather
+     * than a bare row insert. A generic {@code createOne(UserAccount)} builds only the account and
+     * leaves it with no UserProfile — login's {@code getUserInfo} then throws "User profile not
+     * found" and the account can never sign in. Routing every HTTP create through
+     * {@link UserAccountService#registerInvitedUser} makes "create a user" mean "create an invited
+     * user (+ profile)"; an admin then sends the set-password mail via the Invite action
+     * (create/invite split, mirroring {@code AdminProvisioningService}).
      *
-     * <p>{@code username} / {@code email} / {@code mobile} / {@code preferredName} are read from the row.
-     * tenant_id is auto-stamped by that insert — for every caller, super-admin included — so a
-     * {@code tenantId} in the row is ignored: this endpoint creates a user in the caller's own
-     * tenant. Provisioning another tenant's first admin is a different operation with its own tenant
-     * argument ({@code AdminProvisioningService}). Only {@code policyId} is patched back, because
+     * <p>{@code email} / {@code mobile} / {@code nickname} are read from the row; username defaults
+     * to email‖mobile and status to INVITED (in {@code registerInvitedUser}). tenant_id is
+     * auto-stamped by that insert — for every caller, super-admin included — so a {@code tenantId} in
+     * the row is ignored: this endpoint creates a user in the caller's own tenant. Provisioning
+     * another tenant's first admin is a different operation with its own tenant argument
+     * ({@code AdminProvisioningService}). Only {@code policyId} is patched back, because
      * {@code registerInvitedUser} does not take it.
      */
     private Long inviteFromRow(Map<String, Object> row) {
-        String username = StringUtils.trimToNull(Objects.toString(row.get("username"), null));
         String email = StringUtils.trimToNull(Objects.toString(row.get("email"), null));
         String mobile = StringUtils.trimToNull(Objects.toString(row.get("mobile"), null));
-        String fullName = StringUtils.trimToNull(Objects.toString(row.get("preferredName"), null));
-        Long userId = service.registerInvitedUser(username, email, mobile, fullName).getId();
+        String fullName = StringUtils.trimToNull(Objects.toString(row.get("nickname"), null));
+        Assert.isTrue(email != null || mobile != null,
+                "An email or mobile is required to create a user.");
+        UserInfo user = service.registerInvitedUser(email, mobile, fullName);
+        Long userId = user.getUserId();
 
         // Post-insert patch: preserve an explicitly chosen security policy, which
         // registerInvitedUser has no parameter for.
@@ -192,9 +199,9 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notNull(row.get("id"), "`id` cannot be null or missing when updating data!");
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
-        dropConsultantId(row);
+        dropConsultantFlag(row);
         refuseStatus(row);
-        boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateKeepingJoinedContacts(
+        boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateCarryingLoginIdentifiers(
                 List.of(row), () -> modelService.updateOne(MODEL, row)));
         evictIfRolesTouched(row);
         return ApiResponse.success(ok);
@@ -208,10 +215,10 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notNull(row.get("id"), "`id` cannot be null or missing when updating data!");
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
-        dropConsultantId(row);
+        dropConsultantFlag(row);
         refuseStatus(row);
         Map<String, Object> result = onRosterAccounts(List.of(idOf(row)),
-                () -> service.updateKeepingJoinedContacts(List.of(row),
+                () -> service.updateCarryingLoginIdentifiers(List.of(row),
                         () -> modelService.updateOneAndFetch(MODEL, row, ConvertType.REFERENCE)));
         evictIfRolesTouched(row);
         return ApiResponse.success(result);
@@ -233,13 +240,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
         }
         FlexQuery flexQuery = QueryParams.convertParamsToFlexQuery(queryParams);
         boolean perRow = !flexQuery.isAggregate();
+        boolean borrowed = perRow && borrowProfileId(flexQuery);
         Page<Map<String, Object>> page = Page.of(queryParams.getPageNumber(), queryParams.getPageSize());
         return ApiResponse.success(rosterScope.call(() -> {
             flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
             Page<Map<String, Object>> result = modelService.searchPage(MODEL, flexQuery, page);
-            // An aggregate read returns grouped rows, not accounts: nothing to stamp.
             if (perRow) {
-                stampDerived(result == null ? null : result.getRows());
+                stampPasswordLock(result == null ? null : result.getRows(), borrowed);
             }
             return result;
         }));
@@ -258,10 +265,11 @@ public class UserAccountController extends EntityController<UserAccountService, 
         }
         FlexQuery flexQuery = SearchListParams.convertParamsToFlexQuery(searchListParams);
         boolean perRow = !flexQuery.isAggregate();
+        boolean borrowed = perRow && borrowProfileId(flexQuery);
         return ApiResponse.success(rosterScope.call(() -> {
             flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
             List<Map<String, Object>> rows = modelService.searchList(MODEL, flexQuery);
-            return perRow ? stampDerived(rows) : rows;
+            return perRow ? stampPasswordLock(rows, borrowed) : rows;
         }));
     }
 
@@ -287,12 +295,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
         if (getByIdParams.getSubQueries() != null && !getByIdParams.getSubQueries().isEmpty()) {
             subQueries.setQueryMap(getByIdParams.getSubQueries());
         }
-        List<String> fields = getByIdParams.getFields();
+        boolean borrowed = needsProfileId(getByIdParams.getFields());
+        List<String> fields = borrowed ? withProfileId(getByIdParams.getFields()) : getByIdParams.getFields();
         return ApiResponse.success(rosterScope.call(() -> {
             // Roster membership first, for EVERYONE — the same bounds the list reads apply, consultant
-            // accounts excluded. This used to ask only for the super-admin; an ordinary tenant admin
+            // memberships excluded. This used to ask only for the super-admin; an ordinary tenant admin
             // skipped it and read the row straight through the ORM's tenant filter, which a consultant's
-            // account in that tenant passes. So the User Accounts page said the row did not exist
+            // membership in that tenant passes. So the User Accounts page said the row did not exist
             // while getById handed over its name and contacts to anyone holding the id — and the audit
             // panel prints that id beside every change the consultant makes. Same answer as a
             // nonexistent record, so the check confirms nothing about ids it hides.
@@ -304,7 +313,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
                     .getById(MODEL, id, fields, subQueries, ConvertType.REFERENCE)
                     .orElse(null);
             if (row != null) {
-                stampDerived(List.of(row));
+                stampPasswordLock(List.of(row), borrowed);
             }
             return row;
         }));
@@ -323,7 +332,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     // Shadowed here one by one, and pinned by UserAccountShadowsGenericEndpointsTest so a generic
     // endpoint added to ModelController later fails a test instead of quietly reopening the gap.
     // The four copy endpoints are not shadowed: UserAccount is copyable = false, so the framework
-    // refuses them before any row is read — an account is not a thing to duplicate.
+    // refuses them before any row is read — a membership is not a thing to duplicate.
 
     @Operation(summary = "Get UserAccounts by IDs — roster-scoped; ids outside the roster are dropped, not refused")
     @PostMapping("/getByIds")
@@ -378,11 +387,11 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapIds(MODEL, rows);
         rows.forEach(row -> {
             dropDerivedLock(row);
-            dropConsultantId(row);
+            dropConsultantFlag(row);
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
-        boolean ok = onRosterAccounts(ids, () -> service.updateKeepingJoinedContacts(
+        boolean ok = onRosterAccounts(ids, () -> service.updateCarryingLoginIdentifiers(
                 rows, () -> modelService.updateList(MODEL, rows)));
         rows.forEach(this::evictIfRolesTouched);
         return ApiResponse.success(ok);
@@ -397,12 +406,12 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapIds(MODEL, rows);
         rows.forEach(row -> {
             dropDerivedLock(row);
-            dropConsultantId(row);
+            dropConsultantFlag(row);
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
         List<Map<String, Object>> result = onRosterAccounts(ids,
-                () -> service.updateKeepingJoinedContacts(rows,
+                () -> service.updateCarryingLoginIdentifiers(rows,
                         () -> modelService.updateListAndFetch(MODEL, rows, ConvertType.REFERENCE)));
         rows.forEach(this::evictIfRolesTouched);
         return ApiResponse.success(result);
@@ -421,14 +430,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Assert.notNull(values, "The updated data cannot be empty!");
         Assert.notTrue(values.containsKey(ROLES_FIELD),
                 "Roles are assigned per account, not by filter.");
-        // An email and a mobile each name one account of the tenant, and a joined account's are
-        // changed through its own flows (see updateKeepingJoinedContacts) — one value written to
-        // many rows could only collide.
+        // Contacts are login identifiers, each moved with its own account's person (see
+        // updateCarryingLoginIdentifiers) — and one value written to many rows could only collide.
         Assert.notTrue(values.containsKey("email") || values.containsKey("mobile"),
                 "Work email and mobile are changed per account, not by filter.");
         refuseStatus(values);
         dropDerivedLock(values);
-        dropConsultantId(values);
+        dropConsultantFlag(values);
         // Emptiness is judged on what SURVIVES the derived-field drops, not on what arrived. A
         // payload of nothing but `consultant` or `locked` passed the old order and then reached the
         // ORM with an empty SET clause — an error about SQL, or a count implying rows had been
@@ -531,40 +539,90 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Fill the derived columns on account rows: the employee record, and {@code locked}, true while
-     * password sign-in is locked.
+     * Fill the derived {@code locked} flag on account rows: true when the row's PERSON currently has
+     * their password login locked ({@code UserIdentity.passwordLockedUntil} in the future).
      *
-     * <p>The lock is not a status value: the row keeps reading Active, and the list badges it next
-     * to it. It lives on the account's credential and is read here rather than copied onto the
-     * account, so there are not two copies to disagree — it expires on a clock nothing writes to.
+     * <p>The lock is a SECOND AXIS, not a status value — the row keeps reading Active / Frozen /
+     * whatever, and the list badges the lock next to it. Deriving it here rather than storing a
+     * column on the membership is what keeps the two from disagreeing: the lock belongs to the
+     * person (so it is the same across their tenants) and it expires on a clock nothing writes to.
      *
-     * <p>A fixed number of queries per response, not per row: the page's accounts are collected first
-     * and resolved together.
+     * <p>ONE query per response, not per row: the page's people are collected first and resolved
+     * together. A roster of fifty rows is otherwise fifty credential reads.
      */
-    private List<Map<String, Object>> stampDerived(List<Map<String, Object>> rows) {
-        if (rows == null || rows.isEmpty()) {
-            return rows;
-        }
-        showClosedContacts(rows);
-        stampEmployee(rows);
-        Set<Long> accountIds = rows.stream().map(row -> idOf(row.get(ModelConstant.ID)))
-                .filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<Long> locked = credentialService.findPasswordLockedAccounts(accountIds);
-        for (Map<String, Object> row : rows) {
-            Long accountId = idOf(row.get(ModelConstant.ID));
-            // false, never null: the badge reads a boolean and a missing key would render as "unknown".
-            row.put(LOCKED_FIELD, accountId != null && locked.contains(accountId));
+    private List<Map<String, Object>> stampPasswordLock(List<Map<String, Object>> rows, boolean borrowedProfileId) {
+        stampPasswordLock(rows);
+        if (borrowedProfileId && rows != null) {
+            // Give the field list back exactly as asked for. The caller never requested profileId;
+            // leaving it in adds a person id to a response that was scoped to other columns.
+            rows.forEach(row -> row.remove(PROFILE_FIELD));
         }
         return rows;
     }
 
     /**
-     * A closed account's email and mobile columns show what it had when it closed. Closing moves
-     * both aside — the mailbox and the number go to the next hire — and keeps a copy for this list.
-     * Only rows whose read asked for the column are touched.
+     * Read the row's person even when the caller asked for a narrower field list.
+     *
+     * <p>The account table sends an explicit field set built from its own declared columns, and
+     * profileId is not one of them — the ORM only adds id / version / sliceId to a caller-supplied
+     * set, so {@link #profileIdOf} found nothing on every row of the real request and the lock badge
+     * was stamped false for everyone. An empty/absent set already means every field, so it is left
+     * alone; a non-empty one is widened here and narrowed back in {@link #stampPasswordLock}.
+     *
+     * <p>Only for a per-row read. An AGGREGATE query ({@link FlexQuery#isAggregate()} — set by any
+     * of groupBy / splitBy / aggFunctions) returns grouped rows, not accounts: there is no account
+     * for a lock to belong to, and adding a plain column to the selection is not a widening but a
+     * different query — profileId would either have to join the GROUP BY (splitting every group by
+     * person) or be wrapped in an aggregate function. Both change the caller's result, so an
+     * aggregate read is passed through exactly as it was sent; see the guards in
+     * {@link #searchPage} / {@link #searchList} for the matching skip of the stamping.
+     *
+     * @return whether profileId was borrowed, i.e. must be removed from the rows afterwards
+     */
+    private static boolean borrowProfileId(FlexQuery flexQuery) {
+        if (!needsProfileId(flexQuery.getFields())) {
+            return false;
+        }
+        flexQuery.setFields(withProfileId(flexQuery.getFields()));
+        return true;
+    }
+
+    /** Whether this caller-supplied field set has to be widened — see {@link #borrowProfileId}. */
+    private static boolean needsProfileId(List<String> fields) {
+        return !CollectionUtils.isEmpty(fields) && !fields.contains(PROFILE_FIELD);
+    }
+
+    /** A widened COPY: the caller's own list may be immutable, and mutating it is not ours to do. */
+    private static List<String> withProfileId(List<String> fields) {
+        List<String> widened = new ArrayList<>(fields);
+        widened.add(PROFILE_FIELD);
+        return widened;
+    }
+
+    private List<Map<String, Object>> stampPasswordLock(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return rows;
+        }
+        showClosedEmail(rows);
+        stampEmployee(rows);
+        Set<Long> people = rows.stream().map(UserAccountController::profileIdOf)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> locked = identityService.findPasswordLockedProfiles(people);
+        for (Map<String, Object> row : rows) {
+            Long profileId = profileIdOf(row);
+            // An account with no person cannot carry a person's lock — false, never null: the badge
+            // reads a boolean and a missing key would render as "unknown" in the UI.
+            row.put(LOCKED_FIELD, profileId != null && locked.contains(profileId));
+        }
+        return rows;
+    }
+
+    /**
+     * A closed account's email column shows the address it had when it closed. Closing clears the
+     * enterprise email itself — the mailbox goes to the next hire — and keeps a copy for this list.
+     * Only rows whose read asked for the email are touched.
      */
     private static final String EMAIL_FIELD = "email";
-    private static final String MOBILE_FIELD = "mobile";
     /** The employee record, by model name: an HR deployment has one, others do not. */
     private static final String EMPLOYEE_MODEL = "Employee";
     private static final String EMPLOYEE_NAME_FIELD = "employeeName";
@@ -600,36 +658,26 @@ public class UserAccountController extends EntityController<UserAccountService, 
         }
     }
 
-    private void showClosedContacts(List<Map<String, Object>> rows) {
+    private void showClosedEmail(List<Map<String, Object>> rows) {
         List<Long> ids = rows.stream()
-                .filter(row -> blankOf(row, EMAIL_FIELD) || blankOf(row, MOBILE_FIELD))
+                .filter(row -> row.containsKey(EMAIL_FIELD) && row.get(EMAIL_FIELD) == null)
                 .map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull)
                 .toList();
         if (ids.isEmpty()) {
             return;
         }
-        Map<Long, UserAccount> closed = service.searchList(new Filters()
+        Map<Long, String> closed = service.searchList(new Filters()
                         .in(ModelConstant.ID, ids)
                         .eq(UserAccount::getStatus, AccountStatus.DEACTIVATED)).stream()
-                .collect(Collectors.toMap(UserAccount::getId, account -> account));
+                .filter(account -> account.getClosedEmail() != null)
+                .collect(Collectors.toMap(UserAccount::getId, UserAccount::getClosedEmail));
         for (Map<String, Object> row : rows) {
-            UserAccount account = closed.get(idOf(row.get(ModelConstant.ID)));
-            if (account == null) {
-                continue;
-            }
-            if (blankOf(row, EMAIL_FIELD) && account.getClosedEmail() != null) {
-                row.put(EMAIL_FIELD, account.getClosedEmail());
-            }
-            if (blankOf(row, MOBILE_FIELD) && account.getClosedMobile() != null) {
-                row.put(MOBILE_FIELD, account.getClosedMobile());
+            String email = closed.get(idOf(row.get(ModelConstant.ID)));
+            if (email != null && row.containsKey(EMAIL_FIELD) && row.get(EMAIL_FIELD) == null) {
+                row.put(EMAIL_FIELD, email);
             }
         }
-    }
-
-    /** Whether the read asked for the field and it came back empty. */
-    private static boolean blankOf(Map<String, Object> row, String field) {
-        return row.containsKey(field) && row.get(field) == null;
     }
 
     private static Long idOf(Object value) {
@@ -640,6 +688,25 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return StringUtils.isNumeric(id) ? Long.valueOf(id) : null;
     }
 
+    /**
+     * The row's person id, whatever shape the read left it in: a raw number, a string (ids are
+     * serialized as strings on the paths a browser reads, which loses precision on a 19-digit long),
+     * or the {@code {id, displayName}} pair {@link ConvertType#REFERENCE} renders a MANY_TO_ONE as.
+     */
+    private static Long profileIdOf(Map<String, Object> row) {
+        Object value = row == null ? null : row.get(PROFILE_FIELD);
+        if (value instanceof ModelReference reference) {
+            value = reference.getId();
+        } else if (value instanceof Map<?, ?> reference) {
+            value = reference.get(ModelConstant.ID);
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        String id = value == null ? null : value.toString();
+        // Not a number at all → no person to ask about, rather than a 500 on a list read.
+        return StringUtils.isNumeric(id) ? Long.valueOf(id) : null;
+    }
 
 
     /**
@@ -671,17 +738,17 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * Strip the consultant from an inbound write.
+     * Strip the consultant flag from an inbound write.
      *
-     * <p>{@code consultantId} is set exactly once, when the platform mints a consultant's account,
-     * and the screens that pick people to configure hide rows that carry it. Accepting it from a tenant-side write would let one call
+     * <p>The flag is set exactly once, when the platform mints a consultant's membership, and every
+     * roster read hides rows that carry it. Accepting it from a tenant-side write would let one call
      * turn an employee into a hidden row nobody in the tenant can find again, or — on a row the caller
-     * should not have reached — turn a consultant's account into a visible employment they can
+     * should not have reached — turn a consultant's membership into a visible employment they can
      * then freeze and re-role. Silently dropped rather than refused, like the derived lock: a form
      * that round-trips the row as it read it must not fail for carrying a field it never edited.
      */
-    private static void dropConsultantId(Map<String, Object> row) {
-        row.remove(CONSULTANT_ID_FIELD);
+    private static void dropConsultantFlag(Map<String, Object> row) {
+        row.remove(CONSULTANT_FIELD);
     }
 
     /**
@@ -774,14 +841,14 @@ public class UserAccountController extends EntityController<UserAccountService, 
             refused.withErrorCode(SessionErrorCodes.SESSION_EXPIRED);
             throw refused;
         }
-        Long accountId = session == null ? null : session.accountId();
+        Long profileId = session == null ? null : session.profileId();
         if (sessionId != null) {
             sessionStore.revoke(sessionId, SessionRevokeReason.LOGOUT);
         }
-        // The device is dropped only for the account whose session this was.
+        // The device is dropped only for the person whose session this was.
         if (body != null && StringUtils.isNotBlank(body.getDeviceToken()) && pushDeviceService != null
-                && accountId != null) {
-            pushDeviceService.unregisterDevice(body.getDeviceToken(), accountId);
+                && profileId != null) {
+            pushDeviceService.unregisterDevice(body.getDeviceToken(), profileId);
         }
         CookieUtils.clearCookie(response, BaseConstant.SESSION_ID);
         return ApiResponse.success();
@@ -790,7 +857,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     // Lock / Unlock are gone. A manual lock and the automatic password lockout were two
     // mechanisms for two different things wearing one name: the lockout reacts to guessing, lives
     // on the credential and expires by itself, while freezing is an administrator's decision about
-    // an account that only an administrator lifts.
+    // a membership that only an administrator lifts.
     @Operation(summary = "Freeze a user account — suspends access until an administrator lifts it")
     @PostMapping("/freezeAccount")
     public ApiResponse<Void> freezeAccount(@RequestParam @NotNull Long id,
@@ -831,39 +898,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "A fresh link to a pending or invited account's invitation, to pass on yourself — "
-            + "nothing is sent, the earlier link stops working, and a pending account becomes Invited. With "
-            + "no email and no mobile a code can reach, the link alone joins by setting a password "
-            + "(setsPassword): pass the Org ID and Employee ID on with it")
-    @PostMapping("/invitationLink")
-    public ApiResponse<AccountLinkResult> invitationLink(@RequestParam @NotNull Long id) {
-        Long currentUserId = ContextHolder.getContext() == null ? null
-                : ContextHolder.getContext().getUserId();
-        return ApiResponse.success(
-                onRosterAccounts(List.of(id), () -> invitationService.invitationLink(id, currentUserId)));
-    }
-
-    /**
-     * Reset Password. Not for a consultant's account, which {@link #onOwnRosterAccount} refuses with
-     * every other tenant-side write; the service refuses the caller's own account, one not joined yet,
-     * a frozen or closed one, the accounts that sign in with verification codes only, a tenant
-     * administrator's, one with no Employee ID, and one a verification code reaches — its owner resets
-     * with Forgot password.
-     */
-    @Operation(summary = "Reset Password: a link that sets this account's password, for an account no "
-            + "verification code reaches, to pass on yourself — nothing is sent and nothing changes until it "
-            + "is used; using it signs the account out everywhere. Works once, for seven days; the earlier "
-            + "link stops working")
-    @PostMapping("/resetPasswordLink")
-    public ApiResponse<AccountLinkResult> resetPasswordLink(@RequestParam @NotNull Long id) {
-        validateNotSelf(id, "reset the password of");
-        Long currentUserId = ContextHolder.getContext() == null ? null
-                : ContextHolder.getContext().getUserId();
-        AccountLinkResult[] result = new AccountLinkResult[1];
-        onOwnRosterAccount(id, () -> result[0] = invitationService.resetPasswordLink(id, currentUserId));
-        return ApiResponse.success(result[0]);
-    }
-
     @Operation(summary = "Re-hire a former employee — reopens their closed account as Pending with "
             + "its previous work contacts; send a new invitation afterwards")
     @PostMapping("/rehire")
@@ -872,8 +906,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "The work contacts this account's employee record holds — what Update Login Contacts "
-            + "and Unbind & Re-invite will carry onto the account")
+    @Operation(summary = "The work contacts this account's employee record holds — what Reset User "
+            + "and Unbind & Re-invite will carry onto the membership")
     @GetMapping("/archiveWorkContacts")
     public ApiResponse<WorkContacts> archiveWorkContacts(@RequestParam @NotNull Long id) {
         // Read under the same admission as the operations that consume it: a caller who may reset
@@ -884,8 +918,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 () -> service.archiveContactsForAccount(id)));
     }
 
-    @Operation(summary = "Update Login Contacts: a joined account's mobile and email become the personal mobile "
-            + "and the Work Email on its employee record — signs out its devices and notifies the old ones")
+    @Operation(summary = "Reset a membership's work contacts — keeps the person, their password "
+            + "and their roles; moves the login identifier with the contact and notifies the old address")
     @PostMapping("/resetWorkContacts")
     public ApiResponse<Void> resetWorkContacts(@RequestParam @NotNull Long id,
             @RequestBody @Valid ResetWorkContactsDTO dto) {
@@ -893,21 +927,19 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
-    @Operation(summary = "An account the wrong person joined: sign them out, take the mobile and "
-            + "email from the employee record and invite again — invalidates any link still out. Returns "
-            + "whether the invitation could be sent; when not, copy the invitation link and pass it on")
+    @Operation(summary = "Unbind a membership from the wrong person, correct the work contacts "
+            + "and re-invite it — invalidates any link the wrong person still holds")
     @PostMapping("/unbindAndReinvite")
-    public ApiResponse<Boolean> unbindAndReinvite(@RequestParam @NotNull Long id,
+    public ApiResponse<Void> unbindAndReinvite(@RequestParam @NotNull Long id,
             @RequestBody @Valid UnbindAndReinviteDTO dto) {
-        // Not validateNotSelf-guarded like Freeze / Unfreeze: unbinding your OWN account signs you
-        // out of it, which is a foot-gun rather than a privilege escalation — and an admin who
-        // themselves joined the wrong account is exactly who needs this.
+        // Not validateNotSelf-guarded like Freeze / Unfreeze: unbinding your OWN membership detaches
+        // you from it, which is a foot-gun rather than a privilege escalation — and an admin who
+        // was themselves bound to the wrong membership is exactly who needs this.
         Long currentUserId = ContextHolder.getContext() == null ? null
                 : ContextHolder.getContext().getUserId();
-        boolean[] sent = new boolean[1];
-        onOwnRosterAccount(id, () -> sent[0] = invitationService.unbindAndReinvite(
+        onOwnRosterAccount(id, () -> invitationService.unbindAndReinvite(
                 id, dto.getReason(), currentUserId));
-        return ApiResponse.success(sent[0]);
+        return ApiResponse.success();
     }
 
     @Operation(summary = "Revoke the outstanding invitation — invalidates the link and returns "
@@ -971,7 +1003,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
             // queries the pair could disagree — a row visible to the first and not to the second —
             // and the failure that produces is a refusal nobody can reproduce.
             List<Map<String, Object>> visible = modelService.searchList(MODEL,
-                    new FlexQuery(List.of(ModelConstant.ID, CONSULTANT_ID_FIELD),
+                    new FlexQuery(List.of(ModelConstant.ID, CONSULTANT_FIELD),
                             rosterScope.scopeByTenant(new Filters().in(ModelConstant.ID, ids))));
             if (visible.size() != ids.stream().distinct().count()) {
                 throw new BusinessException("User not found.");
@@ -984,15 +1016,15 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /**
-     * A tenant may suspend a consultant's account. It may not otherwise administer it.
+     * A tenant may suspend a consultant's membership. It may not otherwise administer it.
      *
      * <p>Consultants are on the roster so the customer can say no to one without calling the
      * platform — that is a veto, not ownership. Everything else this controller offers would be the
      * tenant editing a row the platform minted, dated and will revoke: re-roling it decides nothing
-     * (a consultant's reach comes from the subscription), re-addressing it changes the mobile and email the
-     * platform keeps on the consultant's profile, and deleting it destroys the actor the tenant's own audit log points at.
+     * (a consultant's reach comes from the subscription), re-addressing it changes a PLATFORM login
+     * identifier, and deleting it destroys the actor the tenant's own audit log points at.
      *
-     * <p>Refused rather than silently ignored, unlike a consultantId on an inbound payload: a
+     * <p>Refused rather than silently ignored, unlike the consultant FLAG on an inbound payload: a
      * form that round-trips a row it read must not fail for carrying a field it never edited, but an
      * operator who clicked Delete on a consultant has asked for something specific and deserves to
      * be told it is not theirs to do.
@@ -1002,12 +1034,16 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private void refuseTenantSideConsultantWrite(List<Map<String, Object>> rows) {
         // No platform exemption, because there is nothing here for one to exempt. A consultant's
-        // account holds no role rows and lives in the customer's tenant, so it is outside the
+        // membership holds no role rows and lives in the customer's tenant, so it is outside the
         // super-admin's roster (UserRosterScope#scopeToAdminAccounts) and onRosterAccounts has
         // already refused it with "User not found." above. An exemption written here read as a
         // supported platform path and was never reachable; a future screen that needs one has to
         // widen the roster, not this.
-        boolean anyConsultant = rows.stream().anyMatch(row -> row.get(CONSULTANT_ID_FIELD) != null);
+        boolean anyConsultant = rows.stream().anyMatch(row -> {
+            Object flag = row.get(CONSULTANT_FIELD);
+            // Boolean or 1/0, depending on how the driver maps the column.
+            return Boolean.TRUE.equals(flag) || (flag instanceof Number n && n.intValue() == 1);
+        });
         if (anyConsultant) {
             throw new BusinessException("This is a consultant's account, managed by the platform. "
                     + "You can suspend it, but not change or remove it.");
@@ -1021,7 +1057,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * <p>The annotation is there so the platform super-admin can act on a roster row that sits in
      * another company, but it waives the ORM's tenant filter for EVERY caller: the service loads
      * the row by id with no tenant clause, so a tenant HR holding the grant could post another
-     * tenant's account id and reopen, re-address or unbind that account. {@link
+     * tenant's account id and reopen, re-address or unbind that membership. {@link
      * #onRosterAccounts} bounds only the super-admin (to the roster); this bounds everyone else to
      * their own tenant, by loading the row first and comparing its tenant to the caller's. The
      * refusal is the same "User not found." a nonexistent id gets, so the check does not confirm
@@ -1054,6 +1090,36 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return ApiResponse.success();
     }
 
+    @Operation(summary = "Whether the logged-in person still owes a first password")
+    @GetMapping("/mustSetMyPassword")
+    public ApiResponse<Boolean> mustSetMyPassword() {
+        return ApiResponse.success(service.mustSetMyPassword());
+    }
+
+    @Operation(summary = "Whether the logged-in person could still set a first password")
+    @GetMapping("/canSetMyFirstPassword")
+    public ApiResponse<Boolean> canSetMyFirstPassword() {
+        return ApiResponse.success(service.canSetMyFirstPassword());
+    }
+
+    @Operation(summary = "setMyFirstPassword")
+    @PostMapping("/setMyFirstPassword")
+    public ApiResponse<Void> setMyFirstPassword(@RequestBody @Valid SetFirstPasswordDTO dto) {
+        service.setMyFirstPassword(dto.getNewPassword());
+        return ApiResponse.success();
+    }
+
+    /**
+     * Writes the caller's own account row past row scope — the write half of
+     * {@link UserAccountService#getMyOwnAccount}, which says why. The row is the one that read
+     * returned for the session's user id, never one named by the request.
+     */
+    private <T> T onMyOwnAccount(Supplier<T> op) {
+        Context context = ContextHolder.cloneContext();
+        context.setSkipPermissionCheck(true);
+        return ContextHolder.callWith(context, op::get);
+    }
+
     @Operation(summary = "getMyAccount")
     @GetMapping("/getMyAccount")
     public ApiResponse<UserAccount> getMyAccount() {
@@ -1070,5 +1136,52 @@ public class UserAccountController extends EntityController<UserAccountService, 
         // setPassword(null) calls would not compile, and re-adding them elsewhere would only
         // re-create the leak this move removed.
         return ApiResponse.success(accountOpt.get());
+    }
+
+    @Operation(summary = "saveMyAccount")
+    @PostMapping("/saveMyAccount")
+    public ApiResponse<Void> saveMyAccount(@RequestBody @Valid UserAccountDTO myAccountDTO) {
+        Long currentUserId;
+        try {
+            currentUserId = ContextHolder.getContext().getUserId();
+            if (currentUserId == null) {
+                log.warn("Attempt to save current account without authenticated context.");
+                return new ApiResponse<>(ResponseCode.UNAUTHORIZED.getCode(), "User not authenticated.", null);
+            }
+        } catch (Exception e) {
+            log.error("Error retrieving user ID from context", e);
+            return new ApiResponse<>(ResponseCode.ERROR.getCode(), "Could not determine current user.", null);
+        }
+
+        try {
+            UserAccount existingAccount = service.getMyOwnAccount(currentUserId)
+                    .orElseThrow(() -> new BusinessException(ResponseCode.USER_NOT_FOUND,
+                            "Current user account not found for update."));
+
+            // Only the display name is the person's to edit here. The work email and mobile are
+            // owned by the employee record and read-only on the account; a change to the login
+            // contact goes through the verified flow on UserProfile. Copying them from the request
+            // would let any signed-in person, with no verification code and no per-tenant
+            // uniqueness check, redirect where this membership's invitations and notices are
+            // delivered — and collide with uk_user_account_tenant_email on the way.
+            existingAccount.setNickname(myAccountDTO.getNickname());
+
+            boolean success = this.onMyOwnAccount(() -> service.updateOne(existingAccount));
+
+            if (success) {
+                log.info("User account updated successfully for user ID: {}", currentUserId);
+                return ApiResponse.success();
+            } else {
+                log.error("Failed to update user account for user ID: {}. updateOne returned false.", currentUserId);
+                return new ApiResponse<>(ResponseCode.ERROR.getCode(), "Failed to update user account.", null);
+            }
+        } catch (BusinessException be) {
+            log.warn("BusinessException while saving account for user ID {}: {}", currentUserId, be.getMessage());
+            return new ApiResponse<>(be.getResponseCode() != null ? be.getResponseCode().getCode()
+                    : ResponseCode.BUSINESS_EXCEPTION.getCode(), be.getMessage(), null);
+        } catch (Exception e) {
+            log.error("Error saving current user account for ID: {}", currentUserId, e);
+            return new ApiResponse<>(ResponseCode.ERROR.getCode(), "Failed to save user account.", null);
+        }
     }
 }

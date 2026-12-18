@@ -12,16 +12,12 @@ import io.softa.framework.orm.entity.AuditableModel;
  * SysDataSource Model
  * The default datasource is configured in the spring.datasource configuration.
  * This model is used to configure additional external data sources.
- *
- * <p>Kept out of export and import ({@code enableImportExport = false}): the password is a database
- * credential.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Model(
         label = "External Data Source",
-        description = "Configure additional external data sources (the default is in spring.datasource).",
-        enableImportExport = false
+        description = "Configure additional external data sources (the default is in spring.datasource)."
 )
 public class SysDataSource extends AuditableModel {
 

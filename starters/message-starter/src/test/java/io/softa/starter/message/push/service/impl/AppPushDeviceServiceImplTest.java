@@ -44,11 +44,12 @@ import static org.mockito.Mockito.when;
 
 /**
  * Push devices: one token, one account at a time; dropped with the session it registered under, with
- * the account when it is frozen or closed, and only by its own account when named.
+ * the account when it is frozen or closed, and only by its own person when named.
  */
 class AppPushDeviceServiceImplTest {
 
     private static final Long ACCOUNT = 100L;
+    private static final Long ADA = 7L;
     private static final String TOKEN = "a1b2c3d4".repeat(8);
     private static final String SESSION = "session-1";
 
@@ -58,7 +59,7 @@ class AppPushDeviceServiceImplTest {
     AppPushDeviceServiceImplTest() {
         ReflectionTestUtils.setField(service, "sessionStore", sessionStore);
         when(sessionStore.peek(SESSION)).thenReturn(Optional.of(
-                new SessionRecord(ACCOUNT, 1L, "SMS_CODE", "+6591234567", "ios", "1.0.0", null, null, LocalDateTime.now())));
+                new SessionRecord(ACCOUNT, ADA, 1L, "ios", "1.0.0", null, null, LocalDateTime.now())));
         doReturn(1L).when(service).createOne(any(AppPushDevice.class));
         doReturn(true).when(service).updateOne(any(AppPushDevice.class), anyBoolean());
         doReturn(true).when(service).deleteByIds(anyList());
@@ -99,6 +100,7 @@ class AppPushDeviceServiceImplTest {
         verify(service).createOne(saved.capture());
         assertThat(saved.getValue().getPlatform()).isEqualTo("ios");
         assertThat(saved.getValue().getAccountId()).isEqualTo(ACCOUNT);
+        assertThat(saved.getValue().getProfileId()).isEqualTo(ADA);
         assertThat(saved.getValue().getTenantId()).isEqualTo(1L);
         assertThat(saved.getValue().getDeviceModel()).isEqualTo("iPhone15,2");
         // The session is kept as a digest only: the id itself is a bearer credential.
@@ -113,6 +115,7 @@ class AppPushDeviceServiceImplTest {
         existing.setDeviceToken(TOKEN);
         existing.setTenantId(1L);
         existing.setAccountId(999L);
+        existing.setProfileId(42L);
         stored(existing);
 
         signedIn(() -> service.register("android", TOKEN, "1.0.1", null, null));
@@ -120,6 +123,7 @@ class AppPushDeviceServiceImplTest {
         verify(service, never()).createOne(any(AppPushDevice.class));
         verify(service).updateOne(existing, false);
         assertThat(existing.getAccountId()).isEqualTo(ACCOUNT);
+        assertThat(existing.getProfileId()).isEqualTo(ADA);
         assertThat(existing.getLastSeenAt()).isNotNull();
     }
 
@@ -132,6 +136,7 @@ class AppPushDeviceServiceImplTest {
         elsewhere.setDeviceToken(TOKEN);
         elsewhere.setTenantId(2L);
         elsewhere.setAccountId(999L);
+        elsewhere.setProfileId(ADA);
         stored(elsewhere);
 
         signedIn(() -> service.register("ios", TOKEN, "1.0.1", null, null));
@@ -188,7 +193,7 @@ class AppPushDeviceServiceImplTest {
     @Test
     void aRenewedSession_keepsItsDevicesAlive_byTouchingOnlyLastSeen() {
         service.onSessionRenewed(new SessionRenewedEvent(SESSION,
-                new SessionRecord(ACCOUNT, 1L, "SMS_CODE", "+6591234567", "ios", "1.0.0", null, null, LocalDateTime.now())));
+                new SessionRecord(ACCOUNT, ADA, 1L, "ios", "1.0.0", null, null, LocalDateTime.now())));
 
         ArgumentCaptor<Filters> filters = ArgumentCaptor.forClass(Filters.class);
         ArgumentCaptor<AppPushDevice> values = ArgumentCaptor.forClass(AppPushDevice.class);
@@ -210,7 +215,7 @@ class AppPushDeviceServiceImplTest {
         // B signed in on A's device and registered: the row is B's, under B's session. A's late renewal must match
         // nothing, so it is a conditional update on A's session, never a read-and-write of the row.
         service.onSessionRenewed(new SessionRenewedEvent("session-of-a",
-                new SessionRecord(1L, 1L, "SMS_CODE", "+6591234567", "ios", "1.0.0", null, null, LocalDateTime.now())));
+                new SessionRecord(1L, 2L, 1L, "ios", "1.0.0", null, null, LocalDateTime.now())));
 
         ArgumentCaptor<Filters> filters = ArgumentCaptor.forClass(Filters.class);
         verify(service).updateByFilter(filters.capture(), any(AppPushDevice.class));
@@ -280,17 +285,16 @@ class AppPushDeviceServiceImplTest {
     }
 
     @Test
-    void namingAToken_dropsItOnlyForItsOwnAccount() {
+    void namingAToken_dropsItOnlyForItsOwnPerson() {
         signedIn(() -> service.unregisterMine(TOKEN));
 
-        assertThat(dropped(1).getFirst().toString()).contains("deviceToken").contains("accountId")
-                .contains(String.valueOf(ACCOUNT));
+        assertThat(dropped(1).getFirst().toString()).contains("deviceToken").contains("profileId").contains("7");
     }
 
     @Test
     void anEndedSession_takesItsDeviceWithIt() {
         service.onSessionRevoked(new SessionRevokedEvent(SESSION,
-                new SessionRecord(ACCOUNT, 1L, "SMS_CODE", "+6591234567", "ios", "1.0.0", null, null, LocalDateTime.now()),
+                new SessionRecord(ACCOUNT, ADA, 1L, "ios", "1.0.0", null, null, LocalDateTime.now()),
                 SessionRevokeReason.KICKED_BY_OTHER_DEVICE));
 
         assertThat(dropped(1).getFirst().toString()).contains(AppPushDeviceServiceImpl.sessionKey(SESSION));
@@ -316,6 +320,6 @@ class AppPushDeviceServiceImplTest {
             throw new IllegalStateException("db down");
         }).when(service).deleteByFilters(any(Filters.class));
 
-        service.unregisterAccount(ACCOUNT);
+        service.unregisterPerson(ADA);
     }
 }

@@ -297,7 +297,7 @@ public class FlowRecordApprovalsView {
         @Schema(description = "User id")
         private String id;
 
-        @Schema(description = "Display name: the employee's name, else the account's preferred name or username")
+        @Schema(description = "Display name: the employee's name, else the account's nickname or username")
         private String name;
     }
 }

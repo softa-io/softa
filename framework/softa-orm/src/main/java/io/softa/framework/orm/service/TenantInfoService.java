@@ -41,29 +41,6 @@ public interface TenantInfoService {
     }
 
     /**
-     * The code a tenant is named by at sign-in, as stored (upper case).
-     *
-     * @return the code, or null when the tenant is unknown
-     */
-    default String getTenantCode(Long tenantId) {
-        return null;
-    }
-
-    /**
-     * The tenant a typed tenant code names, whatever its status — for a sign-in that starts from the code
-     * (tenant code, user name, password), before any session exists. The code is matched as people type
-     * it: surrounding spaces and letter case do not matter.
-     *
-     * <p>Only the id, and only for an exact code: nothing here lists or searches tenants. Whether the
-     * tenant may be entered is {@link #isTenantActive}'s to say.
-     *
-     * @return the tenant's id, or null when no tenant has this code
-     */
-    default Long findTenantIdByCode(String code) {
-        return null;
-    }
-
-    /**
      * Whether the tenant has finished being provisioned — its seed data is in place and it is safe to let
      * users in.
      *

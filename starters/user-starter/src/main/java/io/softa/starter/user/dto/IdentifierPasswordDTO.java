@@ -4,21 +4,21 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 /**
- * Request body for {@code POST /login/loginByPassword}: the three things a password sign-in names.
+ * Request body for {@code POST /login/loginByPassword}.
  *
- * <p>A password belongs to one account in one tenant, so the tenant is named first — by its code —
- * and the account by its user name in that tenant. A mobile number or an email address signs in
- * with a verification code instead, and is not accepted here.
+ * <p>The identifier is whatever the person signs in with — a login email or a login mobile — so
+ * it carries no format constraint: an {@code @Email} check here silently refused every password
+ * login made from the Mobile tab, because "+6591234567" is not an email address. Which contact
+ * the value names is decided by the identity lookup, not by the shape of the string.
  */
 @Data
 public class IdentifierPasswordDTO {
 
-    /** Required wherever there are tenants; a deployment without them has no codes and ignores it. */
-    private String tenantCode;
-
-    @NotBlank(message = "User name cannot be empty!")
-    private String username;
+    @NotBlank(message = "Email or mobile cannot be empty!")
+    private String identifier;
 
     @NotBlank(message = "Password cannot be empty!")
     private String password;
+
+    private String tenantCode;
 }
