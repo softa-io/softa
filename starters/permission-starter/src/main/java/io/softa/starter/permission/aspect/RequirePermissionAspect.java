@@ -68,8 +68,8 @@ import lombok.extern.slf4j.Slf4j;
  * own, and the roles holding a standard action cannot say who may perform it. Otherwise, and on a request
  * the gate admitted on no permission (an endpoint every signed-in user may call), by the roles holding
  * {@code accessType}; under {@code report} a call the admitting roles would refuse, or a query they would
- * answer with another range, is logged. See
- * {@link CustomEndpointScope}.
+ * answer with another range, is logged — except where permission checks are skipped already, which
+ * {@code enforce} lets through too. See {@link CustomEndpointScope}.
  *
  * <p>Resolution (model inference, parameter lookup) is cached per method and
  * validated at startup by {@link RequirePermissionStartupValidator}; a resolution
@@ -79,6 +79,9 @@ import lombok.extern.slf4j.Slf4j;
 @Aspect
 @Component
 public class RequirePermissionAspect {
+
+    /** How many ids a warning names; a batch call may carry a thousand. */
+    private static final int LOGGED_IDS = 10;
 
     private final PermissionService permissionService;
 
@@ -116,6 +119,7 @@ public class RequirePermissionAspect {
         AdmittedRequest admitted = AdmittedRequest.current();
         Set<String> admitting = admitted == null ? Set.of() : admitted.permissions();
         boolean byAdmitting = mode == CustomEndpointScope.ENFORCE && !admitting.isEmpty();
+        boolean report = mode == CustomEndpointScope.REPORT && !admitting.isEmpty() && !checksSkipped();
 
         // ── ① verify / rewrite — flag still closed, real scope applies
         for (ResolvedScope scope : scopes) {
@@ -144,12 +148,11 @@ public class RequirePermissionAspect {
                     permissionService.checkIdsAccessHeldBy(scope.model(), ids, scope.accessType(), admitting);
                 } else {
                     permissionService.checkIdsAccess(scope.model(), ids, scope.accessType());
-                    if (mode == CustomEndpointScope.REPORT && !admitting.isEmpty()
-                            && !permissionService.holdsOn(scope.model(), ids, admitting)) {
-                        log.warn("Custom endpoint scope (report): would refuse {} — model={}, ids={},"
+                    if (report && !permissionService.holdsOn(scope.model(), ids, admitting)) {
+                        log.warn("Custom endpoint scope (report): would refuse {} — model={}, {} id(s), first {},"
                                         + " admitted on {}; no role holding one of them reaches every id",
                                 method.getDeclaringClass().getSimpleName() + "." + method.getName(),
-                                scope.model(), ids, admitting);
+                                scope.model(), ids.size(), ids.stream().limit(LOGGED_IDS).toList(), admitting);
                     }
                 }
             }
@@ -160,7 +163,6 @@ public class RequirePermissionAspect {
                     args[scope.filterIndex()] = permissionService.appendScopeAccessFiltersHeldBy(scope.model(), base,
                             scope.accessType(), admitting);
                 } else {
-                    boolean report = mode == CustomEndpointScope.REPORT && !admitting.isEmpty();
                     Filters asked = report ? base.deepCopy() : null;
                     Filters scoped = AccessScope.callAs(scope.accessType(),
                             () -> permissionService.appendScopeAccessFilters(scope.model(), base));
@@ -202,6 +204,19 @@ public class RequirePermissionAspect {
                             + " the roles holding one of them reach another range",
                     method.getDeclaringClass().getSimpleName() + "." + method.getName(), scope.model(), admitting);
         }
+    }
+
+    /**
+     * Whether the call runs with permission checks off already, or with nobody behind it: {@code enforce} lets
+     * such a call through, so there is nothing to report. {@code holdsOn} cannot say so — it answers for the
+     * person whether or not the call skips the checks.
+     */
+    private static boolean checksSkipped() {
+        if (!ContextHolder.existContext()) {
+            return true;
+        }
+        Context ctx = ContextHolder.getContext();
+        return ctx.isSkipPermissionCheck() || ctx.getUserId() == null;
     }
 
     private CustomEndpointScope mode() {

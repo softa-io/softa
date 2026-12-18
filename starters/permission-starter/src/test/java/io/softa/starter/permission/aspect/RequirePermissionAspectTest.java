@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.LongStream;
 
 import ch.qos.logback.core.read.ListAppender;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -606,13 +607,18 @@ class RequirePermissionAspectTest {
     /** Runs the aspect inside a request the endpoint gate admitted on {@code permissions}. */
     private static void admittedOn(Set<String> permissions, RequirePermissionAspect aspect, ProceedingJoinPoint jp)
             throws Throwable {
+        admittedOn(permissions, userContext(), aspect, jp);
+    }
+
+    private static void admittedOn(Set<String> permissions, Context context, RequirePermissionAspect aspect,
+                                   ProceedingJoinPoint jp) throws Throwable {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/LeaveRequest/approve");
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         try {
             if (permissions != null) {
                 AdmittedRequest.record(request, "/LeaveRequest/approve", permissions);
             }
-            ContextHolder.callWith(userContext(), () -> aspect.enforce(jp));
+            ContextHolder.callWith(context, () -> aspect.enforce(jp));
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }
@@ -744,6 +750,41 @@ class RequirePermissionAspectTest {
 
         assertThat(logged(() -> admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.REPORT),
                 joinPoint(m, new Object[]{new Filters()}, args -> List.of())))).isEmpty();
+    }
+
+    @Test
+    void report_whereChecksAreSkippedAlready_asksAndLogsNothing() throws Throwable {
+        // enforce lets such a call through, so reporting it would announce a refusal that never comes.
+        PermissionService permissionService = mock(PermissionService.class);
+        Context skipping = userContext();
+        skipping.setSkipPermissionCheck(true);
+        RequirePermissionAspect aspect = aspectIn(permissionService, CustomEndpointScope.REPORT);
+        Method byId = method(LeaveRequestController.class, "approve", Long.class);
+        Method byFilter = method(LeaveRequestController.class, "customList", Filters.class);
+
+        List<String> warnings = logged(() -> {
+            admittedOn(CANCEL, skipping, aspect, joinPoint(byId, new Object[]{42L}, args -> null));
+            admittedOn(CANCEL, skipping, aspect, joinPoint(byFilter, new Object[]{new Filters()}, args -> List.of()));
+        });
+
+        assertThat(warnings).isEmpty();
+        verify(permissionService, never()).holdsOn(anyString(), anyCollection(), any());
+        verify(permissionService, never()).appendScopeAccessFiltersHeldBy(anyString(), any(), any(), any());
+    }
+
+    @Test
+    void report_aBatch_namesItsSizeAndOnlyTheFirstIds() throws Throwable {
+        PermissionService permissionService = mock(PermissionService.class);
+        when(permissionService.holdsOn(eq("Employee"), anyCollection(), any())).thenReturn(false);
+        when(permissionService.holdsOn(eq("LeaveRequest"), anyCollection(), any())).thenReturn(true);
+        Method m = method(LeaveRequestController.class, "transfer", List.class, Long.class);
+        List<Long> ids = LongStream.rangeClosed(1001, 2000).boxed().toList();
+
+        assertThat(logged(() -> admittedOn(CANCEL, aspectIn(permissionService, CustomEndpointScope.REPORT),
+                joinPoint(m, new Object[]{ids, 7L}, args -> null))))
+                .singleElement().asString()
+                .contains("1000 id(s)", "[1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010]")
+                .doesNotContain("1011");
     }
 
     @Test
