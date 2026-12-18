@@ -37,6 +37,15 @@ public interface AccountInfoService {
     void saveMyProfile(MyProfileDTO profile);
 
     /**
+     * The signed-in person changes what their account is called — its Preferred Name, which is the
+     * account's own: the record the application took it from is not written. Never blank, an account
+     * is always called something; not for a consultant's account, whose name is the consultant's.
+     *
+     * @return the name as stored
+     */
+    String changeMyPreferredName(String preferredName);
+
+    /**
      * Replace the signed-in account's photo with an uploaded picture.
      *
      * <p>The general upload ({@code /file/uploadFileToField}) asks for UPDATE on the account model,

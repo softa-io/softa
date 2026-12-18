@@ -63,8 +63,8 @@ import io.softa.starter.user.util.PermissionSnapshotKey;
  * payload via the {@code useUIContext} hook (cached 30s; 401 triggers refetch).
  *
  * <p>Also who the signed-in account is ({@code /me/userInfo}) and the part of it the person may change
- * ({@code /me/profile}): the account's own name, photo, language and timezone, in the tenant they are
- * signed in to.
+ * ({@code /me/profile}, {@code /me/preferredName}, {@code /me/photo}): the account's own name, photo,
+ * language and timezone, in the tenant they are signed in to.
  *
  * <p>Also the holder of the signed-in account changing its password, its mobile and its email
  * ({@link MyCredentialService}). Each acts on the caller's own account only, so the application lists
@@ -105,6 +105,16 @@ public class MeController {
     public ApiResponse<Void> saveProfile(@RequestBody MyProfileDTO body) {
         accountInfoService.saveMyProfile(body);
         return ApiResponse.success();
+    }
+
+    @PostMapping("/preferredName")
+    @Operation(summary = "Change what the signed-in account is called")
+    public ApiResponse<String> changePreferredName(@RequestBody PreferredNameRequest body) {
+        return ApiResponse.success(accountInfoService.changeMyPreferredName(body == null ? null : body.preferredName()));
+    }
+
+    /** @param preferredName the account's new Preferred Name; never blank */
+    public record PreferredNameRequest(String preferredName) {
     }
 
     @PostMapping("/photo")

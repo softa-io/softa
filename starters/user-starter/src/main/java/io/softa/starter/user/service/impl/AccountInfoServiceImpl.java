@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,9 @@ public class AccountInfoServiceImpl implements AccountInfoService, UserInfoServi
     private static final String MODEL = UserAccount.class.getSimpleName();
 
     /** What {@link #getMyProfile} serves; nothing else of the row leaves through it. */
+    /** The width of {@code UserAccount.preferredName}. */
+    static final int PREFERRED_NAME_MAX = 128;
+
     private static final List<String> PROFILE_FIELDS = List.of(
             LambdaUtils.getAttributeName(UserAccount::getId),
             LambdaUtils.getAttributeName(UserAccount::getPreferredName),
@@ -191,6 +195,28 @@ public class AccountInfoServiceImpl implements AccountInfoService, UserInfoServi
             modelService.updateOne(MODEL, row);
             this.evictUserInfo(accountId);
             return null;
+        });
+    }
+
+    @Override
+    public String changeMyPreferredName(String preferredName) {
+        String name = StringUtils.trimToNull(preferredName);
+        Assert.notTrue(name == null, "Enter your preferred name.");
+        Assert.isTrue(name.length() <= PREFERRED_NAME_MAX,
+                "Preferred Name can be at most {0} characters.", PREFERRED_NAME_MAX);
+        return asSelf(() -> {
+            Long accountId = ContextHolder.getContext().getUserId();
+            UserAccount account = accountService.getById(accountId)
+                    .orElseThrow(() -> new BusinessException("Current user not found."));
+            // A consultant's accounts all carry the consultant's name; it is not this account's to change.
+            Assert.isTrue(account.getConsultantId() == null,
+                    "A consultant's name is changed by the platform administrator.");
+            Map<String, Object> row = new HashMap<>();
+            row.put(LambdaUtils.getAttributeName(UserAccount::getId), accountId);
+            row.put(LambdaUtils.getAttributeName(UserAccount::getPreferredName), name);
+            modelService.updateOne(MODEL, row);
+            this.evictUserInfo(accountId);
+            return name;
         });
     }
 

@@ -344,6 +344,12 @@ picture is stored against the account's own row and saved on it in one call. The
 (`/file/uploadFileToField`) asks for UPDATE on `UserAccount`, which an ordinary employee does not
 hold, so it cannot serve here. `POST /me/profile` with `photoId: null` takes the photo away.
 
+The holder changes what the account is called with `POST /me/preferredName` (`preferredName`, never
+blank, at most 128 characters; the answer is the name as stored). It is the account's own column:
+the record an application took the name from is not written, and that application carries a name
+to the account again only when its own record changes (`syncNames`). A consultant's account is
+refused — its name is the consultant's.
+
 Two consequences of caching `tenantName`:
 
 - Entries cached before `tenantName` existed carry none. Delete the `user-info:*` keys once after

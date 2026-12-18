@@ -8,7 +8,8 @@ import io.softa.starter.user.enums.UserLayoutDensity;
 
 /**
  * What a person may change about their own account in the tenant they are signed in to. The name is
- * not here: it is written by the application that owns it and read-only to the person.
+ * not here: the application that owns the person's record writes it, and the person changes it with
+ * a call of its own ({@code POST /me/preferredName}), so a save of the rest never blanks it.
  */
 @Schema(name = "MyProfileDTO")
 public record MyProfileDTO(

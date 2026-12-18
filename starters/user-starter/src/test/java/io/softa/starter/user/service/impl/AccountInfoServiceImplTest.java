@@ -169,6 +169,39 @@ class AccountInfoServiceImplTest {
         verify(cache).clear(RedisConstant.USER_INFO + ACCOUNT);
     }
 
+    /** The name is the account's own: its holder changes it on their own row, and nowhere else. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void changingMyPreferredName_writesMyOwnRow_whateverMyRolesGrant_andDropsTheCachedUserInfo() {
+        when(modelService.updateOne(eq("UserAccount"), any(Map.class))).thenAnswer(inv -> {
+            assertThat(ContextHolder.getContext().isSkipPermissionCheck()).isTrue();
+            return true;
+        });
+
+        assertThat(signedIn(() -> service.changeMyPreferredName("  Addie "))).isEqualTo("Addie");
+
+        ArgumentCaptor<Map<String, Object>> row = ArgumentCaptor.forClass(Map.class);
+        verify(modelService).updateOne(eq("UserAccount"), row.capture());
+        assertThat(row.getValue()).containsOnly(Map.entry("id", ACCOUNT), Map.entry("preferredName", "Addie"));
+        verify(cache).clear(RedisConstant.USER_INFO + ACCOUNT);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aPreferredName_isNeverBlank_norLongerThanItsColumn_norAConsultantsToChange() {
+        assertThatThrownBy(() -> signedIn(() -> service.changeMyPreferredName("  ")))
+                .hasMessageContaining("Enter your preferred name");
+        assertThatThrownBy(() -> signedIn(() -> service.changeMyPreferredName("x".repeat(129))))
+                .hasMessageContaining("at most 128 characters");
+
+        // A consultant's accounts carry the consultant's name.
+        account.setConsultantId(9L);
+        assertThatThrownBy(() -> signedIn(() -> service.changeMyPreferredName("Addie")))
+                .hasMessageContaining("platform administrator");
+
+        verify(modelService, never()).updateOne(anyString(), any(Map.class));
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void changingMyPhoto_storesThePictureOnMyOwnRow_whateverMyRolesGrant() {
