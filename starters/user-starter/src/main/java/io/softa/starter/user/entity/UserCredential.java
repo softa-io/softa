@@ -23,9 +23,12 @@ import io.softa.framework.orm.enums.OnDelete;
  * <p>Its own model rather than columns on {@link UserAccount}, because the two have opposite exposure:
  * the account list is ordinary browsable data, a password hash is not. Nothing reads or writes this
  * model but {@code UserCredentialService}; every generic model endpoint for it is refused
- * ({@code UserCredentialController}). For the same reason it keeps no change log: a log entry holds the
- * row before and after, and the Audit Log would hand the hashes to whoever may read it. Who set or reset a
- * password is in the security log.
+ * ({@code UserCredentialController}), and the export, import and document endpoints, which name the
+ * model in a parameter rather than in the path, refuse it too ({@code enableImportExport = false}) —
+ * to everybody: a tenant administrator reads past row scope, and would otherwise export the tenant's
+ * hashes or import a known one onto another administrator. For the same reason it keeps no change
+ * log: a log entry holds the row before and after, and the Audit Log would hand the hashes to whoever
+ * may read it. Who set or reset a password is in the security log.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -33,7 +36,8 @@ import io.softa.framework.orm.enums.OnDelete;
         idStrategy = IdStrategy.DISTRIBUTED_LONG,
         multiTenant = true,
         copyable = false,
-        enableAuditLog = false
+        enableAuditLog = false,
+        enableImportExport = false
 )
 @Index(indexName = "uk_user_credential_account", fields = {"accountId"}, unique = true)
 public class UserCredential extends AuditableModel {

@@ -46,7 +46,10 @@ has two accounts that know nothing of each other:
   Within the tenant its `username`, its `email` and its `mobile` each name one account (three
   unique indexes); another tenant's account with the same email or number is another account.
 - `UserCredential` — that account's **password**, when it has one: one row per account, in the
-  account's tenant. An account without a row signs in with a verification code.
+  account's tenant. An account without a row signs in with a verification code. No endpoint serves
+  it: its generic model endpoints are refused (`UserCredentialController`), and export, import and
+  document generation refuse it too (`@Model(enableImportExport = false)`) — a tenant administrator
+  reads past row scope, and would otherwise export the tenant's hashes or import a known one.
 
 What connects two accounts of one person is only what they can prove at sign-in: a code sent to a
 mobile or an email opens **every joined account registered with it**, in whichever tenants, and the
@@ -632,7 +635,11 @@ entities, the columns the model no longer declares are dropped: `user_account.pr
 account is the one whose `consultant_id` is set — step 7 fills it), and `profile_id` on
 `user_security_log`, `user_login_history` and `app_push_device`; and `user_account.nickname` is
 renamed `preferred_name`, its values kept (`renamedFrom`). Where the scanner does not manage the
-package, the same rename is done by hand before the new jar starts. The tables `user_profile` and
+package, the same rename is done by hand before the new jar starts. The catalog gains
+`sys_model.enable_import_export` (default on), and the `UserCredential` row turns it off — that is what
+keeps the password hashes out of export and import; the boot does both wherever the scanner runs. An
+environment with an empty `scanner-scope` adds the column and sets that row's value to false itself, and a
+Studio adds the same column to `design_model`. The tables `user_profile` and
 `user_identity` stay, with their `sys_model` rows, as models without a class; dropping them is a
 later, manual cleanup. A deployment that wants the person-to-account links afterwards — to check the
 migration against — copies `user_account (id, tenant_id, profile_id)` into a table of its own in

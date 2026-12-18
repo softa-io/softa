@@ -42,5 +42,13 @@
   {
     "original": "The datetime field `{0}` is incorrect: `{1}`",
     "translation": "日期时间字段`{0}`格式不正确：`{1}`"
+  },
+  {
+    "original": "{0} cannot be exported.",
+    "translation": "{0} 不允许导出。"
+  },
+  {
+    "original": "{0} cannot be imported.",
+    "translation": "{0} 不允许导入。"
   }
 ]

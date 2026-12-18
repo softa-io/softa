@@ -60,6 +60,12 @@ oss:
 - General path: `modelName/uuid/fileName`
 - Multi-tenancy path: `tenantId/modelName/uuid/fileName`
 
+**A model that turns the file module off** (`@Model(enableImportExport = false)`, e.g. `UserCredential`)
+is refused by every way in or out of a file — export, export for re-import, import, a document generated
+from a row — whoever asks, the platform administrator included, before any permission is asked
+(`ImportExportSwitch`). These endpoints name the model in a parameter, so a model whose own endpoints are
+refused would otherwise still be reachable here.
+
 ## A. Data Import
 File Starter supports two import modes:
 1. Import by configured template (ImportTemplate + ImportTemplateField)

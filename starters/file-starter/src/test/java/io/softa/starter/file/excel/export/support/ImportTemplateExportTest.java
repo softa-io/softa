@@ -106,6 +106,7 @@ class ImportTemplateExportTest {
         modelManager = Mockito.mockStatic(ModelManager.class);
         modelManager.when(() -> ModelManager.existModel(anyString()))
                 .thenAnswer(call -> catalog.containsKey(call.<String>getArgument(0)));
+        modelManager.when(() -> ModelManager.isImportExportEnabled(anyString())).thenReturn(true);
         modelManager.when(() -> ModelManager.existField(anyString(), anyString()))
                 .thenAnswer(call -> catalog.getOrDefault(call.<String>getArgument(0), Map.of())
                         .containsKey(call.<String>getArgument(1)));

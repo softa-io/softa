@@ -1183,6 +1183,18 @@ public class ModelManager {
     }
 
     /**
+     * Check whether the file module may carry the model's rows into or out of a file — export,
+     * import, a document generated from a row ({@code @Model(enableImportExport = ...)}).
+     *
+     * @param modelName model name
+     * @return false only when the model explicitly turns it off (null reads as enabled)
+     */
+    public static boolean isImportExportEnabled(String modelName) {
+        validateModel(modelName);
+        return !Boolean.FALSE.equals(modelMap().get(modelName).getEnableImportExport());
+    }
+
+    /**
      * Check whether the model is a read-only projection over a table it does not
      * own ({@code @Model(projection = ...)}) — the write APIs are disabled for it.
      *

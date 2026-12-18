@@ -11,7 +11,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
 import io.softa.framework.base.exception.PermissionException;
+import io.softa.framework.orm.annotation.Model;
 import io.softa.framework.web.controller.ModelController;
+import io.softa.starter.user.entity.UserCredential;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,6 +24,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>A path the controller does not declare falls through to {@link ModelController}'s templated
  * {@code /{modelName}/...}, which serves password hashes to any role granted the model.
  * Pinned by enumeration, so a generic endpoint added later fails here instead of reopening that.
+ *
+ * <p>The export, import and document endpoints name the model in a parameter, not in the path, so no
+ * controller here can refuse them: the model turns the file module off instead.
  */
 class UserCredentialRefusesGenericEndpointsTest {
 
@@ -51,6 +56,13 @@ class UserCredentialRefusesGenericEndpointsTest {
         assertThat(unguarded)
                 .as("generic model endpoints reachable as /UserCredential/... — refuse each in the controller")
                 .isEmpty();
+    }
+
+    @Test
+    void theFileModuleIsTurnedOff() {
+        assertThat(UserCredential.class.getAnnotation(Model.class).enableImportExport())
+                .as("export / import / document endpoints would serve the hashes to a tenant administrator")
+                .isFalse();
     }
 
     @Test

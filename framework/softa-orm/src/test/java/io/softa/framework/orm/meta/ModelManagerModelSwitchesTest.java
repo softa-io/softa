@@ -19,15 +19,16 @@ import io.softa.framework.orm.utils.BeanTool;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * {@code @Model(enableAuditLog = ...)} as {@link ModelManager} reads it from {@code sys_model}.
+ * The model switches {@code @Model(enableAuditLog = ...)} and {@code @Model(enableImportExport = ...)}
+ * as {@link ModelManager} reads them from {@code sys_model}.
  *
- * <p>Only an explicit false turns a model's audit log off. The meta row mapper reads a NULL column
- * into a primitive as false, so a NULL row — or a primitive {@code MetaModel} field — would switch
- * logging off for a model nobody asked to change. The rows here go through that same mapper, as
+ * <p>Only an explicit false turns either off. The meta row mapper reads a NULL column into a
+ * primitive as false, so a NULL row — or a primitive {@code MetaModel} field — would switch the
+ * audit log or the file module off for a model nobody asked to change. The rows here go through that same mapper, as
  * the boot read does: MySQL hands the column back as a TINYINT, PostgreSQL as a boolean, and an
  * environment that has not run the migration yet has no column at all.
  */
-class ModelManagerAuditLogTest {
+class ModelManagerModelSwitchesTest {
 
     private static Object previousSnapshot;
 
@@ -39,10 +40,13 @@ class ModelManagerAuditLogTest {
         previousSnapshot = snapshotField().get(null);
 
         List<Map<String, Object>> rows = List.of(
-                row("LoggedByDefault", true),
-                row("OffAsTinyint", 0),
-                row("OffAsBoolean", false),
-                row("NullColumn", null),
+                row("LoggedByDefault", "enableAuditLog", true),
+                row("OffAsTinyint", "enableAuditLog", 0),
+                row("OffAsBoolean", "enableAuditLog", false),
+                row("NullColumn", "enableAuditLog", null),
+                row("FilesOffAsTinyint", "enableImportExport", 0),
+                row("FilesOffAsBoolean", "enableImportExport", false),
+                row("FilesNullColumn", "enableImportExport", null),
                 rowWithoutTheColumn("BeforeTheMigration"));
         List<MetaModel> models = new ArrayList<>(BeanTool.originalMapListToObjects(rows, MetaModel.class, true));
         List<MetaField> fields = new ArrayList<>();
@@ -86,9 +90,24 @@ class ModelManagerAuditLogTest {
         assertEquals(Boolean.TRUE, new MetaModel().getEnableAuditLog());
     }
 
-    private static Map<String, Object> row(String modelName, Object enableAuditLog) {
+    @Test
+    void onlyAnExplicitFalseTurnsTheFileModuleOff() {
+        assertTrue(ModelManager.isImportExportEnabled("LoggedByDefault"));
+        assertFalse(ModelManager.isImportExportEnabled("FilesOffAsTinyint"));
+        assertFalse(ModelManager.isImportExportEnabled("FilesOffAsBoolean"));
+    }
+
+    @Test
+    void aNullOrMissingColumnLeavesTheFileModuleOn() {
+        assertNull(ModelManager.getModel("FilesNullColumn").getEnableImportExport(), "the mapper keeps the NULL");
+        assertTrue(ModelManager.isImportExportEnabled("FilesNullColumn"));
+        assertTrue(ModelManager.isImportExportEnabled("BeforeTheMigration"));
+        assertEquals(Boolean.TRUE, new MetaModel().getEnableImportExport());
+    }
+
+    private static Map<String, Object> row(String modelName, String column, Object value) {
         Map<String, Object> row = rowWithoutTheColumn(modelName);
-        row.put("enableAuditLog", enableAuditLog);
+        row.put(column, value);
         return row;
     }
 
