@@ -76,11 +76,35 @@ public class RequiredOnCreateResolver {
      * @param skipException false to throw on the first creating row with a blank required column
      */
     public void resolve(ImportTemplateDTO template, List<Map<String, Object>> rows, boolean skipException) {
+        resolve(template, rows, skipException, false);
+    }
+
+    /**
+     * As {@link #resolve(ImportTemplateDTO, List, boolean)}, with every row judged as one that creates
+     * when {@code everyRowCreates} is set.
+     *
+     * <p>For an import an {@link ImportRowProcessor} writes itself: its rows are never matched against
+     * the model's table, which holds none of them, so the import rule cannot say a row updates — under
+     * Only Update every blank required cell would otherwise pass.
+     *
+     * @param template        the import template
+     * @param rows            the rows, after field handling, lookup resolution and duplicate marking
+     * @param skipException   false to throw on the first creating row with a blank required column
+     * @param everyRowCreates true to fail every row with a blank required column
+     */
+    public void resolve(ImportTemplateDTO template, List<Map<String, Object>> rows, boolean skipException,
+                        boolean everyRowCreates) {
         List<Map<String, Object>> noted = rows.stream().filter(row -> row.containsKey(MARKER)).toList();
         if (noted.isEmpty()) {
             return;
         }
-        Set<Map<String, Object>> creating = creatingRows(template, noted);
+        Set<Map<String, Object>> creating;
+        if (everyRowCreates) {
+            creating = Collections.newSetFromMap(new IdentityHashMap<>());
+            creating.addAll(noted);
+        } else {
+            creating = creatingRows(template, noted);
+        }
         for (Map<String, Object> row : noted) {
             @SuppressWarnings("unchecked")
             Set<String> headers = (Set<String>) row.remove(MARKER);

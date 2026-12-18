@@ -346,7 +346,9 @@ curl -X POST http://localhost:8080/import/dynamicImport \
   with the warning in the `Failed Reason` column. A `Failed Reason` set in the after-pass is carried the
   same way, joined after any warning: the row is written by then, and showing it as failed would have
   it imported a second time. The row still counts as a success in the import's statistics and status.
-  Before this, both were lost and the row read as a plain success.
+  Before this, both were lost and the row read as a plain success. The same goes for an import row
+  processor (§4.1): what its `afterImport` marks, or what it marks in `process` on the rows it writes
+  itself, reaches the result file.
 - The result file is written after the rows are committed; if writing it fails the import still stands
   (logged, `failedFileId` left empty) rather than reporting a FAILURE for data that landed. An import
   that aborts as a whole (`skipException = false`, or an error outside the rows) has no result file —
@@ -419,6 +421,88 @@ Contract:
 
 The two-arg `handleImportData(rows, env)` overload is `@Deprecated(forRemoval = true)` and delegates
 with `false`. It exists so an existing implementation still compiles; the pipeline never calls it.
+
+### 4.1 Import Row Processor — every import of a model
+
+`CustomImportHandler` runs only when a template or a wizard names it, so a dynamic import whose wizard
+names none writes its rows as read. For a model whose rows must not be written without its own checks,
+register an `ImportRowProcessor`: every import of the model passes through it — by template, dynamic,
+synchronous or asynchronous, real or validation-only — without being named anywhere. It is the import
+counterpart of `ExportRowProcessor`.
+
+```java
+@Component
+public class LeaveImportProcessor implements ImportRowProcessor {
+    // The one model this processor is bound to.
+    @Override
+    public String modelName() {
+        return "LeaveRequestImport";
+    }
+
+    // Optional: the rule and key every import of the model runs under, over the template's or wizard's.
+    @Override
+    public ImportSettings settingsFor(String modelName) {
+        return new ImportSettings(ImportRule.ONLY_CREATE, List.of());
+    }
+
+    // Optional: the processor writes the data itself; the pipeline writes nothing into the model.
+    @Override
+    public boolean writesRows(String modelName) {
+        return true;
+    }
+
+    @Override
+    public void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env,
+                        boolean validateOnly) {
+        // check each row; fail it with FileConstant.FAILED_REASON; write it unless validateOnly
+    }
+
+    // Optional, when the pipeline writes the rows (writesRows false): the work that needs them to exist.
+    @Override
+    public void afterImport(List<Map<String, Object>> created, List<Map<String, Object>> updated,
+                            Map<String, Object> env) {
+    }
+}
+```
+
+- **One per model.** A processor is bound to the model `modelName()` returns, and a model has at most one:
+  two bound to the same model, one bound to none, or one bound to a name that is no model of the
+  application, stop the application from starting, naming them.
+- **Replaces the custom handler.** For a model with a processor, a `customHandler` a template or a wizard
+  names is not run, and a WARN says so — the processor does that work, and running both would do it twice.
+  A model without a processor runs the handler it is named as before.
+- **Order.** The processor runs after the field conversion, the relation lookups and the in-file duplicate
+  pass, before failures are collected. The row contract is the custom handler's: change values in place, fail a row by its Failed
+  Reason, never add, remove, reorder or replace rows. A thrown exception fails the whole import; what a processor had already committed stays, so one
+  that writes answers for its own transactions.
+- **Fixed settings.** `settingsFor` returns the import rule and unique key every import of the model runs
+  under. They replace what the template or the wizard says — on the import, on its history row, and in the
+  in-file duplicate pass — so a file mapped by hand cannot be matched differently. `null` leaves them to the
+  template or the wizard. `POST /ImportTemplate/getImportSettings?modelName=` returns them (or `null`) for
+  the import dialog to show as set by the import. Like `listByModel`, permission-starter's `EndpointIndex`
+  registers it under the model's Import permission, so whoever may import the model may ask. A file that
+  leaves out a column of the fixed key is refused as a whole: without it no row could be matched or told
+  apart from another of the file.
+- **Writing elsewhere.** With `writesRows` true the model only says which columns a file may carry: the
+  rows the processor leaves unfailed are what the import counts as imported, and the pipeline does not
+  persist them, run a custom handler's after-pass, or look them up in the model's table. Every row is then
+  judged as one that creates, and held to the model's required fields as the ORM write would have held it:
+  a file leaving out a column the model requires is refused as a whole before any row is processed, and
+  every such column is checked as required whatever the template or the wizard marks — so a blank cell
+  fails its row whatever the rule, even under `ignoreEmpty`. A required relation stated by several columns
+  needs each of them, as they are looked up together as one key. A required column the person may not write
+  is refused as such, not as missing; and the downloaded template, or a file exported for re-import, marks
+  these columns required as the import will. An auto-numbered field or one with a default
+  is not asked of the file, nor is every column of a required one-to-one sub-record; the pipeline fills in
+  no default, so the processor supplies it. A row naming a row of the file that failed is failed before the
+  processor runs; the rows naming one it fails itself are its own to fail
+  (`InFileReferences.targetOf` tells which row of the file another names).
+- **After the write.** When the pipeline writes the rows, `afterImport(created, updated, env)` follows, as
+  a custom handler's `afterImportData` does: the inserted and the matched rows apart, each carrying its id.
+  It is called on a real import only, once the write has succeeded and wrote something — not on a
+  validation run, and not when the processor writes the rows itself. The rows are committed by then, so a
+  failure there is logged and does not fail the import: make it idempotent.
+- A model no processor is bound to imports exactly as before.
 
 ### 5. Import vs validate-only — one pipeline, two modes
 
