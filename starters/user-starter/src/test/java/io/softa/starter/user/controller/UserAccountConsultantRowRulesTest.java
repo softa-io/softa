@@ -27,7 +27,7 @@ import io.softa.starter.user.dto.FreezeAccountDTO;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserRoleRelService;
 import io.softa.starter.user.service.UserRosterScope;
 
@@ -43,7 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * What a tenant may and may not do to a consultant's membership.
+ * What a tenant may and may not do to a consultant's account.
  *
  * <p>A consultant IS on the customer's roster, and deliberately: the customer may suspend one
  * without going through the platform, which they cannot do to a row they cannot see. That is a
@@ -52,7 +52,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>So the line is not visibility, it is which operations are the tenant's. Suspending is; editing
  * the row, re-roling it and deleting it are not — a consultant's reach comes from the subscription
- * rather than from any role, the contacts on the row are PLATFORM login identifiers, and the
+ * rather than from any role, the contacts on the row are the platform's, from the consultant's profile, and the
  * account is the actor the tenant's own audit log points at.
  *
  * <p>Every by-id path resolves the row first and refuses before the operation runs. Two different
@@ -81,13 +81,11 @@ class UserAccountConsultantRowRulesTest {
         ReflectionTestUtils.setField(controller, "service", service);
         // The account service carries a contact edit's login identifier before the write it is
         // handed; these cases are about the write, so it simply runs it.
-        when(service.updateCarryingLoginIdentifiers(any(), any()))
+        when(service.updateKeepingJoinedContacts(any(), any()))
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         ReflectionTestUtils.setField(controller, "permissionCacheInvalidator", mock(PermissionCacheInvalidator.class));
         // getById stamps the derived lock badge after a hit; the badge is not what these cases are about.
-        UserIdentityService identityService = mock(UserIdentityService.class);
-        when(identityService.findPasswordLockedProfiles(any())).thenReturn(Set.of());
-        ReflectionTestUtils.setField(controller, "identityService", identityService);
+        ReflectionTestUtils.setField(controller, "credentialService", mock(UserCredentialService.class));
         ReflectionTestUtils.setField(controller, "rosterScope",
                 new UserRosterScope(mock(RoleService.class), mock(UserRoleRelService.class)));
     }
@@ -128,11 +126,11 @@ class UserAccountConsultantRowRulesTest {
     }
 
     private static Map<String, Object> ordinaryRow(long id) {
-        return Map.of("id", id, "consultant", false);
+        return Map.of("id", id);
     }
 
     private static Map<String, Object> consultantRow(long id) {
-        return Map.of("id", id, "consultant", true);
+        return Map.of("id", id, "consultantId", 9L);
     }
 
     private static FreezeAccountDTO reason() {
@@ -185,7 +183,7 @@ class UserAccountConsultantRowRulesTest {
     @Test
     void editingAConsultantIsRefused() {
         rosterSees(consultantRow(CONSULTANT_ROW));
-        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "nickname", "Renamed"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "preferredName", "Renamed"));
         withIds(() -> asTenantAdmin(() -> {
             assertThatThrownBy(() -> controller.updateOne(row))
                     .isInstanceOf(BusinessException.class)
@@ -200,7 +198,7 @@ class UserAccountConsultantRowRulesTest {
         // Distinct from the other-tenant refusal on purpose: the roster page just listed this row,
         // so "User not found." would only make an operator doubt the page.
         rosterSees(consultantRow(CONSULTANT_ROW));
-        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "nickname", "Renamed"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", CONSULTANT_ROW, "preferredName", "Renamed"));
         withIds(() -> asTenantAdmin(() -> {
             assertThatThrownBy(() -> controller.updateOne(row))
                     .hasMessageContaining("suspend");
@@ -211,7 +209,7 @@ class UserAccountConsultantRowRulesTest {
     @Test
     void anOrdinaryMemberIsUntouchedByAnyOfThis() {
         rosterSees(ordinaryRow(ADMIN));
-        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "nickname", "Renamed"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "preferredName", "Renamed"));
         when(modelService.updateOne(eq("UserAccount"), anyMap())).thenReturn(true);
 
         withIds(() -> asTenantAdmin(() -> controller.updateOne(row)));
@@ -267,20 +265,20 @@ class UserAccountConsultantRowRulesTest {
 
     @Test
     void anInboundWriteCannotSetOrClearTheConsultantFlag() {
-        // Set once when the platform mints the membership. A tenant-side write carrying it would turn
+        // Set once when the platform mints the account. A tenant-side write carrying it would turn
         // an employee into a consultant the tenant may no longer edit, or a consultant into an
         // ordinary employment it may — so it is dropped, silently, like the derived lock. Asserted
         // on an ORDINARY row, because a consultant row is refused before the payload is written and
         // would pass this for the wrong reason.
         rosterSees(ordinaryRow(ADMIN));
         when(modelService.updateOne(eq("UserAccount"), anyMap())).thenReturn(true);
-        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "consultant", true, "nickname", "x"));
+        Map<String, Object> row = new HashMap<>(Map.of("id", ADMIN, "consultantId", 9L, "preferredName", "x"));
 
         withIds(() -> asTenantAdmin(() -> controller.updateOne(row)));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> written = ArgumentCaptor.forClass(Map.class);
         verify(modelService).updateOne(eq("UserAccount"), written.capture());
-        assertThat(written.getValue()).doesNotContainKey("consultant").containsKey("nickname");
+        assertThat(written.getValue()).doesNotContainKey("consultantId").containsKey("preferredName");
     }
 }

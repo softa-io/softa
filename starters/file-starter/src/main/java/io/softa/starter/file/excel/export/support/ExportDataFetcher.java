@@ -21,6 +21,7 @@ import io.softa.framework.orm.service.AccessScope;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.service.PermissionService;
 import io.softa.framework.base.exception.PermissionException;
+import io.softa.starter.file.support.ImportExportSwitch;
 
 @Component
 public class ExportDataFetcher {
@@ -67,9 +68,11 @@ public class ExportDataFetcher {
     /**
      * Refuse an export of a model the caller holds no export of. The export endpoints serve every model,
      * so holding one model's export opened them for all, and the rest were read under no role: an empty
-     * file, rather than the refusal it should have been.
+     * file, rather than the refusal it should have been. A model that turned the file module off is
+     * refused first, whoever asks ({@link ImportExportSwitch}).
      */
     public void assertMayExport(String modelName) {
+        ImportExportSwitch.assertExportable(modelName);
         if (!permissionService.hasModelExportGrant(modelName)) {
             throw new PermissionException("You are not permitted to export {0}.", modelName);
         }

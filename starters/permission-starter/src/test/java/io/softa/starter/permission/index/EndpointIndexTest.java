@@ -291,6 +291,20 @@ class EndpointIndexTest {
     }
 
     @Test
+    void hasPage_isTheModelsAPermissionsNavigationNames() {
+        EndpointIndex idx = build(List.of(
+                new PermissionEndpointDef("account.view", null, "UserAccount"),
+                new PermissionEndpointDef("account.export", null, "UserAccount"),
+                explicit("emp.list", "POST /Employee/searchList", "POST /EmpAddress/searchList")));
+
+        assertThat(idx.hasPage("UserAccount")).isTrue();
+        assertThat(idx.actionPermissions("UserAccount", "import")).isEmpty();
+        // Reached by another page's endpoint, named by no navigation: no page of its own.
+        assertThat(idx.hasPage("EmpAddress")).isFalse();
+        assertThat(idx.hasPage(null)).isFalse();
+    }
+
+    @Test
     void modelAction_isKeptApartPerModel() {
         EndpointIndex idx = build(List.of(explicit("emp.list", "POST /Employee/searchList",
                 "POST /Department/searchName")));

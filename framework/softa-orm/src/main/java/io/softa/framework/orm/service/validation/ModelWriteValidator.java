@@ -35,7 +35,10 @@ import io.softa.framework.orm.enums.AccessType;
  *
  * <p>Values are the caller's, <b>before</b> the field-processor pipeline coerces them — the same shape
  * the existing save gates read. A validator checks its own rule and leaves "is this a valid date" to
- * the pipeline that runs after it. On update the context carries the patch merged onto the stored
+ * the pipeline that runs after it. A validator leaves the values as sent, with one exception:
+ * {@link WriteContext#canonicalize} puts a sent value in the one form the model stores it in (a code
+ * kept in upper case), which is how such a rule covers every write path rather than the endpoints
+ * that remembered to do it. On update the context carries the patch merged onto the stored
  * row, the stored row itself and the id, so "may omit but may not clear" and "exclude myself from the
  * duplicate check" need no extra query.
  */

@@ -35,17 +35,11 @@ public enum AccountStatus {
     LOCKED("Locked"),
     FROZEN("Frozen"),
     /**
-     * Off-boarded: the person has left this company, so this tenant's membership is
-     * closed. NOT terminal — re-hiring REVIVES this row (see
-     * {@code UserAccountService.reviveMembership}), because {@code (tenantId, profileId)}
-     * is unique: one person has at most one membership per company, and the database
-     * enforces that instead of application code racing with itself. The row is reset to
-     * a fresh {@code PENDING}; the employment history that carries over lives on the
-     * employee record, which IS created anew.
-     *
-     * <p>Off-boarding must also release the work-email binding: once the address is
-     * recycled, a new hire holding it could otherwise verify by code straight into
-     * the previous holder's personal account.
+     * Off-boarded: its holder has left the tenant, so the account is closed — no password,
+     * no roles, no sessions, its email and mobile moved aside. NOT terminal: re-hiring reopens
+     * this row (see {@code UserAccountService.rehire} / {@code reviveAccount}) rather than
+     * making a second account beside it, so the records that point at the account still do.
+     * The row is reset to a fresh {@code PENDING}.
      */
     DEACTIVATED("Deactivated"),
     ;

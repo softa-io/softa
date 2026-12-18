@@ -5,7 +5,7 @@ import java.util.function.Function;
 
 /**
  * Serializable function, used to extract property names based on lambda functions
- * For example, based on UserProfile::getCompanyId(), extract the fieldName 'companyId'
+ * For example, based on UserAccount::getTenantId(), extract the fieldName 'tenantId'
  * @param <T> Entity type
  * @param <R> Return type
  */

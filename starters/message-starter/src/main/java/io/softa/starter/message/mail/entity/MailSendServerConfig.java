@@ -14,9 +14,13 @@ import io.softa.framework.orm.enums.IdStrategy;
  * manages only its own rows. A tenant without an enabled default here has its
  * mail relayed through the platform's default send server
  * ({@link PlatformMailSendServer}).
+ *
+ * <p>Kept out of export and import ({@code enableImportExport = false}): an export reads an encrypted field
+ * decrypted and unmasked, so it would hand back the SMTP password that every API read masks.
  */
 @Data
-@Model(idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true, activeControl = true, defaultOrder = {"sequence", "name"})
+@Model(idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true, activeControl = true,
+        defaultOrder = {"sequence", "name"}, enableImportExport = false)
 @Index(indexName = "idx_mail_send_cfg_default", fields = {"tenantId", "isDefault"})
 @EqualsAndHashCode(callSuper = true)
 public class MailSendServerConfig extends AbstractMailSendServer {

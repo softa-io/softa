@@ -33,7 +33,7 @@ public class UserSecurityLogServiceImpl extends EntityServiceImpl<UserSecurityLo
     }
 
     @Override
-    public UserSecurityLog entry(SecurityAction action, SecurityLogSource source, UserAccount account, Long profileId) {
+    public UserSecurityLog entry(SecurityAction action, SecurityLogSource source, UserAccount account) {
         UserSecurityLog row = new UserSecurityLog();
         row.setAction(action);
         row.setSource(source);
@@ -41,7 +41,6 @@ public class UserSecurityLogServiceImpl extends EntityServiceImpl<UserSecurityLo
             row.setTenantId(account.getTenantId());
             row.setAccountId(account.getId());
         }
-        row.setProfileId(profileId != null ? profileId : account == null ? null : account.getProfileId());
         // The operator is whoever is signed in — HR on a roster action, the employee in the APP;
         // nobody for the system (a nightly job) or an anonymous flow (forgot password).
         if (source != SecurityLogSource.SYSTEM && ContextHolder.existContext()) {
@@ -51,7 +50,7 @@ public class UserSecurityLogServiceImpl extends EntityServiceImpl<UserSecurityLo
         return row;
     }
 
-    // @CrossTenant keeps the row's own tenant (the account's, or none for a person-level change)
+    // @CrossTenant keeps the row's own tenant (the account's)
     // rather than stamping the operator's; @SkipPermissionCheck because the actor holds no grant on
     // the log and must not need one to have their change recorded.
     //
@@ -66,8 +65,8 @@ public class UserSecurityLogServiceImpl extends EntityServiceImpl<UserSecurityLo
         try {
             ownTransaction.executeWithoutResult(status -> this.createOne(row));
         } catch (RuntimeException e) {
-            log.warn("Security log not written for {} of profile {}: {}",
-                    row.getAction(), row.getProfileId(), e.getMessage());
+            log.warn("Security log not written for {} of account {}: {}",
+                    row.getAction(), row.getAccountId(), e.getMessage());
         }
     }
 }

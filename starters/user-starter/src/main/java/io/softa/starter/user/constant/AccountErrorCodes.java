@@ -30,29 +30,36 @@ public final class AccountErrorCodes {
     public static final String CODE_BLOCKED = "CODE_BLOCKED";
     /** Codes requested too often. */
     public static final String TOO_MANY_REQUESTS = "TOO_MANY_REQUESTS";
-    /** The new login mobile is already another person's. */
+    /** The new mobile is already another account's in this tenant. */
     public static final String MOBILE_TAKEN = "MOBILE_TAKEN";
-    /** The new login mobile is the current one. */
+    /** The new mobile is the current one. */
     public static final String MOBILE_UNCHANGED = "MOBILE_UNCHANGED";
-    /** The enterprise email is already another person's (outside Deactivated accounts). */
+    /** The email is already another account's in this tenant (outside Deactivated accounts). */
     public static final String EMAIL_TAKEN = "EMAIL_TAKEN";
-    /** The person already holds a live account in this company. */
+    /** The new email is the current one. */
+    public static final String EMAIL_UNCHANGED = "EMAIL_UNCHANGED";
+    /** Update Login Contacts: the account already has the mobile and the email the employee record holds. */
+    public static final String CONTACTS_UNCHANGED = "CONTACTS_UNCHANGED";
+    /**
+     * The change was asked to be carried to other tenants, and the old mobile or email has not been
+     * verified with a code in this change: verify it, or confirm without the other tenants.
+     */
+    public static final String SYNC_NEEDS_VERIFICATION = "SYNC_NEEDS_VERIFICATION";
+    /** The invitation's account has been joined already. */
     public static final String ALREADY_JOINED = "ALREADY_JOINED";
     /**
-     * The invitation names a real person and carries no mobile, so the email alone cannot prove the
-     * one joining is them: HR adds the personal mobile and sends the invitation again.
+     * Joining needs a code verified on this invitation again: the proof of the last one expired, or
+     * the invitation's mobile or email changed since. The join page goes back to its code step.
      */
-    public static final String JOIN_NEEDS_MOBILE = "JOIN_NEEDS_MOBILE";
-    /** The contact identifies more than one person, so nobody can be signed in by it. */
-    public static final String CONTACT_SHARED = "CONTACT_SHARED";
-    /** A password is already set, so the first-password step does not apply. */
-    public static final String PASSWORD_ALREADY_SET = "PASSWORD_ALREADY_SET";
-    /** The APP asked to enter a company before setting the first password it owes. */
-    public static final String PASSWORD_REQUIRED = "PASSWORD_REQUIRED";
-    /** A step ticket of a self-service change (password, login mobile) expired, was used, or is not this step's. */
+    public static final String JOIN_NEEDS_VERIFICATION = "JOIN_NEEDS_VERIFICATION";
+    /** A step ticket of a self-service change (password, mobile, email) expired, was used, or is not this step's. */
     public static final String TICKET_EXPIRED = "TICKET_EXPIRED";
-    /** The person has no login mobile, so no code can be sent to it. */
+    /** The account has no mobile, so no code can be sent to it. */
     public static final String MOBILE_NOT_SET = "MOBILE_NOT_SET";
+    /** The account has no email, so no code can be sent to it. */
+    public static final String EMAIL_NOT_SET = "EMAIL_NOT_SET";
+    /** A third party vouched for somebody no account here is linked to. */
+    public static final String SOCIAL_NOT_LINKED = "SOCIAL_NOT_LINKED";
     /** A consultant tried to sign in on the APP; consultant accounts sign in on the web only. */
     public static final String CONSULTANT_APP_UNSUPPORTED = "CONSULTANT_APP_UNSUPPORTED";
     /** A platform account tried to sign in on the APP; platform accounts sign in on the web only. */
@@ -68,8 +75,31 @@ public final class AccountErrorCodes {
     public static final String INVITATION_PENDING = "INVITATION_PENDING";
     /** A consultant whose authorizations have all ended: the platform, not a company, can extend them. */
     public static final String CONSULTANT_NO_ACCESS = "CONSULTANT_NO_ACCESS";
+    /**
+     * No SMS route serves the number's country, so a verification code cannot be texted to it;
+     * {@code dialCode} comes with it. Decided from the country alone, before anyone is looked up.
+     */
+    public static final String SMS_UNAVAILABLE = "SMS_UNAVAILABLE";
     /** The single-use sign-in token expired or was already used. */
     public static final String AUTH_TOKEN_EXPIRED = "AUTH_TOKEN_EXPIRED";
+    /**
+     * Switching to another tenant needs a mobile number or an email address this session has proven
+     * with a verification code, and it has proven none: it signed in with a password, which opens
+     * one account. {@code errorDetails} names the account's own {@code mobile} and {@code email} a
+     * code can be sent to, and {@code mobileReachable} — whether a text can reach that mobile.
+     */
+    public static final String SWITCH_NEEDS_VERIFICATION = "SWITCH_NEEDS_VERIFICATION";
+    /** The account has neither a mobile number nor an email, so there is nothing to prove: it cannot switch. */
+    public static final String SWITCH_UNAVAILABLE = "SWITCH_UNAVAILABLE";
+    /** This password does not open the account: the account signs in with verification codes only. */
+    public static final String PASSWORD_LOGIN_NOT_ALLOWED = "PASSWORD_LOGIN_NOT_ALLOWED";
+    /**
+     * The mobile or email a reset code proved names no account whose password can be reset here —
+     * frozen out, closed, or with no user name. With {@link #PASSWORD_LOGIN_NOT_ALLOWED} and
+     * {@link #INVITATION_PENDING}, the answers after which the reset has nowhere to go: the client
+     * shows the message with a way back to signing in, where a wrong code leaves the person on the code.
+     */
+    public static final String PASSWORD_RESET_UNAVAILABLE = "PASSWORD_RESET_UNAVAILABLE";
 
     private AccountErrorCodes() {
     }

@@ -28,18 +28,20 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
+import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinContacts;
 import io.softa.starter.user.dto.JoinEntry;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
 import io.softa.starter.user.entity.UserInvitation;
 import io.softa.starter.user.entity.UserSecurityLog;
 import io.softa.starter.user.enums.*;
 import io.softa.starter.user.service.*;
+import io.softa.starter.user.service.MyCredentialService.Contact;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.user.util.LoginIdentifiers;
 import io.softa.starter.user.template.AccountLinkVariables;
+import io.softa.starter.user.service.UserCredentialService;
 
 /**
  * {@link UserInvitationService} — token issuance + acceptance. Runs under {@link SkipPermissionCheck}
@@ -62,20 +64,13 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *  template ({@code MailTemplate}, each tenant's own copy, the platform tenant's included) and the
      *  platform's {@code SmsTemplate}, a row per country. Both are seeded by the host app. */
     private static final String TEMPLATE_INVITE = "user.invitation";
-    /** Mail only, and a platform template ({@code PlatformMailTemplate}). A password reset starts from the
-     *  login screen by typing an email, so the address is known and an SMS counterpart would add cost
-     *  without reach. */
-    private static final String TEMPLATE_RESET = "user.password-reset";
 
     private final UserAccountService accountService;
-    private final UserIdentityService identityService;
     private final MessageService messageService;
     /** Optional: the join screens show the inviting company's name; absent tenant-starter → null. */
     private final TenantInfoService tenantInfoService;
     /** The "code was passed" proof that confirmJoin demands and spends. */
     private final JoinProofGuard proofGuard;
-    /** Send limits for one-time codes. A reset link spends the same budget — see forgotPassword. */
-    private final VerificationCodeGuard codeGuard;
     /** Site origin every invitation / reset link is built on ({@code system.site-url}). */
     private final SystemConfig systemConfig;
 
@@ -89,28 +84,33 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @Autowired
     private UserSessionService sessionService;
 
+    @Autowired
+    private UserCredentialService credentialService;
+
+    @Autowired
+    private AdministratorAccounts administrators;
+
+    @Autowired
+    private PasswordChangeNotices passwordNotices;
+
     /** message-starter's push-device registrations; optional so a unit test may leave them out. */
     @Autowired(required = false)
     private AppPushDeviceService pushDeviceService;
 
     public UserInvitationServiceImpl(UserAccountService accountService,
-                                     UserIdentityService identityService,
                                      MessageService messageService,
                                      @Autowired(required = false) TenantInfoService tenantInfoService,
                                      JoinProofGuard proofGuard,
-                                     VerificationCodeGuard codeGuard,
                                      SystemConfig systemConfig) {
         this.accountService = accountService;
-        this.identityService = identityService;
         this.messageService = messageService;
         this.tenantInfoService = tenantInfoService;
         this.proofGuard = proofGuard;
-        this.codeGuard = codeGuard;
         this.systemConfig = systemConfig;
     }
 
     /**
-     * Statuses of a membership the person has accepted: joining is what moves an account onto one
+     * Statuses of an account the person has accepted: joining is what moves an account onto one
      * of them, and nothing moves it back onto the invitation axis.
      */
     static final Set<AccountStatus> JOINED = Set.of(AccountStatus.ACTIVE, AccountStatus.LOCKED, AccountStatus.FROZEN);
@@ -128,9 +128,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * one the person has joined ({@code ACTIVE} / {@code LOCKED} / {@code FROZEN}) is left
      * untouched — re-inviting must never demote a working account.
      *
-     * <p>Read off the account, never off the person behind it. The person's password says whether
-     * they have joined SOME company; a person who works elsewhere already has one, and judging by it
-     * left this company's invitation on PENDING — "not contacted" in the list after it went out.
+     * <p>Read off the account's own status: what its holder did in another tenant's account says
+     * nothing about this one.
      */
     static boolean applyInviteTransition(UserAccount account) {
         if (account.getStatus() != AccountStatus.PENDING) {
@@ -165,14 +164,17 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // list still reads "not contacted" instead of claiming an invitation went out.
         if (StringUtils.isBlank(account.getEmail()) && StringUtils.isBlank(account.getMobile())) {
             throw new BusinessException(
-                    "This user has no work email or work mobile — add a contact method before inviting.");
+                    "There's no email or mobile to send the invitation to. Copy the invitation link instead.");
         }
+        // An administrator's invitation is an administrator's to send. The scheduled send has no user
+        // behind it and passes.
+        administrators.requireAdministratorFor(account, "invite");
         // Create→invite is decoupled: creating a user contacts nobody — this explicit Invite does,
         // and it is what advances PENDING → INVITED.
         if (applyInviteTransition(account)) {
             accountService.updateOne(account);
         }
-        issue(account, InvitationPurpose.INVITE, invitedBy, null, null, requireDelivery);
+        issue(account, InvitationPurpose.INVITE, invitedBy, null, requireDelivery);
     }
 
     /** Statuses a mis-binding can be corrected from with Unbind & Re-invite. */
@@ -183,29 +185,31 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @CrossTenant
     @Override
     @Transactional
-    public void unbindAndReinvite(Long userId, String reason, Long operatedBy) {
+    public boolean unbindAndReinvite(Long userId, String reason, Long operatedBy) {
         Assert.notNull(userId, "userId is required");
         Assert.notBlank(reason, "A reason is required to unbind this account.");
         Assert.isTrue(reason.trim().length() <= MAX_REASON_LENGTH,
                 "The reason cannot exceed " + MAX_REASON_LENGTH + " characters.");
         // From the employee record, not the caller: the corrected contact is HR's edit
-        // to the record, and this operation carries it onto the membership. A typo is fixed where
+        // to the record, and this operation carries it onto the account. A typo is fixed where
         // it lives rather than retyped here, so the two cannot end up disagreeing.
-        // The enterprise email is the record's Work Email; the invitation goes to the record's
-        // personal mobile, which becomes the login mobile of whoever joins.
-        String email = StringUtils.trimToNull(accountService.archiveWorkContacts(userId).email());
+        // The enterprise email is the record's Work Email and the mobile its personal mobile; they
+        // are the account's from then on. Either is enough to invite to, as for a first invitation:
+        // a record need not have a personal mobile.
+        String email = LoginIdentifiers.workContact(accountService.archiveWorkContacts(userId).email());
         String mobile = LoginIdentifiers.collapseMobile(StringUtils.trimToNull(
                 accountService.archivePersonalMobile(userId)));
-        if (mobile == null) {
+        if (mobile == null && email == null) {
             throw new BusinessException(
-                    "Enter the employee's personal mobile on their record before re-inviting.");
+                    "Enter the employee's personal mobile or Work Email on their record before re-inviting.");
         }
 
         UserAccount account = accountService.getById(userId)
                 .orElseThrow(() -> new BusinessException("User not found."));
+        administrators.requireAdministratorFor(account, "unbind and re-invite");
         // PENDING is excluded on purpose: nobody has accepted, so there is nothing to unbind —
-        // correct the contact and Send. DEACTIVATED is excluded because the membership is closed;
-        // bringing it back is reviveMembership, not a re-invitation.
+        // correct the contact and Send. DEACTIVATED is excluded because the account is closed;
+        // bringing it back is a re-hire, not a re-invitation.
         if (!UNBINDABLE.contains(account.getStatus())) {
             throw new BusinessException("This account cannot be unbound in its current state.");
         }
@@ -219,42 +223,48 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                     throw new BusinessException(UserAccountServiceImpl.EMAIL_USED);
                 });
 
-        // ① The wrong person is signed out of this company on every device, FIRST: a failure after
-        // this point leaves a detached membership, which is recoverable. Their login mobile is
-        // their own and stays — it signs them into their other companies — and the enterprise
-        // email stops signing them in here as soon as the account is no longer joined.
+        // ① The wrong person is signed out of this account on every device, FIRST: a failure after
+        // this point leaves an account nobody is in, which is recoverable. Their accounts in other
+        // tenants are other accounts and are not touched.
         sessionService.revokeAccount(userId, SessionRevokeReason.UNBOUND);
 
         // ② Detach, ③ record the corrected contacts, and reset to "not contacted yet".
-        Long previousProfileId = account.getProfileId();
-        account.setProfileId(null);
+        // The password was the previous holder's: the next one starts without it.
+        credentialService.clearPassword(account.getId());
+        if (pushDeviceService != null) {
+            Long accountId = account.getId();
+            AfterCommit.run("unregister push devices", () -> pushDeviceService.unregisterAccount(accountId));
+        }
         account.setActivationTime(null);
         account.setEmail(email);
         account.setMobile(mobile);
         account.setStatus(AccountStatus.INVITED);
-        // updateOne(entity, false): detaching means WRITING nulls, which the default overload
-        // drops — it would leave the membership attached to the wrong person and report success.
+        // updateOne(entity, false): going back to "not joined" means WRITING nulls (activationTime,
+        // an email the record no longer has), which the default overload drops.
         accountService.updateOne(account, false);
 
-        // ④ Fresh token, every outstanding one revoked inside issue().
-        issue(account, InvitationPurpose.REINVITE, operatedBy, reason.trim());
+        // ④ Fresh token, every outstanding one revoked inside issue(). Not refused when nothing could
+        // carry it — the wrong person is out either way, and the link can still be copied and passed
+        // on — but the caller is told, so nobody waits for a message that was never sent.
+        boolean sent = issue(account, InvitationPurpose.REINVITE, operatedBy, reason.trim());
         UserSecurityLog row = securityLog.entry(SecurityAction.UNBIND_AND_REINVITE,
-                SecurityLogSource.USER_ACCOUNTS, account, previousProfileId);
+                SecurityLogSource.USER_ACCOUNTS, account);
         row.setReason(reason.trim());
         securityLog.record(row);
-        log.warn("Account {} unbound from profile {} and re-invited by {}. Reason: {}",
-                userId, previousProfileId, operatedBy, reason.trim());
+        log.warn("Account {} handed back and re-invited by {}{}. Reason: {}", userId, operatedBy,
+                sent ? "" : " (the invitation could not be sent)", reason.trim());
+        return sent;
     }
 
     /**
      * Refuse when the record's personal mobile and work email both equal what this account's last
      * invitation went to. Mobiles are compared in their normalised form, a blank email equals a blank
-     * one. An account never invited has nothing to compare and is let through. A forgot-password
-     * link is not an invitation and does not count.
+     * one. An account never invited has nothing to compare and is let through. A set-password link —
+     * a forgot-password one, or an administrator's — is not an invitation and does not count.
      */
     private void refuseUnchangedInvitation(Long accountId, String email, String mobile) {
         Optional<UserInvitation> last = this.searchList(new Filters().eq(UserInvitation::getUserId, accountId)).stream()
-                .filter(invitation -> invitation.getPurpose() != InvitationPurpose.PASSWORD_RESET)
+                .filter(invitation -> invitation.getPurpose() == null || !invitation.getPurpose().setsPasswordOnly())
                 .max(java.util.Comparator.comparing(UserInvitation::getCreatedTime,
                                 java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()))
                         .thenComparing(UserInvitation::getId, java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())));
@@ -290,111 +300,12 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         log.info("Invitation revoked for user {} — link invalidated, account back to PENDING.", userId);
     }
 
-    @SkipPermissionCheck
-    @Override
-    @Transactional
-    public void forgotPassword(String email) {
-        if (StringUtils.isBlank(email)) {
-            return;
-        }
-        // Asked BEFORE anything is looked up, so its refusal is the same answer for an address that
-        // exists and one that does not: it is keyed by what the caller typed, never by what was found.
-        //
-        // This was the one unauthenticated identifier entry point with no send limit. The code paths
-        // acquired one; this one issues a link instead and was not revisited. Unmetered it mails a
-        // real person a real reset link as fast as it is asked to, and it caps nothing for an
-        // attacker timing the two branches — issuing mints a token and writes a row, finding nothing
-        // returns after a single query, and the difference is only worth measuring if you may keep
-        // asking.
-        //
-        // Deliberately the SAME counter the login codes use rather than a prefix of its own: ten
-        // sends a day to one address is the budget for reaching that person at all, however the
-        // reaching is dressed. The two therefore compete — a day spent on login codes leaves none for
-        // a reset, and either route puts the address into the other's 60-second cooldown. For someone
-        // who genuinely cannot get in, ten attempts across both routes is already past the point
-        // where the answer is their HR, which is what the screen tells them.
-        codeGuard.beforeSend(LoginIdentifiers.normalize(email));
-        Optional<ResetTarget> target = resolveResetTarget(email);
-        if (target.isEmpty()) {
-            // One log line and one (empty) response for "unknown", "no password yet", "no active
-            // membership" and "not the person's own login email" alike — telling them apart would
-            // make this an oracle over who is registered where.
-            log.info("forgotPassword for an identifier with nothing to reset — ignored (no enumeration).");
-            return;
-        }
-        issue(target.get().row(), InvitationPurpose.PASSWORD_RESET, null, null, target.get().address());
-    }
-
-    /**
-     * Where a self-service reset goes and which row records it. {@code address} is the person's own
-     * login email in canonical form; {@code row} is one of their ACTIVE memberships and exists only
-     * so the invitation has a userId to be filed under — it decides nothing about delivery.
-     */
-    private record ResetTarget(UserAccount row, String address) {
-    }
-
-    /**
-     * The membership a self-service reset may be issued against, or empty when nothing may be.
-     *
-     * <p>Resolved as the PERSON, by login identifier — the same lookup and spelling login uses —
-     * never as "the account whose work email this is". The password is global: whoever receives
-     * the link sets the credential that opens every company the identity belongs to. A work
-     * mailbox is the company's, not the person's — it is reissued, and a re-hired leaver's revived
-     * row carries it while still PENDING, with the person's own login elsewhere. Matching that row
-     * by its work column would mail the company a link that sets the leaver's password. Two things
-     * therefore have to hold before a token exists at all, and both are proved again at
-     * {@link #acceptToken} because the link outlives this call:
-     * <ol>
-     * <li>the identifier is a LOGIN identifier of an identity that already has a password — a reset
-     *     replaces a credential; a first password is set in-session or through /join with a code,
-     *     and neither of those paths is a mailbox alone;</li>
-     * <li>the person holds at least one ACTIVE membership, and the token names one of those. The
-     *     row an invitation points at is what acceptToken reads back, so it must be one that has
-     *     already been confirmed — never a PENDING / INVITED row that a confirm step still guards,
-     *     nor a DEACTIVATED one;</li>
-     * <li>the link is delivered to the login email that resolved the person, and nowhere else. The
-     *     address the link goes to IS the proof of who redeems it: a work mailbox proves the
-     *     company that holds it, the login identifier proves the person. Resolving the person
-     *     correctly and then mailing an ACTIVE row's work address would hand the company a link
-     *     that replaces the person's global password — it only has to type the personal login
-     *     it already has on file. So the ACTIVE row is bookkeeping only (the invitation needs a
-     *     userId), and the mailbox it carries is never consulted.</li>
-     * </ol>
-     * The row recorded is the ACTIVE one whose work email is the identifier when there is one —
-     * the token is then filed under the company the person addressed — else any ACTIVE row; which
-     * one no longer changes where the mail lands. A mobile login identifier resolves the person but
-     * has no mailbox to prove, so it gets nothing.
-     */
-    private Optional<ResetTarget> resolveResetTarget(String identifier) {
-        // A reset link is mailed: only an email can carry it. A mobile resolves the person too, but
-        // there is no mailbox in it to prove.
-        if (identifier == null || !identifier.contains("@")) {
-            return Optional.empty();
-        }
-        String typed = LoginIdentifiers.typedForm(identifier);
-        Optional<UserIdentity> identity = identityService.findByLoginIdentifier(typed);
-        if (identity.isEmpty() || StringUtils.isBlank(identity.get().getPassword())) {
-            return Optional.empty();
-        }
-        // The lookup itself proved the address signs this person in — the enterprise email of an
-        // account they have joined, or a consultant's own address — so it is theirs to reset by.
-        String canonical = LoginIdentifiers.normalize(identifier);
-        List<UserAccount> active = accountService.listMembershipsOf(identity.get().getProfileId()).stream()
-                .filter(account -> account.getStatus() == AccountStatus.ACTIVE)
-                .toList();
-        return active.stream()
-                .filter(account -> canonical.equals(LoginIdentifiers.normalize(account.getEmail())))
-                .findFirst()
-                .or(() -> active.stream().findFirst())
-                .map(row -> new ResetTarget(row, canonical));
-    }
-
     /**
      * Move the account back for a withdrawn invitation, returning whether it changed.
      *
      * <p>Refuses outright once the person has joined this company: "revoking" them would strand a
      * working account in a pre-activation state nothing can move forward. Ending an existing
-     * membership is off-boarding — a different action with different obligations (release the
+     * account is off-boarding — a different action with different obligations (release the
      * work-email binding). Judged by the account, as {@link #applyInviteTransition} is: a person who
      * joined another company has not joined this one.
      *
@@ -420,34 +331,156 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *
      * <p><b>Do NOT source the tenant from {@code account.getTenantId()}</b>: UserAccount is non-multiTenant,
      * so its own {@code tenant_id} is readonly-dropped on insert (always null) — reading it and pinning the
-     * context to it would stamp the invitation null. The public {@link #forgotPassword} path has no tenant
-     * context, so its reset rows carry a null {@code tenant_id} (they are looked up cross-tenant by token,
-     * so a null only affects the authed 明细 scoping — a super-admin still sees them; a tenant-admin does not).
+     * context to it would stamp the invitation null.
      */
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy) {
-        this.issue(account, purpose, invitedBy, null);
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy) {
+        return this.issue(account, purpose, invitedBy, null);
     }
 
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason) {
-        this.issue(account, purpose, invitedBy, reason, null);
-    }
-
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                       String deliverTo) {
-        this.issue(account, purpose, invitedBy, reason, deliverTo, false);
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason) {
+        return this.issue(account, purpose, invitedBy, reason, false);
     }
 
     /**
-     * @param deliverTo when non-null, the ONE address the link is sent to and recorded under, in
-     *                  place of the account's work email / mobile fan-out. A self-service reset
-     *                  passes the login identifier that resolved the person: the address is what
-     *                  proves who redeems the link, and the account's work contacts prove the
-     *                  company, not the person.
      * @param requireDelivery refuse the whole invitation — rolling back the token and the status
      *                  change with it — when no channel could take the message
+     * @return whether a channel could take the message ({@link #deliver})
      */
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                       String deliverTo, boolean requireDelivery) {
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
+                          boolean requireDelivery) {
+        String link = this.newLink(account, purpose, invitedBy, reason, true).link();
+        return this.deliver(account, purpose, link, requireDelivery);
+    }
+
+    @SkipPermissionCheck
+    @Override
+    @Transactional
+    public AccountLinkResult invitationLink(Long userId, Long issuedBy) {
+        Assert.notNull(userId, "userId is required");
+        UserAccount account = accountService.getById(userId)
+                .orElseThrow(() -> new BusinessException("User not found."));
+        // A joined account has nothing to accept, and a closed one is re-hired first.
+        if (account.getStatus() != AccountStatus.PENDING && account.getStatus() != AccountStatus.INVITED) {
+            throw new BusinessException("Only a pending or invited account's link can be copied.");
+        }
+        // Whoever holds the link is the one who joins: an administrator's is an administrator's to copy.
+        administrators.requireAdministratorFor(account, "copy the invitation link of");
+        boolean byPassword = this.joinsByPassword(account);
+        String refusal = byPassword ? this.passwordJoinRefusal(account) : null;
+        if (refusal != null) {
+            throw new BusinessException(refusal);
+        }
+        // Copying is an invitation going out, as Send is: a pending account moves on to Invited.
+        if (applyInviteTransition(account)) {
+            accountService.updateOne(account);
+        }
+        // An Unbind & Re-invite stays one: copying its link again must not turn it into a first invitation.
+        InvitationPurpose purpose = this.pendingPurpose(userId) == InvitationPurpose.REINVITE
+                ? InvitationPurpose.REINVITE : InvitationPurpose.INVITE;
+        IssuedLink issued = this.newLink(account, purpose, issuedBy, null, false);
+        log.info("Invitation link for user {} issued to {} to pass on; the earlier link no longer works.",
+                userId, issuedBy);
+        return this.linkResult(account, issued, byPassword);
+    }
+
+    @SkipPermissionCheck
+    @Override
+    @Transactional
+    public AccountLinkResult resetPasswordLink(Long userId, Long issuedBy) {
+        Assert.notNull(userId, "userId is required");
+        UserAccount account = accountService.getById(userId)
+                .orElseThrow(() -> new BusinessException("User not found."));
+        if (Objects.equals(userId, issuedBy)) {
+            throw new BusinessException("You cannot reset the password of your own account. "
+                    + "Change your password in Personal Settings.");
+        }
+        switch (account.getStatus()) {
+            case ACTIVE, LOCKED -> {
+            }
+            case PENDING, INVITED -> throw new BusinessException(
+                    "This account has not joined yet. Send the invitation or copy the invitation link instead.");
+            case FROZEN -> throw new BusinessException("This account is frozen. Unfreeze it first.");
+            case null, default -> throw new BusinessException("This account is closed.");
+        }
+        if (administrators.codeOnly(account)) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED,
+                    "This account signs in with a verification code, so it has no password to set.");
+        }
+        // Whoever copies the link could set the password and sign in as the administrator.
+        if (administrators.isTenantAdmin(account.getId())) {
+            throw new BusinessException("A tenant administrator resets their own password with a verification "
+                    + "code, so it cannot be reset here.");
+        }
+        if (StringUtils.isBlank(account.getUsername())) {
+            throw new BusinessException("This account has no Employee ID to sign in with a password.");
+        }
+        // Only for an account no code reaches. Anyone else resets with a code to their own mobile or
+        // email (Forgot password) and needs nobody — and a link in somebody else's hands is a way into
+        // their account that the code route never hands out.
+        if (!this.joinsByPassword(account)) {
+            throw new BusinessException("They can reset it themselves: Forgot password on the login page sends "
+                    + "a code to their login " + (StringUtils.isNotBlank(account.getEmail()) ? "email." : "mobile."));
+        }
+        // Nothing changes until the link is used: the password in use keeps working, and nobody is
+        // signed out. Using it is a password reset, told to the account's mobile and email.
+        IssuedLink issued = this.newLink(account, InvitationPurpose.ADMIN_PASSWORD_RESET, issuedBy, null, false);
+        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET_LINK_ISSUED, SecurityLogSource.USER_ACCOUNTS,
+                account));
+        log.info("Reset link for account {} issued to {} to pass on.", userId, issuedBy);
+        return this.linkResult(account, issued, true);
+    }
+
+    /**
+     * Whether the account joins by setting a password: it has no email, and no mobile a code can be
+     * texted to. There is nothing a code could prove, so the link is all there is — and the password
+     * the one way such an account signs in.
+     */
+    private boolean joinsByPassword(UserAccount account) {
+        return StringUtils.isBlank(account.getEmail()) && !SmsCodeRoute.reaches(messageService, account.getMobile());
+    }
+
+    /** Why an account that would join by password cannot; null when it can. */
+    private String passwordJoinRefusal(UserAccount account) {
+        if (administrators.codeOnly(account)) {
+            return "This account signs in with a verification code. Add a login mobile or email to it first.";
+        }
+        // The link alone would be the administrator's whole account, in the hands of whoever copied it.
+        if (administrators.isTenantAdmin(account.getId())) {
+            return "A tenant administrator joins with a verification code. "
+                    + "Add a login mobile or email to this account first.";
+        }
+        if (StringUtils.isBlank(account.getUsername())) {
+            return "There's no mobile or email to send a code to, and no Employee ID to sign in with. Add one first.";
+        }
+        return null;
+    }
+
+    /** The purpose of the account's link still out, or null when none is. */
+    private InvitationPurpose pendingPurpose(Long userId) {
+        return this.searchList(new Filters().eq(UserInvitation::getUserId, userId)).stream()
+                .filter(invitation -> invitation.getStatus() == InvitationStatus.PENDING)
+                .map(UserInvitation::getPurpose).filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private AccountLinkResult linkResult(UserAccount account, IssuedLink issued, boolean setsPassword) {
+        Long tenantId = account.getTenantId();
+        return new AccountLinkResult(issued.link(), issued.expiresAt(), accountService.noticeNameOf(account),
+                StringUtils.trimToNull(this.companyNameOf(tenantId)), StringUtils.trimToNull(this.tenantCodeOf(tenantId)),
+                StringUtils.trimToNull(account.getUsername()), setsPassword);
+    }
+
+    /** A link just written, and when it stops working. */
+    private record IssuedLink(String link, LocalDateTime expiresAt) {
+    }
+
+    /**
+     * Write a fresh token for the account — every outstanding one revoked — and answer the link that
+     * carries it.
+     *
+     * @param sent whether a message goes out with it; a link copied to pass on has no sent time
+     */
+    private IssuedLink newLink(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
+                               boolean sent) {
         revokePending(account.getId());
 
         // Who this invitation BELONGS to: the invitee's own tenant, never the caller's. It is a record
@@ -456,11 +489,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // across tenants. Provisioning agrees anyway: it creates the account inside
         // inTenantContext(newTenantId) before inviting. Ambient is only the fallback for an account
         // carrying no tenant of its own.
-        //
-        // Deliberately NOT the same value as the render tier chosen further down. Ownership and tier
-        // answer different questions, and on the public forgotPassword path they legitimately part
-        // ways: the row still belongs to the account's tenant, while the mail renders platform-tier
-        // because there is no context to trust and no cross-tier template fallback to catch a miss.
         Long owningTenant = account.getTenantId() != null
                 ? account.getTenantId()
                 : ContextHolder.getContext().getTenantId();
@@ -471,19 +499,20 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // Both identifiers are recorded, so the row answers "which channels was this addressed
         // to?" — which the email alone could not once delivery fanned out. The delivery OUTCOME
         // (sent / bounced / retried) stays in message-starter's send records; duplicating it here
-        // would give two answers that drift. With an explicit address, that address is the only
-        // channel — and acceptToken reads it back as the proof the link was mailed to the person.
-        boolean pinned = deliverTo != null;
-        invitation.setEmail(pinned ? deliverTo : account.getEmail());
-        invitation.setMobile(pinned ? null : account.getMobile());
+        // would give two answers that drift. An administrator's reset link is addressed to nobody:
+        // it is handed over, not sent.
+        boolean addressed = purpose != InvitationPurpose.ADMIN_PASSWORD_RESET;
+        invitation.setEmail(addressed ? account.getEmail() : null);
+        invitation.setMobile(addressed ? account.getMobile() : null);
         invitation.setPurpose(purpose);
         invitation.setTokenHash(HashUtils.sha256Hex(rawToken));
         invitation.setStatus(InvitationStatus.PENDING);
         invitation.setInvitedBy(invitedBy);
         invitation.setReason(reason);
-        invitation.setExpiresAt(LocalDateTime.now().plusDays(EXPIRY_DAYS));
+        LocalDateTime expiresAt = LocalDateTime.now().plusDays(EXPIRY_DAYS);
+        invitation.setExpiresAt(expiresAt);
         // "sent" here = requested; the actual delivery + status is message-starter's (MailSendRecord).
-        invitation.setSentAt(LocalDateTime.now());
+        invitation.setSentAt(sent ? LocalDateTime.now() : null);
         // Pinned rather than left to the ambient stamp. UserInvitation is multiTenant, and the ORM skips
         // tenant stamping entirely while crossTenant is set — which UserAccountController.invite sets for
         // a platform super-admin so it can reach a roster spanning tenants. The read needed that window;
@@ -496,26 +525,32 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // come from Context.userId / Context.name, which it carries over.
         ContextUtils.inTenantContext(owningTenant, () -> this.createOne(invitation));
 
-        // Send the set-password / reset email. The send record joins this transaction, so the mail
-        // only goes out once this invitation has committed.
         // The two purposes land on DIFFERENT pages, and must. A password reset is exactly one
         // action — set a credential — while an invitation has to check the link, verify identity,
         // set a password if the person is new, and then confirm joining, because that confirmation
         // is what binds them to the company. Sending an invitation to /set-password (as this did)
-        // sets a password and leaves the membership INVITED forever: the person appears to have
+        // sets a password and leaves the account INVITED forever: the person appears to have
         // completed the flow and still cannot get in.
-        String page = purpose == InvitationPurpose.PASSWORD_RESET ? "/set-password" : "/join";
-        String link = systemConfig.resolveSiteUrl() + page + "?token=" + rawToken;
+        String page = purpose.setsPasswordOnly() ? "/set-password" : "/join";
+        return new IssuedLink(systemConfig.resolveSiteUrl() + page + "?token=" + rawToken, expiresAt);
+    }
+
+    /**
+     * Send the link. The send record joins this transaction, so the message only goes out once the
+     * invitation has committed.
+     *
+     * @return whether a channel could take the message; false means the link was issued and nobody
+     *         was sent it
+     */
+    private boolean deliver(UserAccount account, InvitationPurpose purpose, String link, boolean requireDelivery) {
         // Deliver to EVERY channel the account has, not just the email: an employee reachable
         // only by work mobile is a normal case, and one who has both should not depend on which
         // inbox they check first. Both carry the SAME link — it is one invitation, so accepting
         // from either channel consumes the same token.
         //
         // Tier of the render: an invitation in a tenant context is the tenant's mail — its own
-        // template and wording, its own server or the platform's relay. A password reset is the
-        // platform's whatever the context (an account credential: the platform's template through
-        // the platform's servers), and so is anything sent with no tenant context, such as the public
-        // forgotPassword path.
+        // template and wording, its own server or the platform's relay; with no tenant context it is
+        // the platform's.
         //
         // WHICH tenant, though, is the account's — not the ambient one. They differ exactly when an
         // operator who can see across tenants clicks Invite: the ambient context is then the
@@ -523,22 +558,16 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // routes through another company's mail server for a mail about this person's account at
         // theirs. On every other path the two already agree, since provisioning creates the account
         // inside inTenantContext(newTenantId) before inviting.
-        //
-        // The no-context path stays the platform's rather than reaching for the account's tenant:
-        // it is the public forgotPassword path, a reset, and the reset template is the platform's.
         Long tenantId = ContextHolder.getContext().getTenantId() != null ? account.getTenantId() : null;
-        MessageScope scope = tenantId != null && purpose != InvitationPurpose.PASSWORD_RESET
-                ? MessageScope.TENANT : MessageScope.PLATFORM;
-        // Whom the send is filed under and counted against — a different question from the tier. In
-        // a tenant context it is the account's company. The public reset has no context, and a reset
-        // sets the person's one password rather than one account's: it is a company's when the person
-        // has joined only that one, and the platform's when they have joined several.
-        Long sendFor = tenantId != null || purpose != InvitationPurpose.PASSWORD_RESET ? tenantId
-                : accountService.soleJoinedTenantOf(account.getProfileId()).orElse(null);
+        MessageScope scope = tenantId != null ? MessageScope.TENANT : MessageScope.PLATFORM;
+        // Whom the send is filed under and counted against — a different question from the tier: always
+        // the account's company.
+        Long sendFor = account.getTenantId();
         // The company is the account's own, named for the reason the tier is taken from it above.
         AccountLinkVariables variables = new AccountLinkVariables(link, EXPIRY_DAYS,
-                this.companyNameOf(account.getTenantId()), accountService.noticeNameOf(account));
-        String mailTo = pinned ? deliverTo : account.getEmail();
+                this.companyNameOf(account.getTenantId()), accountService.noticeNameOf(account),
+                this.tenantCodeOf(account.getTenantId()), StringUtils.defaultString(account.getUsername()));
+        String mailTo = account.getEmail();
         // Whether any channel can carry the message. Delivery is asynchronous, so "can carry" means it
         // passed the checks that can be made now — a server or provider to go out through, an address
         // that parses — not that it arrived. Each channel is sent to whether or not it can: a channel
@@ -546,13 +575,11 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // every other message does, so an invitation that never reached a phone can be traced.
         boolean accepted = false;
         if (StringUtils.isNotBlank(mailTo)) {
-            String template = purpose == InvitationPurpose.PASSWORD_RESET ? TEMPLATE_RESET : TEMPLATE_INVITE;
             accepted = sendIn(sendFor, () -> routed(() -> messageService.requireMailRoute(scope)),
-                    () -> messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), template, variables, scope)));
+                    () -> messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), TEMPLATE_INVITE, variables, scope)));
         }
-        // Invitations only. A password reset is started from the login screen by typing an email,
-        // so the address is known and SMS adds nothing but cost. Same tier as the mail above.
-        if (!pinned && purpose != InvitationPurpose.PASSWORD_RESET && StringUtils.isNotBlank(account.getMobile())) {
+        // Same tier as the mail above.
+        if (StringUtils.isNotBlank(account.getMobile())) {
             accepted |= sendIn(sendFor, () -> routed(() -> messageService.requireSmsRoute(account.getMobile())),
                     () -> messageService.sendSms(SendSmsDTO.ofTemplate(account.getMobile(), TEMPLATE_INVITE, variables, scope)));
         }
@@ -565,12 +592,12 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // is not wired locally. ⚠️ The link carries a one-time credential token — lower this to debug or
         // remove it before production so the token is not leaked into prod logs.
         log.debug("Invitation link ({}) for {}: {}", purpose, mailTo, link);
+        return accepted;
     }
 
     /**
      * Send in the tenant named — the send is filed under it and counted against its quota — or, with
-     * none, in the caller's own context: the public reset of someone in several companies, filed under
-     * the platform. Answers whether the channel can carry it, asked in the same tenant before the send.
+     * none, in the caller's own context. Answers whether the channel can carry it, asked in the same tenant before the send.
      * A send message-starter rejects outright (an address on file that does not parse) is logged at
      * ERROR and answered false; whether the invitation then stands is the caller's decision.
      */
@@ -600,6 +627,13 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     }
 
     /** The company an invitation names: the tenant's display name, empty when it cannot be read. */
+    private String tenantCodeOf(Long tenantId) {
+        if (tenantId == null || tenantInfoService == null) {
+            return "";
+        }
+        return StringUtils.defaultString(tenantInfoService.getTenantCode(tenantId));
+    }
+
     private String companyNameOf(Long tenantId) {
         if (tenantId == null || tenantInfoService == null) {
             return "";
@@ -626,222 +660,120 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         }
     }
 
-    // @CrossTenant: public set-password endpoint has NO tenant context; look the (multiTenant) row up
-    // by tokenHash across all tenants. The token hash is the global unique key.
     @SkipPermissionCheck
     @CrossTenant
     @Override
     @Transactional
     public void acceptToken(String rawToken, String newPassword) {
-        // Reached only by the emailed-link reset (/login/resetPassword). Invitations do not land
-        // here — they point at /join, whose verify → set-password → confirm is what activates a
-        // membership. So this endpoint changes the PASSWORD only and leaves the account's status
-        // alone: a reset token's account already has a password, and activating anything from a
-        // reset link would make "I forgot my password" a way to skip the confirm step.
         Assert.notBlank(rawToken, "This link is invalid.");
         Assert.notBlank(newPassword, "New password cannot be empty.");
-        // Strength is checked inside credentialService.setPassword against the person's own
-        // identifiers — a bare minimum-length assertion here would contradict it.
-
         UserInvitation invitation = this.searchOne(
                         new Filters().eq(UserInvitation::getTokenHash, HashUtils.sha256Hex(rawToken)))
                 .orElseThrow(() -> new BusinessException("This link is invalid."));
-
-        if (invitation.getStatus() != InvitationStatus.PENDING) {
+        if (invitation.getPurpose() == null || !invitation.getPurpose().setsPasswordOnly()
+                || invitation.getStatus() != InvitationStatus.PENDING) {
             throw new BusinessException("This link has already been used or is no longer valid.");
         }
+        // Expiry is read off expiresAt wherever it matters. Nothing is written here: the refusal
+        // rolls the transaction back, and a status written in it with it.
         if (invitation.getExpiresAt() != null && invitation.getExpiresAt().isBefore(LocalDateTime.now())) {
-            invitation.setStatus(InvitationStatus.EXPIRED);
-            this.updateOne(invitation);
             throw new BusinessException("This link has expired. Please request a new one.");
         }
-
         UserAccount account = accountService.getById(invitation.getUserId())
                 .orElseThrow(() -> new BusinessException("Account not found."));
-        // forgotPassword proved three things when it issued this: the row is an ACTIVE membership,
-        // its person already has a password, and the link was mailed to that person's own login
-        // email. All three are proved AGAIN here because the link is valid for days and this
-        // endpoint is anonymous — in between, the membership can be closed, or a token from before
-        // those checks existed can still be in a mailbox. The address the link went to is the
-        // proof of who holds it: a work mailbox proves the company, the login identifier proves
-        // the person. A token addressed anywhere but the identity's login email — one issued
-        // against a row's work address before delivery was pinned, or by anything else — was
-        // received by whoever holds that mailbox, and is refused before it can replace the
-        // person's global credential. Only an already-confirmed row whose person already set a
-        // credential may have it replaced from a mailbox at all; any other row is a first
-        // password, which belongs to /join (with a code) or to a session.
-        Optional<UserIdentity> identity = account.getProfileId() == null
-                ? Optional.empty()
-                : identityService.findByProfile(account.getProfileId());
-        if (account.getStatus() != AccountStatus.ACTIVE
-                || identity.isEmpty() || StringUtils.isBlank(identity.get().getPassword())
-                || !this.addressedToThem(invitation, identity.get())) {
-            throw new BusinessException("This link is no longer valid. Please contact your administrator.");
+        // A mailed link — from the forgot-password endpoint this module no longer has; one sent before
+        // it went is good until it expires — proves the mailbox it was sent to, and only while that
+        // mailbox is still the account's: an address changed since leaves it worth nothing. An administrator's
+        // link was handed over, not sent, and stands for the administrator: it holds while the account
+        // could have been given one now. Either is worth nothing once the account is frozen or closed,
+        // or signs in with codes only.
+        boolean byAdministrator = invitation.getPurpose() == InvitationPurpose.ADMIN_PASSWORD_RESET;
+        boolean stillGood = byAdministrator
+                ? this.adminResetHolds(account)
+                : account.getStatus() == AccountStatus.ACTIVE && this.addressedToIt(invitation, account);
+        if (!stillGood || administrators.codeOnly(account)) {
+            throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
         }
-        // The password goes on the PERSON, so accepting an invitation from company B when you
-        // already work at company A replaces one global credential rather than minting a second.
-        identityService.setPassword(account, newPassword);
-
+        credentialService.setPassword(account, newPassword);
         invitation.setStatus(InvitationStatus.ACCEPTED);
         invitation.setAcceptedAt(LocalDateTime.now());
         this.updateOne(invitation);
-
-        // As a reset by code ends: whoever knew the old password may be signed in somewhere, so every
-        // session of the person ends (and the sign-in tokens issued before), and no device keeps
-        // receiving their notifications.
-        Long profileId = identity.get().getProfileId();
-        sessionService.revokePerson(profileId, null, SessionRevokeReason.PASSWORD_RESET);
+        // This account's sessions and devices only: its password is its own, and the same person's
+        // accounts in other tenants did not change.
+        sessionService.revokeAccount(account.getId(), null, SessionRevokeReason.PASSWORD_RESET);
         if (pushDeviceService != null) {
-            pushDeviceService.unregisterPerson(profileId);
+            Long accountId = account.getId();
+            AfterCommit.run("unregister push devices", () -> pushDeviceService.unregisterAccount(accountId));
         }
-        securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET, SecurityLogSource.WEB, account, profileId));
-
-        log.info("User {} set password via {} token (invitation {}).",
-                invitation.getUserId(), invitation.getPurpose(), invitation.getId());
+        // A mailed link: the email took it, so the mobile is told. An administrator's: both are.
+        passwordNotices.afterCommit(account, securityLog.entry(SecurityAction.PASSWORD_RESET, SecurityLogSource.WEB,
+                account), byAdministrator ? null : Contact.EMAIL);
+        log.info("Account {} set its password with a {} link (invitation {}).", invitation.getUserId(),
+                byAdministrator ? "administrator's reset" : "mailed reset", invitation.getId());
     }
 
     /**
-     * Whether the link went to an address that signs this very person in — the enterprise email of an
-     * account they have joined, or a consultant's own address. A blank one, or one that now signs in
-     * nobody or someone else, never matches.
+     * Whether an administrator's reset link still stands for the account: it could be given one now.
+     * Open (Active or Locked), an Employee ID to sign in with, not a tenant administrator's, not one
+     * that signs in with codes only — and still no contact a code reaches. A login email or a routed
+     * mobile added since means the person resets with a code, and the link is worth nothing.
      */
-    private boolean addressedToThem(UserInvitation invitation, UserIdentity identity) {
-        String sentTo = StringUtils.trimToNull(invitation.getEmail());
-        if (sentTo == null) {
-            return false;
-        }
-        try {
-            return identityService.findByLoginIdentifier(LoginIdentifiers.typedForm(sentTo))
-                    .map(holder -> Objects.equals(holder.getProfileId(), identity.getProfileId()))
-                    .orElse(false);
-        } catch (BusinessException shared) {
-            return false;   // the address names more than one person: not proof of this one
-        }
+    private boolean adminResetHolds(UserAccount account) {
+        return (account.getStatus() == AccountStatus.ACTIVE || account.getStatus() == AccountStatus.LOCKED)
+                && StringUtils.isNotBlank(account.getUsername())
+                && !administrators.isTenantAdmin(account.getId())
+                && !administrators.codeOnly(account)
+                && this.joinsByPassword(account);
     }
 
-    /**
-     * Confirm joining: bind the person to the membership and activate it.
-     *
-     * <p><b>Binding happens HERE, not when the password was set.</b> Someone who sets a password
-     * and closes the tab has proved control of the invitation but has not agreed to join this
-     * company — their membership stays INVITED and the confirm screen is what they return to.
-     * Activating early would make "set a password" mean "accepted", which is exactly the
-     * mis-binding the confirm screen exists to prevent.
-     *
-     * <p>Re-entrant on purpose: a double-tapped Join Now must not fail. An already-activated
-     * membership returns quietly rather than throwing, because from the person's point of view
-     * they did join.
-     *
-     * @param rawToken  the invitation token, re-validated here — the caller may have held the
-     *                  page open long enough for a revoke or re-send to land
-     * @param profileId the person who verified their identity in the preceding step
-     * @param proof     what verifyJoinCode handed back for that step; spent here on success
-     */
+    /** Whether the address a reset link was mailed to is still the account's email. */
+    private boolean addressedToIt(UserInvitation invitation, UserAccount account) {
+        String sentTo = LoginIdentifiers.normalize(invitation.getEmail());
+        return sentTo != null && sentTo.equals(LoginIdentifiers.normalize(account.getEmail()));
+    }
+
     @SkipPermissionCheck
     @CrossTenant
     @Override
     @Transactional
-    public void confirmJoin(String rawToken, Long profileId, String proof) {
-        Assert.notNull(profileId, "profileId is required");
+    public void confirmJoin(String rawToken, String proof, String newPassword) {
         JoinEntry entry = this.inspectJoinToken(rawToken);
         if (!entry.usable()) {
-            // Re-entrant: a double tap is not an error. The first confirm marked the invitation
-            // accepted, which the entry check reads as a spent link, so a tap that follows it lands
-            // here too and is told nothing it does not already know.
-            if (entry.reason() == JoinEntry.Reason.ALREADY_JOINED || this.acceptedBy(rawToken, profileId)) {
+            // A second press of Join, or a retry after a response that was lost: the work is done.
+            if (entry.reason() == JoinEntry.Reason.ALREADY_JOINED || this.accepted(rawToken)) {
                 return;
             }
-            throw new BusinessException("This link is no longer valid. Please contact your administrator.");
+            throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
         }
-        // After the quiet ALREADY_JOINED return, deliberately: the successful confirm just spent the
-        // proof, so a double tap arrives without one and would otherwise be told to verify a code
-        // for a membership it already activated. Before everything else, though: this endpoint is
-        // anonymous and re-accepts the profileId, and for a bound row that id is the only tie —
-        // whoever holds the link (a company holding the work mailbox it landed in) could name the
-        // roster's id for that person and bind without ever passing the code. See JoinProofGuard.
-        proofGuard.require(proof, rawToken, profileId);
         UserInvitation invitation = this.searchOne(new Filters()
                         .eq(UserInvitation::getTokenHash, HashUtils.sha256Hex(rawToken)))
                 .orElseThrow(() -> new BusinessException("This link is invalid."));
         UserAccount account = accountService.getById(invitation.getUserId())
                 .orElseThrow(() -> new BusinessException("Account not found."));
-
-        // A row bound to someone else is not reassigned by whoever holds the link — unless that
-        // someone is only the placeholder minted when HR created the account (no password, nothing
-        // else joined): the person is decided at /join by the number verified, and verifyJoinCode
-        // has just decided it.
-        if (account.getProfileId() != null && !account.getProfileId().equals(profileId)
-                && !this.isPlaceholderPerson(account.getProfileId(), account.getId())) {
-            throw new BusinessException("This link does not belong to that account.");
-        }
-
-        // The person already holds a live account in this company.
-        Optional<UserAccount> here = accountService.findMembershipInTenant(account.getTenantId(), profileId)
-                .filter(existing -> !existing.getId().equals(account.getId()));
-        if (here.isPresent()) {
-            this.logJoinBlocked(account, profileId, here.get().getStatus() == AccountStatus.DEACTIVATED
-                    ? "Previously left this company" : AccountErrorCodes.ALREADY_JOINED);
-            if (here.get().getStatus() == AccountStatus.DEACTIVATED) {
-                throw new BusinessException("This person previously left this company. Use "
-                        + "the re-hire flow rather than a new invitation.");
+        if (entry.setsPassword()) {
+            // No contact a code could reach: the link, handed over by the administrator, is the whole
+            // proof, and the password set here is how the account signs in from now on.
+            if (StringUtils.isBlank(newPassword)) {
+                throw new BusinessException("Set a password to join.");
             }
-            throw AccountErrorCodes.refusal(AccountErrorCodes.ALREADY_JOINED,
-                    "You have already joined this company. Please sign in.");
+            credentialService.setPassword(account, newPassword);
+        } else {
+            // The link alone is not enough — it lands in a mailbox. The caller must have passed the code
+            // sent to the account's mobile or email, for this invitation, and that must still be the
+            // account's: HR may have corrected it since the code went to the old one.
+            proofGuard.require(proof, rawToken, account);
         }
-
-        // The enterprise email is one person's across the whole system (Deactivated aside): checked
-        // again here because another company may have given it to someone since the record was saved.
-        if (accountService.isEmailHeldByAnotherPerson(account.getEmail(), profileId, account.getId())) {
-            this.logJoinBlocked(account, profileId, AccountErrorCodes.EMAIL_TAKEN);
-            throw AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN,
-                    UserAccountServiceImpl.EMAIL_USED + " Please contact your HR.");
-        }
-
-        if (!profileId.equals(account.getProfileId())) {
-            // Sessions still naming this account were opened for whoever held it before.
-            sessionService.revokeAccount(account.getId(), SessionRevokeReason.UNBOUND);
-        }
-        account.setProfileId(profileId);
         account.setStatus(AccountStatus.ACTIVE);
-        // From here the list shows the number the person signs in with, not the invitation's.
-        identityService.findByProfile(profileId)
-                .map(UserIdentity::getLoginMobile)
-                .filter(StringUtils::isNotBlank)
-                .ifPresent(account::setMobile);
         account.setActivationTime(LocalDateTime.now());
         accountService.updateOne(account);
-
         invitation.setStatus(InvitationStatus.ACCEPTED);
         invitation.setAcceptedAt(LocalDateTime.now());
         this.updateOne(invitation);
-        // Spent, not left to expire: the flow it authorized is complete — and with it whatever the
-        // link remembered about its earlier verifications.
-        proofGuard.consume(proof);
-        proofGuard.forgetVerifications(rawToken);
-        log.info("Profile {} joined tenant {} via invitation {}.",
-                profileId, account.getTenantId(), invitation.getId());
-    }
-
-    /**
-     * Whether a person is only the placeholder created together with this account: no password, and
-     * no account outside Deactivated other than this one. Such a person is nobody yet, so /join may
-     * put the verified person in its place.
-     */
-    @Override
-    @SkipPermissionCheck
-    @CrossTenant
-    public boolean isPlaceholderPerson(Long profileId, Long accountId) {
-        boolean holdsOthers = accountService.listMembershipsOf(profileId).stream()
-                .anyMatch(other -> !other.getId().equals(accountId));
-        boolean hasPassword = identityService.findByProfile(profileId)
-                .map(identity -> StringUtils.isNotBlank(identity.getPassword())).orElse(false);
-        return !holdsOthers && !hasPassword;
-    }
-
-    private void logJoinBlocked(UserAccount account, Long profileId, String why) {
-        UserSecurityLog row = securityLog.entry(SecurityAction.JOIN_BLOCKED, SecurityLogSource.WEB, account, profileId);
-        row.setReason(why);
-        securityLog.record(row);
+        if (!entry.setsPassword()) {
+            proofGuard.consume(proof);
+        }
+        log.info("Account {} joined tenant {} via invitation {}{}.", account.getId(), account.getTenantId(),
+                invitation.getId(), entry.setsPassword() ? ", setting a password" : "");
     }
 
     @SkipPermissionCheck
@@ -901,10 +833,10 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
             return JoinEntry.rejected(JoinEntry.Reason.LINK_INVALID);
         }
         UserInvitation invitation = found.get();
-        // Only an invitation is a join link. A forgot-password link names an account its owner has
+        // Only an invitation is a join link. A set-password link names an account its owner has
         // long joined — treated as one, it lands on "already joined" and walks past the proof
         // check that guards binding. It answers like an unknown token.
-        if (invitation.getPurpose() == InvitationPurpose.PASSWORD_RESET) {
+        if (invitation.getPurpose() != null && invitation.getPurpose().setsPasswordOnly()) {
             return JoinEntry.rejected(JoinEntry.Reason.LINK_INVALID);
         }
         // ② past its 7-day life
@@ -915,35 +847,45 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (account.isEmpty()) {
             return JoinEntry.rejected(JoinEntry.Reason.LINK_INVALID);
         }
-        UserAccount membership = account.get();
+        UserAccount invited = account.get();
         // ③ already completed — they joined, possibly on another device
-        if (membership.getActivationTime() != null) {
+        if (invited.getActivationTime() != null) {
             return JoinEntry.rejected(JoinEntry.Reason.ALREADY_JOINED);
         }
         // ④ closed or frozen while the invitation was outstanding
-        if (membership.getStatus() == AccountStatus.DEACTIVATED
-                || membership.getStatus() == AccountStatus.FROZEN) {
+        if (invited.getStatus() == AccountStatus.DEACTIVATED
+                || invited.getStatus() == AccountStatus.FROZEN) {
             return JoinEntry.rejected(JoinEntry.Reason.MEMBERSHIP_CLOSED);
         }
+        boolean rebind = invitation.getPurpose() == InvitationPurpose.REINVITE;
+        // ⑤ usable by setting a password, when there is nothing to send a code to — unless the account
+        // may not sign in with a password, or has no Employee ID to sign in with one
+        if (this.joinsByPassword(invited)) {
+            if (this.passwordJoinRefusal(invited) != null) {
+                return JoinEntry.rejected(JoinEntry.Reason.NO_SIGN_IN);
+            }
+            return JoinEntry.byPassword(
+                    tenantInfoService == null ? null : tenantInfoService.getTenantName(invited.getTenantId()),
+                    invited.getPreferredName(), rebind,
+                    StringUtils.trimToNull(this.tenantCodeOf(invited.getTenantId())), invited.getUsername());
+        }
         // ⑤ usable — showing the account's CURRENT contacts (see resolveJoinContacts)
-        JoinMobileFormat.Formatted mobile = mobileFormat.format(membership.getMobile());
+        JoinMobileFormat.Formatted mobile = mobileFormat.format(invited.getMobile());
         return JoinEntry.usable(
-                tenantInfoService == null ? null : tenantInfoService.getTenantName(membership.getTenantId()),
-                membership.getNickname(),
-                ContactMasking.email(membership.getEmail()),
-                mobile.masked(), mobile.dialCode(), mobile.countryName(),
-                invitation.getPurpose() == InvitationPurpose.REINVITE);
+                tenantInfoService == null ? null : tenantInfoService.getTenantName(invited.getTenantId()),
+                invited.getPreferredName(),
+                ContactMasking.email(invited.getEmail()),
+                mobile.masked(), mobile.dialCode(), mobile.countryName(), rebind,
+                SmsCodeRoute.reaches(messageService, invited.getMobile()));
     }
 
-    /** Whether this join link was accepted, and by this very person: their own second tap. */
-    private boolean acceptedBy(String rawToken, Long profileId) {
+    /** Whether this join link was accepted — the answer for a confirm repeated after it succeeded. */
+    private boolean accepted(String rawToken) {
         return StringUtils.isNotBlank(rawToken) && this.searchOne(new Filters()
                         .eq(UserInvitation::getTokenHash, HashUtils.sha256Hex(rawToken)))
                 .filter(invitation -> invitation.getStatus() == InvitationStatus.ACCEPTED
-                        && invitation.getPurpose() != InvitationPurpose.PASSWORD_RESET)
-                .flatMap(invitation -> accountService.getById(invitation.getUserId()))
-                .map(account -> profileId.equals(account.getProfileId()))
-                .orElse(false);
+                        && (invitation.getPurpose() == null || !invitation.getPurpose().setsPasswordOnly()))
+                .isPresent();
     }
 
     @SkipPermissionCheck
@@ -996,7 +938,24 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         UserInvitation invitation = found.get();
         boolean usable = invitation.getStatus() == InvitationStatus.PENDING
                 && (invitation.getExpiresAt() == null || invitation.getExpiresAt().isAfter(LocalDateTime.now()));
-        return usable ? InvitationInfo.valid(invitation.getEmail(), invitation.getPurpose())
-                      : InvitationInfo.invalid();
+        if (!usable) {
+            return InvitationInfo.invalid();
+        }
+        // An administrator's reset link the account could no longer be given — a contact a code reaches
+        // was added since, say — is said to be invalid before the person types a password, not after.
+        if (invitation.getPurpose() == InvitationPurpose.ADMIN_PASSWORD_RESET
+                && !accountService.getById(invitation.getUserId()).map(this::adminResetHolds).orElse(false)) {
+            return InvitationInfo.invalid();
+        }
+        InvitationInfo info = InvitationInfo.valid(invitation.getEmail(), invitation.getPurpose());
+        // A set-password link names where the new password signs in: the page shows it, and the
+        // sign-in page it leads to is filled in with it. The link holder may set the password, so
+        // telling them the Employee ID gives them nothing more.
+        if (invitation.getPurpose() != null && invitation.getPurpose().setsPasswordOnly()) {
+            accountService.getById(invitation.getUserId()).ifPresent(account -> info.signingIn(
+                    StringUtils.trimToNull(this.companyNameOf(account.getTenantId())),
+                    StringUtils.trimToNull(this.tenantCodeOf(account.getTenantId())), account.getUsername()));
+        }
+        return info;
     }
 }

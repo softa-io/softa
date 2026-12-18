@@ -1,27 +1,20 @@
 package io.softa.starter.user.service.impl;
 
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
-import io.softa.starter.user.service.UserAccountService;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -32,15 +25,10 @@ import static org.mockito.Mockito.when;
 class UserSessionServiceAfterCommitTest {
 
     private final SessionStore store = mock(SessionStore.class);
-    private final CacheService cache = mock(CacheService.class);
-    private final UserAccountService accounts = mock(UserAccountService.class);
     private final UserSessionServiceImpl service = new UserSessionServiceImpl();
 
     UserSessionServiceAfterCommitTest() {
         ReflectionTestUtils.setField(service, "sessionStore", store);
-        ReflectionTestUtils.setField(service, "cacheService", cache);
-        ReflectionTestUtils.setField(service, "accountService", accounts);
-        when(accounts.listAccountIdsOf(7L)).thenReturn(List.of(100L));
     }
 
     @AfterEach
@@ -66,16 +54,12 @@ class UserSessionServiceAfterCommitTest {
         TransactionSynchronizationManager.initSynchronization();
 
         service.revokeAccount(100L, SessionRevokeReason.UNBOUND);
-        service.revokePerson(7L, "keep", SessionRevokeReason.PASSWORD_RESET);
+        service.revokeAccount(200L, "keep", SessionRevokeReason.PASSWORD_RESET);
         verify(store, never()).revokeAccount(any(), any(), any());
-        verify(store, never()).revokeAccounts(any(), any(), any());
-        // The sign-in tokens are voided at once, and again at commit.
-        verify(cache).save(eq("login:credentials-changed:7"), anyString(), anyInt());
 
         commit();
         verify(store).revokeAccount(100L, null, SessionRevokeReason.UNBOUND);
-        verify(store).revokeAccounts(List.of(100L), "keep", SessionRevokeReason.PASSWORD_RESET);
-        verify(cache, times(2)).save(eq("login:credentials-changed:7"), anyString(), anyInt());
+        verify(store).revokeAccount(200L, "keep", SessionRevokeReason.PASSWORD_RESET);
     }
 
     @Test

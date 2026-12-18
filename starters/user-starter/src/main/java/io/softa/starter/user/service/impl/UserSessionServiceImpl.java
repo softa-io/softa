@@ -2,20 +2,18 @@ package io.softa.starter.user.service.impl;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import org.apache.commons.lang3.math.NumberUtils;
 
-import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.web.session.SessionRevokeReason;
 import io.softa.framework.web.session.SessionStore;
-import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserSessionService;
+import java.util.Optional;
+import io.softa.framework.web.session.SessionRecord;
 
 /**
  * Ends sessions for the account flows. Inside a transaction the sessions are ended once it commits:
@@ -26,22 +24,8 @@ import io.softa.starter.user.service.UserSessionService;
 @Service
 public class UserSessionServiceImpl implements UserSessionService {
 
-    /**
-     * How long a person-wide revocation is remembered for the sign-in tokens it voids: longer than
-     * any such token lives, so none issued before it can outlast the mark.
-     */
-    static final int CREDENTIAL_MARK_TTL_SECONDS = 15 * 60;
-
     @Autowired
     private SessionStore sessionStore;
-
-    @Autowired
-    private CacheService cacheService;
-
-    /** @Lazy: the account service ends sessions through this one (Reset User, unbind). */
-    @Autowired
-    @Lazy
-    private UserAccountService accountService;
 
     @Override
     public String currentSessionId() {
@@ -52,26 +36,30 @@ public class UserSessionServiceImpl implements UserSessionService {
     }
 
     @Override
+    public Optional<SessionRecord> currentSession() {
+        String sessionId = this.currentSessionId();
+        return sessionId == null ? Optional.empty() : sessionStore.peek(sessionId);
+    }
+
+    @Override
+    public void proveCurrent(String identifier) {
+        String sessionId = this.currentSessionId();
+        if (sessionId != null && identifier != null) {
+            sessionStore.prove(sessionId, identifier);
+        }
+    }
+
+    @Override
     public int revokeAccount(Long accountId, SessionRevokeReason reason) {
         return afterCommit(() -> sessionStore.revokeAccount(accountId, null, reason));
     }
 
     @Override
-    public int revokePerson(Long profileId, String keepSessionId, SessionRevokeReason reason) {
-        if (profileId == null) {
+    public int revokeAccount(Long accountId, String keepSessionId, SessionRevokeReason reason) {
+        if (accountId == null) {
             return 0;
         }
-        // Marked now and again at commit: a sign-in token issued in between must not outlive it.
-        this.markCredentialsChanged(profileId);
-        return afterCommit(() -> {
-            this.markCredentialsChanged(profileId);
-            return sessionStore.revokeAccounts(accountService.listAccountIdsOf(profileId), keepSessionId, reason);
-        });
-    }
-
-    private void markCredentialsChanged(Long profileId) {
-        cacheService.save(credentialMarkKey(profileId), String.valueOf(System.currentTimeMillis()),
-                CREDENTIAL_MARK_TTL_SECONDS);
+        return afterCommit(() -> sessionStore.revokeAccount(accountId, keepSessionId, reason));
     }
 
     /**
@@ -94,18 +82,5 @@ public class UserSessionServiceImpl implements UserSessionService {
             }
         });
         return 0;
-    }
-
-    @Override
-    public boolean credentialsChangedSince(Long profileId, long issuedAtMillis) {
-        if (profileId == null) {
-            return false;
-        }
-        long changedAt = NumberUtils.toLong(cacheService.get(credentialMarkKey(profileId)), -1L);
-        return changedAt >= issuedAtMillis;
-    }
-
-    private static String credentialMarkKey(Long profileId) {
-        return "login:credentials-changed:" + profileId;
     }
 }

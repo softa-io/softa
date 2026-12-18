@@ -39,6 +39,7 @@ import io.softa.starter.file.excel.imports.ImportRowProcessors;
 import io.softa.starter.file.excel.imports.ImportTemplateWorkbook;
 import io.softa.starter.file.service.ImportService;
 import io.softa.starter.file.service.ImportTemplateService;
+import io.softa.starter.file.support.ImportExportSwitch;
 import io.softa.starter.file.support.ImportTemplateCountryScope;
 import io.softa.starter.file.support.ImportTemplateDisplayOrder;
 import io.softa.starter.file.vo.ExportableImportTemplate;
@@ -106,11 +107,13 @@ public class ImportTemplateExport {
     /**
      * The import templates of {@code modelName} a file for re-import can be exported with by the caller,
      * in display order. Only the model's own: a child model's template would need the rows of the page's
-     * model turned into its own. Empty when the caller cannot both export and import the model.
+     * model turned into its own. Empty when the caller cannot both export and import the model, or the
+     * model turned the file module off.
      */
     public List<ExportableImportTemplate> listFor(String modelName) {
         Assert.notBlank(modelName, "The model to export must be specified.");
         if (!ModelManager.existModel(modelName)
+                || ImportExportSwitch.isOff(modelName)
                 || !permissionService.hasModelImportGrant(modelName)
                 || !permissionService.hasModelExportGrant(modelName)) {
             return List.of();
@@ -150,6 +153,7 @@ public class ImportTemplateExport {
     public ExportResult export(String modelName, Long importTemplateId, FlexQuery flexQuery) {
         Assert.notBlank(modelName, "The model to export must be specified.");
         Assert.notNull(importTemplateId, "The import template must be specified.");
+        ImportExportSwitch.assertExportable(modelName);
         if (!permissionService.hasModelImportGrant(modelName)) {
             throw new PermissionException(
                     "You are not permitted to import {0}, which a file for re-import is exported for.", modelName);

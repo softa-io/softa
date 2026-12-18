@@ -5,7 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * UserAccount + HCM identity tuple — response shape for
  * {@code GET /userAccess/userRefs}, consumed by admin dialogs that need to
- * render a user picker with both account fields (nickname / username /
+ * render a user picker with both account fields (preferredName / username /
  * email / mobile / status) and the linked employee's HCM identity
  * (employeeId / departmentId / legalEntityId) so dynamic-scope
  * compatibility can be classified per user.
@@ -27,8 +27,8 @@ public record UserRef(
         @Schema(description = "UserAccount.id")
         Long id,
 
-        @Schema(description = "Display nickname")
-        String nickname,
+        @Schema(description = "Preferred name")
+        String preferredName,
 
         @Schema(description = "Login username")
         String username,

@@ -52,7 +52,7 @@ class UserAccountStatusDeleteTest {
         SystemConfig.env = config;
         ReflectionTestUtils.setField(controller, "modelService", modelService);
         ReflectionTestUtils.setField(controller, "service", service);
-        when(service.updateCarryingLoginIdentifiers(any(), any()))
+        when(service.updateKeepingJoinedContacts(any(), any()))
                 .thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         ReflectionTestUtils.setField(controller, "permissionCacheInvalidator", mock(PermissionCacheInvalidator.class));
         ReflectionTestUtils.setField(controller, "rosterScope",

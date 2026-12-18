@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * otherwise falls through to {@link ModelController}'s templated {@code /{modelName}/<x>} — which
  * applies no roster scope. The controller shadowed the list reads and one update and left the rest
  * to fall through, and that rest was the whole by-id surface: a tenant admin could delete, unmask or
- * bulk-rewrite a consultant's hidden membership through endpoints the User Accounts page never
+ * bulk-rewrite a consultant's hidden account through endpoints the User Accounts page never
  * called. The list was scoped; the row was not.
  *
  * <p>Pinned by enumeration rather than by a case per endpoint, because the failure mode is a
@@ -44,7 +44,7 @@ class UserAccountShadowsGenericEndpointsTest {
             // Evaluates the payload it is given; reads no stored row.
             "POST /onChange/{fieldName}",
             // UserAccount is copyable = false: ModelServiceImpl refuses every copy API for it before a
-            // row is touched. A membership is not a thing to duplicate.
+            // row is touched. An account is not a thing to duplicate.
             "GET /getCopyableFields",
             "POST /copyById",
             "POST /copyByIdAndFetch",

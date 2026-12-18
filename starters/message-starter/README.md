@@ -590,15 +590,14 @@ The token must look like its platform's: hex, 64 to 200 characters, for `ios`; `
 `android`. A registration belongs to the account and the session it was made under, never to the request: one token
 is one row, moved to whoever registers it next (a token moving to another tenant gets a new row, since a row's tenant
 is fixed once written; the delete and the insert share one transaction). It goes when its session does — signed out,
-revoked (`SessionRevokedEvent`) — and when user-starter's account flows say so: the account frozen or closed
-(`unregisterAccount`), the person reset or their password reset (`unregisterPerson`), a logout naming its token
-(`unregisterDevice`). A session that simply runs out announces nothing, so `lastSeenAt` moves on with each renewal
+revoked (`SessionRevokedEvent`) — and when user-starter's account flows say so: the account frozen, closed,
+reset or handed to somebody else (`unregisterAccount`), a logout naming its token (`unregisterDevice`). A session that simply runs out announces nothing, so `lastSeenAt` moves on with each renewal
 (`SessionRenewedEvent`; only `lastSeenAt`, and only on rows still under that session) and a row not seen for
 `SessionStore.TTL_SECONDS` is dead: `liveDevices` skips it and the `DropStalePushDevices` cron (CrossTenant, nightly,
 `data-system/SysCron.MessageMaintenance.json`, subscription `mq.topics.cron-task.push-device-sub`) removes it.
 
-A registration follows the company the person is signed in to: someone in two companies gets only the current one's
-pushes. When a push service says a token no longer exists, `dropInvalid(token, accountId)` removes the row only while
+A registration follows the account the person is signed in to: someone with accounts in two tenants gets only the
+current one's pushes. When a push service says a token no longer exists, `dropInvalid(token, accountId)` removes the row only while
 it is still that account's — the token may just have moved to whoever signed in on the device.
 
 #### Upgrading
@@ -732,7 +731,7 @@ the one that declares the set (`user`, `flow`, `subscription` in softa). A set f
 for one template takes that template's code (`user.verification-code`,
 `user.login-mobile-changed`). A set several templates share is named after what they
 have in common: `flow.approval-notice` for the eight approval notices,
-`user.account-link` for the invitation and the password reset, `subscription.reminder`
+`user.account-link` for the invitation, by mail and by SMS, `subscription.reminder`
 for the four contract reminders. The record is named after the set and ends in
 `Variables` (`ApprovalNoticeVariables`). Templates store the name, so renaming a set
 ships SQL that rewrites their `variable_set_name`, like any stored code.
@@ -1394,6 +1393,18 @@ The country comes from libphonenumber's number ranges, not from
 `+44` GB/GG/IM/JE, `+61` AU/CC/CX, `+64` NZ/PN), so a dial code cannot name the
 country of a number.
 
+**Which countries can be texted**: `GET /SmsProviderRegion/listSupportedRegions`
+returns one row per country with an enabled route to an enabled provider —
+`code` (ISO alpha-2, the same value `/CountryRegion/listDialCodes` calls `code`)
+and `dialCode`, nothing about providers. It is for dial-code pickers, so a
+screen can say "we cannot text a code there" before the person asks for one.
+It runs without a session (the login screen needs it); an application whose
+gateway only lets listed paths through must add it to its anonymous paths,
+next to `/CountryRegion/listDialCodes`. The list is cached under one Redis
+key (5 minutes) and dropped when a route or provider is saved. It is a hint:
+code that sends still asks `MessageService.canSendSms` or `requireSmsRoute`,
+which read the routes themselves.
+
 #### Configuration model
 
 | Table | Purpose | Per-row data |
@@ -1769,7 +1780,9 @@ The credential columns of the config tables — the mail servers' `password`
 are declared `encrypted = true` and `maskingType = ALL`: AES-encrypted at rest,
 masked in API reads, kept when an update leaves them out. A value stored as
 plaintext before the flag was declared is still read as it is, with a WARN
-naming the rows; saving the secret again encrypts it.
+naming the rows; saving the secret again encrypts it. An export would read
+them decrypted and unmasked, so these five models keep out of export and
+import (`enableImportExport = false`, file-starter README).
 
 ## Extension Points
 

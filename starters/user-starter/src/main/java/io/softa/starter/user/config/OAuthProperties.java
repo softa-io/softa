@@ -13,6 +13,14 @@ import org.springframework.stereotype.Component;
 public class OAuthProperties {
 
     /**
+     * Whether a third-party identity that is linked to no account gets one made for it. Off by
+     * default: a sign-in from an unlinked identity is refused. Turned on, it still makes an account
+     * only where multi-tenancy is off — in a multi-tenant deployment nothing says which tenant a
+     * new account would belong to, and accounts are created or invited by an administrator.
+     */
+    private boolean autoRegister = false;
+
+    /**
      * Apple OAuth configuration
      */
     private OAuthConfig apple = new OAuthConfig();

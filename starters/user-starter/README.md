@@ -1,15 +1,16 @@
 # User Starter
 
-People, their memberships of companies, authentication, and security policies for
-Softa applications. Handles login (identifier/password, email or mobile
-verification code, OAuth2 social login), the two-step company choice that follows
-it, the invitation and `/join` flow by which an account comes into existence,
-password management and lockout, login auditing, configurable password/session
-policies, the RBAC config models the permission engine reads, and consultants —
-platform staff with dated access into a client company.
+Accounts, authentication, and security policies for Softa applications. An account belongs to
+**one tenant** and is complete in itself: its user name, email, mobile, password, sessions and
+history are its own, and nothing links it to an account of another tenant. Handles sign-in (tenant
+code + user name + password, an email or mobile verification code, third-party sign-in), the choice
+of account that follows a code when it opens several, the invitation and `/join` flow by which an
+account is joined, password management and lockout, login auditing, configurable password/session
+policies, the RBAC config models the permission engine reads, and consultants — platform staff with
+dated access into a customer tenant.
 
-**There is no self-registration**: an administrator creates the membership and
-invites the person into it.
+**There is no self-registration**: an administrator creates the account and invites its holder
+into it.
 
 ## Dependency
 
@@ -28,8 +29,8 @@ a different scheduler omits it, the consumer stays dormant via `@ConditionalOnCl
 ships in `data-system/SysCron.UserMaintenance.json`, which the app lists under `platform` in its
 `seed-manifest.yml`; an unlisted file never loads, and the job never runs.
 Auto-configured by `io.softa.starter.user.UserAutoConfiguration` (component-scans the
-module — no enabling flag). Sessions require Redis. Login and join codes, invitation and
-password-reset links, account-change notices and subscription reminders are sent through
+module — no enabling flag). Sessions require Redis. Login and join codes, invitation
+links, account-change notices and subscription reminders are sent through
 message-starter's `MessageService`; a send it rejects (an address that does not parse) is logged at
 ERROR and never fails the change that triggered it — except the codes of the self-service password
 and mobile changes, where it refuses that step.
@@ -38,38 +39,42 @@ and mobile changes, where it refuses that step.
 
 All under `io.softa.starter.user.entity`:
 
-**The person, their credentials and their memberships are three different rows.**
-Getting this wrong is the single most common misreading of this starter:
+**An account is one tenant's, and there is nothing above it.** Somebody who works for two tenants
+has two accounts that know nothing of each other:
 
-- `UserProfile` — the **person**. One row per human, global.
-- `UserIdentity` — that person's **credentials**. One row per person, global; this is
-  what login resolves and where the password lives.
-- `UserAccount` — one **membership**: that person inside one tenant. Unique on
-  `(tenantId, profileId)`, so one person can be an employee at company A and a
-  consultant for company B — two memberships, one person, one set of credentials.
-  That is what the tenant picker after authentication is choosing between.
+- `UserAccount` — the account: what somebody signs in to, and everything they are in that tenant.
+  Within the tenant its `username`, its `email` and its `mobile` each name one account (three
+  unique indexes); another tenant's account with the same email or number is another account.
+- `UserCredential` — that account's **password**, when it has one: one row per account, in the
+  account's tenant. An account without a row signs in with a verification code. No endpoint serves
+  it: its generic model endpoints are refused (`UserCredentialController`), and export, import and
+  document generation refuse it too (`@Model(enableImportExport = false)`) — a tenant administrator
+  reads past row scope, and would otherwise export the tenant's hashes or import a known one.
 
-A session maps to a **membership**, so `Context.userId` is an *account* id, not a
-person id. Every question about the person (their password, their other companies)
-hops through `profileId` first.
+What connects two accounts of one person is only what they can prove at sign-in: a code sent to a
+mobile or an email opens **every joined account registered with it**, in whichever tenants, and the
+person picks one. A password opens the one account it belongs to. There is no person record, no
+shared password, no shared lockout.
+
+A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserProfile` | The person | `userId`, `fullName`, `chineseName`, `birthDate`, `gender`, `photoId`, `language`, `timezone` |
-| `UserIdentity` | The person's credentials — global, unique | `profileId`, `loginEmail`, `loginMobile`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
-| `UserAccount` | One membership (person × tenant) | `tenantId`, `profileId`, `consultant`, `nickname`, `username`, `email`, `mobile`, `policyId`, `status`, `activationTime`, `locked` (derived) |
-| `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy`, `sentAt`, `expiresAt`, `acceptedAt` |
-| `ConsultantProfile` | Marks a person as platform consultant staff | `profileId`, `active` |
-| `ConsultantAuthorization` | One consultant's dated access to one tenant | `profileId`, `tenantId`, `startDate`, `endDate` |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
+| `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
+| `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time Kept out of export and import: an invitation is found by its token hash, so a row written from a file would be a password link nobody sent. |
+| `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
+| `ConsultantAuthorization` | One consultant's dated access to one tenant | `consultantId`, `tenantId`, `accountId`, `endDate` |
 | `UserSecurityPolicy` | Per-account policy | `loginMethods`, `activeDeviceLimit`, `sessionDuration`, `sessionIdleDuration`, `passwordValidDays`, `passwordRetryLimit`, `minLength`, `minLowercase`, `minUppercase`, `minDigits`, `minSpecialChars` |
-| `UserAuthProvider` | Social identity link | `userId`, `provider` (`APPLE`/`GOOGLE`/`TIKTOK`/`X`/`LINKEDIN`), `providerUserId` |
-| `UserLoginHistory` | Login audit | `userId`, `loginMethod`, `ipAddress`, `userAgent`, `location`, `status` |
+| `UserAuthProvider` | A third-party identity linked to one account | `userId`, `provider` (`APPLE`/`GOOGLE`/`TIKTOK`/`X`/`LINKEDIN`), `providerUserId` |
+| `UserLoginHistory` | Login audit, per account | `userId`, `event`, `loginMethod`, `ipAddress`, `userAgent`, `location`, `status` |
+| `UserSecurityLog` | Changes to how an account is signed in to and to its status, per account | `accountId`, `action`, `source`, `operatorId`, `reason`, `oldValue`, `newValue` (masked) |
 | `UserAuthFailure` | Failed-auth audit | `userId`, `failureReason`, `ipAddress`, `userAgent` |
-| `UserListViewPreference` | One person's arrangement of one list (see [List arrangements](#list-arrangements)) | `userId`, `viewStateKey`, `modelName`, `columns`, `exportFields`, `exportObjectFields`, `viewSettings` |
+| `UserListViewPreference` | One account's arrangement of one list (see [List arrangements](#list-arrangements)) | `userId`, `viewStateKey`, `modelName`, `columns`, `exportFields`, `exportObjectFields`, `viewSettings` |
 
 Wherever another row references an account or a picker lists accounts, the account
-shows as `nickname / username` (`@Model(displayName)`): the person's name and the
-login that tells two people of one name apart; an empty one is left out. Either one
+shows as `preferredName / username` (`@Model(displayName)`): the holder's name and the
+user name that tells two people of one name apart; an empty one is left out. Either one
 finds it in a search (`searchName`).
 
 An account's `status` moves only through its operations (invite, revoke, freeze, unfreeze,
@@ -80,39 +85,62 @@ app is not invited, or is frozen.
 
 ## Authentication & security
 
-- **Passwords** live on `UserIdentity`, never stored or returned in clear text. They
-  belong to the PERSON, not to a membership — one password opens every company they
-  belong to.
+- **Three ways in, and what each opens.**
+  - **Tenant code + user name + password** opens that one account. The tenant code (upper-case
+    letters, digits and hyphens, the tenant module's) says whose user name it is: `E001` exists in every
+    tenant. The session it opens has proven no mobile or email, so going to another tenant from it
+    asks for a verification code first (`/login/sendSwitchCode`).
+  - **A verification code** to a mobile or an email opens every joined account registered with it,
+    across tenants: one is entered directly, several are offered to choose from
+    (`/login/listTenants`, `/login/selectTenant`), and the session may switch among them for as
+    long as it lasts.
+  - **A third party** opens the one account its identity is linked to (*Configuration*).
+- **Passwords** live on `UserCredential`, never stored or returned in clear text. A password is
+  **one account's**: the same person's account in another tenant has its own, or none.
   - **Hashed slowly**: PBKDF2-HMAC-SHA256 at 600,000 iterations, stored as one string,
     `pbkdf2-sha256$<iterations>$<salt>$<hash>` (87 characters), the salt inside
     (`PasswordUtils` in softa-base). About 70 ms of one core per check. The count is a
     code constant; each hash records its own, so raising it strands nothing.
-  - **Trimmed**: surrounding spaces are not part of a password, as before; the clients
-    send what was typed.
-  - **Older hashes still sign in.** Rows written before this scheme hold one round of
+  - **Trimmed**: surrounding spaces are not part of a password; the clients send what was typed.
+  - **Older hashes still sign in.** Rows carried over from before this scheme hold one round of
     SHA-512, with the salt in `passwordSalt`. The first successful check stores the
     password again in the current scheme and clears `passwordSalt` — only while the
     row still holds the hash that matched, so a password changed meanwhile on another
-    device is not overwritten. No SQL: the password is known only when typed, so a
-    person who never signs in again keeps the old hash. Rolling back to a release
-    without this scheme stops everyone already upgraded from signing in by password
-    (code sign-in and resetting by code still work).
-  - **One place each**: `UserIdentityService.setPassword` is the only write,
+    device is not overwritten.
+  - **One place each**: `UserCredentialService.setPassword` is the only write,
     `matchesPassword` the only check (and the upgrade).
-  - **Same time whatever the answer**: an unknown identifier, a person with no
-    password yet and an old-scheme hash each spend the same hash before saying no, so
-    the time a refusal takes does not tell whether the identifier is anyone's.
-- **Login identifiers** (`loginEmail` / `loginMobile`) are **globally unique** and
-  stored in one canonical spelling — trimmed, lowercased, mobile separators folded.
-  `LoginIdentifiers` is that rule, and it must be applied wherever an identifier is
-  stored, looked up or hashed, or a row is written in a spelling the lookups cannot
-  find. Distinct from the **work contacts** on `UserAccount` (`email` / `mobile`),
-  which are HR's per-company data and keep their case.
+  - **Same time whatever the answer**: an unknown tenant code or user name, an account with no
+    password and an old-scheme hash each spend the same hash before saying no, so
+    the time a refusal takes does not tell whether the user name is anyone's.
+  - **Nobody sets a password for somebody else.** An administrator never sees one: an account with
+    no contact a code can reach joins through its invitation link by setting its own
+    (`/UserAccount/invitationLink`, *Joining* below), and an account in use that no code reaches either is
+    given a link that sets it (Reset Password, `/UserAccount/resetPasswordLink`). Either link is copied by
+    the administrator and handed over; using it is what sets the password. Everyone a code reaches resets
+    with Forgot password and needs no administrator: a link in somebody else's hands is a way into the
+    account that the code route never gives out.
+  - **Every set, change or reset is told.** `user.password-changed` (mail and SMS, the platform's
+    template) goes to the account's mobile and email except the one whose code proved the change —
+    whoever took that code has just shown they hold it; the other contact is where a change by
+    somebody else gets noticed. Proved by the current password or by an administrator's link, it goes
+    to both; joining by password, to neither (there is nowhere to send it). The security log row
+    records the channels and how each send went (`PasswordChangeNotices`). The time an account
+    notice prints (`noticeTimeOf`: this one, `user.reset-user`, `user.enterprise-email-changed`) is
+    to the minute on the clock of the legal entity on the employee record, with that zone's offset —
+    `2026-11-12 13:00 (GMT+8)` — since its reader may be somewhere else.
+  - **Who has none**: an account with no user name cannot be given or set a password, and neither
+    can a consultant's or a platform account (*Administrator accounts*).
+- **Mobiles and emails are matched in one spelling.** `LoginIdentifiers` is the rule — an email
+  trimmed and compared case aside, a mobile in its canonical E.164 form — and it is applied wherever
+  one is typed at sign-in, looked up or hashed for the attempt counters. `UserAccount.email` is
+  stored in lowercase (`LoginIdentifiers.workContact`, on every write), so the tenant's unique index
+  catches the same mailbox typed in another case; rows written before keep their case, which is why
+  lookups still compare case aside.
 - **Mobiles are E.164** (`+6591234567`). `UserAccount.mobile` declares
   `pattern = PhoneUtils.E164` and the `PHONE` widget, so a form, an import and the API refuse a
   number without its country code, or a changed one with the wrong number of digits for its country
-  (softa-orm's `PhoneNumberWriteValidator`); `UserIdentity.loginMobile` and `UserInvitation.mobile` are
-  copies of it and carry the widget only, so a row stored before these checks still copies.
+  (softa-orm's `PhoneNumberWriteValidator`); `UserInvitation.mobile` is a copy of it and carries
+  the widget only, so a row stored before these checks still copies.
   `/me/mobile/checkNew` also counts the digits for the number's country, and refuses a country no
   SMS route serves (`MessageService.canSendSms`) before a code is sent and before the number counts
   toward the day's probes. The sign-in and join screens do not say so: they answer the same
@@ -123,23 +151,23 @@ app is not invited, or is frozen.
 - **One spelling per number, trunk prefix dropped.** Every `PHONE`-widget field is written in the form
   `PhoneUtils.canonical` gives it — before the write validators run, so a rule comparing it with stored
   numbers sees one spelling (softa-orm's `ModelServiceImpl`), and again as it is stored (`StringProcessor`) —
-  and a login identifier is looked up
+  and a number typed at sign-in is looked up
   in it (`LoginIdentifiers.normalize`): separators dropped, and the national trunk prefix typed after the
   calling code dropped too, by libphonenumber's metadata for the country — "+64 021 123 4678" is
   "+64211234678", as "+44 07700 900123" is "+447700900123"; Singapore has none. A person signs in with or
   without the 0. **Transition:** rows written before this keep the prefix ("+640211234678") until rewritten.
-  Until then sign-in and the "already taken" checks (`isIdentifierClaimable`, the work-contact holder and
-  shared-contact queries) ask for that spelling too (`PhoneUtils.withTrunkPrefix`), whether the person types
-  the 0 or not — so an old row is neither locked out nor claimed a second time. The deploying app rewrites
-  them after the new jar starts, for `user_identity.login_mobile`, `user_account.mobile`,
-  `user_invitation.mobile` and its own phone fields: read each non-null value, compute
-  `PhoneUtils.canonical(value)` in the application (a one-off job or a migration runner on the new jar) and
-  update the rows where it differs — no list of calling codes in SQL, since which digit is a trunk prefix,
-  and where it belongs to the number (Italy), is libphonenumber's metadata. A value whose canonical form
-  collides with another identity's `login_mobile` (unique) is a person to decide, not a row to overwrite:
-  the job reports those and leaves them. Rerunning it is a no-op.
+  Until then sign-in and the "already taken" checks ask for that spelling too
+  (`PhoneUtils.withTrunkPrefix`), whether the person types the 0 or not — so an old row is neither
+  locked out nor taken a second time. The deploying app rewrites them after the new jar starts, for
+  `user_account.mobile`, `user_invitation.mobile` and its own phone fields: read each non-null value,
+  compute `PhoneUtils.canonical(value)` in the application (a one-off job or a migration runner on the
+  new jar) and update the rows where it differs — no list of calling codes in SQL, since which digit is
+  a trunk prefix, and where it belongs to the number (Italy), is libphonenumber's metadata. A value
+  whose canonical form collides with another account of the same tenant (unique) is somebody's to
+  decide, not a row to overwrite: the job reports those and leaves them. Rerunning it is a no-op.
 - **Sessions** are stored in Redis (`SOFTA_SESSION_<id>`). A session names one
-  membership — switching company mints a new one.
+  account — switching tenant opens a new one — and remembers the mobile or email its sign-in
+  proved, if any: that is what decides which other accounts it may switch to.
 - **A session belongs to the kind of client it was issued to.** A request that sends
   `X-App-Platform` or `X-App-Version` is the APP's; one that sends neither is Web's (H5
   included). Each carries its session one way only:
@@ -173,53 +201,114 @@ app is not invited, or is frozen.
   operating system's version, e.g. `18.1`) on every call. `ClientInfo` reads them; the
   session and the login history keep both (the push device keeps its own `deviceModel`
   from the registration body, in message-starter). Either may be absent.
-- **Password lockout** lives on the credential (`UserIdentity.passwordLockedUntil`),
-  so it is linked across every company the person belongs to. `UserAccount.locked`
-  is a **derived, read-only** projection of it for the account list — writes that
-  carry it are silently dropped.
+- **Password lockout** is the account's (`UserCredential.passwordLockedUntil`): ten wrong
+  passwords lock password sign-in to that account for 30 minutes, and to no other — the same
+  person's account in another tenant has its own count. A verification code still signs in.
+  `UserAccount.locked` is a **derived, read-only** projection of it for the account list — writes
+  that carry it are silently dropped.
 - **Account status** is a single six-value axis (`AccountStatus`): `PENDING`,
   `INVITED`, `ACTIVE`, `FROZEN`, `LOCKED`, `DEACTIVATED`. Freeze/Unfreeze is an
-  administrator's decision about a membership; the password lockout is automatic,
+  administrator's decision about an account; the password lockout is automatic,
   lives on the credential and expires by itself. They are two mechanisms for two
   different things and are deliberately not one field.
+- **A closed account keeps its row and gives up its contacts.** Off-boarding moves `email` and
+  `mobile` to `closedEmail` / `closedMobile`, clears the password, the roles and the sessions, and
+  leaves `username`. The number and the address are free for another account of the tenant at once.
+  Only a re-hire reopens the row, naming it through the employee it belonged to; creating an account
+  is always a new row, even with the mobile a closed one left with — that number may be someone
+  else's by now, and the old row carries the leaver's history.
 - **Password/session policy is entity-driven**, not property-driven: create
   `UserSecurityPolicy` rows and assign them to accounts via `policyId`
   (complexity rules, expiry, device limits, allowed login methods).
 - **Auditing** — every sign-in, failure, lock and unlock is recorded in `UserLoginHistory`
   with channel, method, failure reason, IP, user agent and device. (`UserAuthFailure` exists
-  as a model but nothing writes it.) A failed sign-in, a lock and an unlock are about the
-  person's password, which every company they work in shares, and mostly happen before a
-  company is chosen: a known person's is written once to each company they have joined and
-  not left, under their account there — a consultancy and the platform's own tenant
-  excepted — and otherwise once, without a company, for the platform. A lock or unlock the
-  person brings on inside a session is told the same way; only an unlock that comes with an
-  administrator freezing one account stays with that company. An attempt refused before any
-  credential was compared — while the password is locked, while codes are banned, with no
-  code sent or none to match — changes nothing and can be repeated without end, so it is
-  kept once, for the platform, never multiplied into every company's history.
+  as a model but nothing writes it.) A row is about **one account** and is filed under that
+  account's tenant: a wrong password against `ACME` / `E001` is that account's row, in ACME's
+  history, and nobody else's. An attempt that names no account — an unknown tenant code or user
+  name, a code for a mobile or an email no joined account has — is kept once, without a tenant,
+  for the platform. A switch between tenants writes one row naming both accounts.
+  `UserSecurityLog` keeps, the same way, the changes to how an account is signed in to: its
+  mobile, its email, its password, its status, Update Login Contacts, Unbind & Re-invite.
+
+### Administrator accounts
+
+An account holding the Tenant Admin role opens everything in its tenant. It signs in like any other
+account of the tenant — a verification code, or a password its holder set — and three rules keep
+both in the holder's own hands (`AdministratorAccounts`). Decided by the role held when asked.
+
+- **Its password is never set through a link somebody else holds.** `resetPasswordLink` is refused for
+  it, and so is joining by password: whoever copied the link could set the password and sign in as
+  the administrator. A forgotten password is reset with a code or a link to the account's own mobile
+  or email, as for anyone.
+- **The role needs somewhere a code can reach.** Granting Tenant Admin is refused unless the account
+  has an email, or a mobile number a code can be texted to (`SmsCodeRoute.reaches`: a number in a
+  country with no SMS route counts as none), and so is an edit that leaves an account holding the
+  role with neither (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and
+  `UserAccount`, so the role wizard, a bulk grant, a dynamic role rule, an import and the account
+  form are all covered). An account no code reached before the edit is not held to it — the rule
+  refuses making things worse, and an application lists the accounts already in that state itself.
+  Closing an account is not that: off-boarding moves both aside and takes the roles with them.
+- **Only an administrator moves an administrator's codes.** Update Login Contacts (`resetWorkContacts`) and
+  Unbind & Re-invite on an account holding Tenant Admin are refused unless the caller holds Tenant
+  Admin too, or is the platform's super-administrator — whatever the caller's permissions say
+  (`AdministratorAccounts.requireAdministratorFor`). Both take the new mobile and email from the
+  employee record, which HR edits; without this, HR writes their own number there, resets the
+  administrator, and signs in as them with a code.
+- **The same before the account is joined.** While an account holding Tenant Admin is Pending or
+  Invited, its mobile and email are where the invitation goes, so moving them (the employee record
+  through `syncInviteContacts`, or the account form), sending the invitation (`invite`) and copying
+  its link (`invitationLink`) are an administrator's too. Otherwise HR puts their own address on the
+  record, invites, and joins as the administrator. A scheduled send has no user behind it and passes.
+- An application that clears an account's email from its own records (`syncInviteContacts`, before the
+  account is joined) meets the second rule too: the write is refused with the validator's sentence.
+  The email and the mobile go in one write, so clearing one while filling in the other is not.
+
+Every account of the platform tenant, and a consultant's, signs in with a verification code only
+(`AdministratorAccounts.codeOnly`): no reset link is copied for it, and a reset by code does
+not list it. The platform's first super-administrator keeps the password the bootstrap sets, for
+the day mail and SMS are what is broken.
 
 ## REST API
 
 **There is no self-registration.** An account is created by an administrator and
-the person is invited into it; email+password sign-up was removed.
+its holder is invited into it.
 
-`LoginController` (`/login/*`) — authentication is **two steps**: prove who you are,
-then choose which membership to enter.
+**Joining.** An invitation goes out by mail to the account's email and by SMS to its mobile. An
+administrator can also copy the link (`/UserAccount/invitationLink`) and hand it over; a pending
+account then becomes Invited, as sending would make it. The join page asks for a code sent to the
+account's own mobile or email — the link alone lands in a mailbox and is not enough. An account
+with no email and no mobile a code can be texted to (`SmsCodeRoute`) has nothing to send a code to:
+its link alone joins, by setting a password, and the copied link answers `setsPassword: true` with the
+Org ID and Employee ID that password signs in with, for the administrator to pass on with it. Such a
+join is refused for an account that may not sign in with a password (a tenant administrator's, one
+that signs in with codes only) or has no Employee ID: the administrator adds a contact first.
+
+`LoginController` (`/login/*`) — a sign-in proves something and enters **one account**. The answer
+(`AuthenticationResult`) is either resolved — the session is issued — or pending: several accounts
+to choose from, with a single-use sign-in token.
 
 | Endpoint | Purpose |
 |---|---|
-| `loginByPassword` | Identifier + password → authenticated, not yet in a tenant |
-| `sendEmailCode` / `loginByEmailCode` | Email verification-code login |
-| `sendMobileCode` / `loginByMobileCode` | Mobile verification-code login |
-| `loginByApple` / `loginByOAuth` | Social login (Apple; Google / TikTok / X / LinkedIn) |
-| `listTenants` / `selectTenant` | The company step — spends the single-use pre-auth token for a session |
-| `myTenants` / `switchTenant` | The same choice from inside a session |
-| `leaveTenant` | Drop this tenant's session and return to the company step, **still authenticated** — what the client calls on a 414 instead of signing the person out |
-| `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `setJoinPassword` / `confirmJoin` | The `/join` flow: an invitee proves the contact, sets a password and binds the membership, with no session at any point |
-| `inviteInfo` | What the invitation landing page may show for a token |
-| `forgetPassword` / `checkResetCode` / `resetPasswordByCode` / `resetPassword` | Verification-code password reset; `checkResetCode` checks the code on its own step without spending it, under the same attempt limits |
+| `loginByPassword` | `tenantCode` + `username` + `password` → that account. Refused with `PASSWORD_LOGIN_NOT_ALLOWED` for an account that signs in with codes only |
+| `sendEmailCode` / `loginByEmailCode` | Email verification-code sign-in |
+| `sendMobileCode` / `loginByMobileCode` | Mobile verification-code sign-in |
+| `loginByApple` / `loginByOAuth2` | Third-party sign-in (Apple; Google / TikTok / X / LinkedIn): the one account the identity is linked to, answered like the other sign-ins; an identity linked to none is refused (`SOCIAL_NOT_LINKED`) — see *Configuration* |
+| `listTenants` / `selectTenant` | After a code that opens several accounts: list them, enter one — spends the sign-in token for a session |
+| `myTenants` / `switchTenant` | The same choice from inside a session, among the accounts its proven mobile or email opens. A session that has proven neither (password, third party) answers `SWITCH_NEEDS_VERIFICATION` |
+| `sendSwitchCode` / `verifySwitchCode` | Prove the signed-in account's own mobile or email with a code; the session may then switch for as long as it lasts |
+| `leaveTenant` | Drop this tenant's session and return to the list of accounts, **still authenticated** — what the client calls on a 414 instead of signing the person out |
+| `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for. The proof names the address the code went to (as a digest): if HR corrected the account's mobile or email after the code was passed, `confirmJoin` refuses and the page is reloaded to verify the address on file now — otherwise whoever held the wrong number would join, and their session would count the corrected number as proven. When `joinEntry` answers `setsPassword: true` (with `tenantCode` and `username`), there is no code: `confirmJoin` takes `{token, newPassword}`, sets the password, enters the account and answers `prefill.channel = "password"`. `NO_SIGN_IN` is a link to an account with nothing to sign in with (see *Joining*) |
+| `inviteInfo` | What a set-password page may show for a token; a set-password link (an administrator's `AdminPasswordReset`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
+| `resetPassword` | Set the password with a set-password link — an administrator's (`resetPasswordLink`). There is no endpoint that mails one: a forgotten password is reset with a code (`checkResetCode` / `resetPasswordByCode`). `forgetPassword` is gone; a `PasswordReset` link it mailed before works until it expires. Every session of the account ends; the client then shows password sign-in filled in from `inviteInfo` |
+| `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts — one per organization (`tenantCode`, `tenantName`, `username`, `status`, `selectable`), the ones it can reset first, most recently entered first: joined, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. A frozen account is listed with `selectable: false`, so its holder learns where it went, and cannot be reset ("This account is frozen. Please contact your organization administrator."). The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID. A right code stays good for fifteen minutes from the check, however little it had left from its sending: the person has the new password to think of yet. A right code that names nothing to reset is refused with a code the client reads as "nowhere to go from here" and answers with the message and a way back to signing in: `PASSWORD_LOGIN_NOT_ALLOWED` (the accounts sign in with codes only), `INVITATION_PENDING` (invited, not joined yet), `PASSWORD_RESET_UNAVAILABLE` (anything else — the administrator) |
+
+`GET /me/account` carries `canSwitchTenant`, which tells the client whether to show the switcher:
+the session's proven mobile or email opens another account, or the session has proven neither and
+its account has one to prove.
 
 A code send answers the same whether or not the identifier is anybody's. The send limits (one per minute, ten a day per identifier) are the exception that is said — "Too many requests. Try again later." — because they are spent before the lookup, for every identifier alike.
+
+A code is not texted into a country no SMS route serves: `sendMobileCode`, the mobile channel of `sendJoinCode`, the mobile channel of `/me/sendCode`, `/me/mobile/checkNew` and `/me/mobile/sendOldCode` refuse with `errorCode = SMS_UNAVAILABLE` and `dialCode` in the error details, so the screen can offer another way (the email code, the password) instead of leaving the person waiting. It is decided from the number's country alone, before the send is counted and before anyone is looked up, so it is the same answer for anybody's number and nobody's. `joinEntry` carries `mobileReachable` for the same reason: the join page only sees the mobile masked, so it withholds "text me a code" up front. Screens can mark the countries ahead of time from `GET /SmsProviderRegion/listSupportedRegions` (message-starter).
 
 `UserAccountController` (`/UserAccount/*`) — the generic CRUD endpoints are all
 **shadowed** here so the roster scope applies to by-id reads and writes as well as
@@ -227,26 +316,39 @@ to lists, plus:
 
 | Endpoint | Purpose |
 |---|---|
+| `invitationLink` | A fresh link to a Pending or Invited account's invitation, answered to the administrator to pass on themselves (`AccountLinkResult`: `link`, `expiresAt`, `employeeName`, `tenantName`, `tenantCode`, `username`, `setsPassword`); nothing is sent, the earlier link stops working (only a hash is kept) and a Pending account becomes Invited. Joining through it needs the code the join page sends to the account's own mobile or email — or, with `setsPassword`, sets a password instead (*Joining*). Refused for any other status: "Only a pending or invited account's link can be copied." |
+| `resetPasswordLink` | Reset Password: a link that sets the password of an Active (or Locked) account no verification code reaches — no login email, and no mobile in a country texts go to — answered like `invitationLink` with `setsPassword: true` and a `/set-password` link; works once, for seven days, and replaces an earlier one. Nothing changes until it is used: the password in use keeps working and nobody is signed out. Using it ends every session of the account, and its mobile and email are told. Refused for the caller's own account, one not joined yet, a frozen or closed one, one that signs in with codes only, a tenant administrator's, one with no Employee ID, and one a code reaches ("They can reset it themselves: Forgot password on the login page sends a code to their login email." / "… login mobile."). Checked again when the link is opened and used: a contact a code reaches added since leaves it invalid. Each copy is a `PasswordResetLinkIssued` row in the security log |
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
-| `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend a membership (replaces the former Lock/Unlock, which collided with the password lockout) |
-| `rehire` | Revive a `DEACTIVATED` membership on its original row |
-| `resetWorkContacts` | Reset User: the person's login mobile becomes the personal mobile on their employee record, in every company they have joined — each told with a `LoginMobileChangedEvent` (*Programmatic API*); every device is signed out, the old number and the enterprise email are told |
-| `unbindAndReinvite` | Correct a mis-bound invitation: unbind the wrong person, correct the work contacts and invite again |
-| `logout`, `getMyAccount`, `saveMyAccount`, `changeMyPassword`, `setMyFirstPassword`, `mustSetMyPassword` | The caller's own membership |
+| `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
+| `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
+| `resetWorkContacts` | Update Login Contacts: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address — `MOBILE_TAKEN` / `EMAIL_TAKEN`, with a message that names the holder ("This email is already linked to Grace Hopper (E0077)."), since the administrator is the one who sorts it out; a consultant's account is not named, and the holder's own change (`/me`) never says whose. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
+| `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again — refused only when the record has neither ("Enter the employee's personal mobile or Work Email on their record before re-inviting."). On a Tenant Admin's account, an administrator's to do. Answers whether the invitation could be sent: `false` when the record has no email and its mobile is in a country no text reaches — the account is unbound all the same, and `invitationLink` gives the link to pass on |
+| `logout`, `getMyAccount`, `changeMyPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
-`UserProfileController` (`/UserProfile/*`) — `getMyUserInfo` returns the session's `UserInfo`,
-which login also returns. Besides the person's name, language, timezone and photo it carries
-`tenantId` and `tenantName`, the tenant's display name, for the client to show which company the
-session is in. `UserInfo` is cached for a month under `user-info:{accountId}` and `tenantName` is
-cached with it, so serving a cached one reads no tenant.
+`GET /me/userInfo` returns the session's `UserInfo`, which sign-in also returns. Besides the
+account's name, language, timezone and photo it carries `tenantId` and `tenantName`, the tenant's
+display name, for the client to show which tenant the session is in.
+`UserInfo` is cached for a month under `user-info:{accountId}` and `tenantName` is cached with it,
+so serving a cached one reads no tenant.
 
-The photo is cached as `photoId` only. `photoUrl` is filled by `UserProfileService.withPhotoUrl`
-where a `UserInfo` leaves for the client — `getMyUserInfo`, `loginByApple`, `loginByOAuth2` — as a
+The photo is cached as `photoId` only. `photoUrl` is filled by `AccountInfoService.withPhotoUrl`
+where a `UserInfo` leaves for the client — `/me/userInfo` and every sign-in answer — as a
 file key only that account can open, valid 30 to 31 days (softa-web README, File keys); in the
 cache it is always null. An address built into the cached entry would have to outlive it: a storage
-link cannot (seven days at most), and signing one for 90 days made every login of a person with a
-photo fail once the entry was rebuilt. Entries cached before `photoId` existed carry a dead
+link cannot (seven days at most), and signing one for 90 days made every sign-in to an account
+with a photo fail once the entry was rebuilt. Entries cached before `photoId` existed carry a dead
 `photoUrl` and no `photoId`: delete the `user-info:*` keys once after upgrading.
+
+The holder changes the photo with `POST /me/photo` (multipart `file`; JPG, PNG, WEBP or BMP): the
+picture is stored against the account's own row and saved on it in one call. The general upload
+(`/file/uploadFileToField`) asks for UPDATE on `UserAccount`, which an ordinary employee does not
+hold, so it cannot serve here. `POST /me/profile` with `photoId: null` takes the photo away.
+
+The holder changes what the account is called with `POST /me/preferredName` (`preferredName`, never
+blank, at most 128 characters; the answer is the name as stored). It is the account's own column:
+the record an application took the name from is not written, and that application carries a name
+to the account again only when its own record changes (`syncNames`). A consultant's account is
+refused — its name is the consultant's.
 
 Two consequences of caching `tenantName`:
 
@@ -258,9 +360,9 @@ Two consequences of caching `tenantName`:
 Keys sit under `spring.data.redis.root-key` when one is set.
 
 `ConsultantController` (`/consultant/*`) — platform-side, not reachable from a
-tenant. `list`, `save` (person + consultant record + the whole grant table in one
+tenant. `list`, `save` (the consultant and the changes to their grants in one
 transaction), `authorizations`, `setActive`, and `actors` (which of these acting
-account ids are consultants, for a tenant's audit trail).
+account ids are consultants, for a tenant's audit trail). See *Consultants*.
 
 `MeController` (`/me/*`) — `uiContext` returns what the frontend's permission hook reads: role
 codes, visible navigations, granted permission ids, the granted sensitive-field-set ids per model
@@ -272,19 +374,67 @@ the cached snapshot. A field hidden only on some records is not in `modelHiddenF
 `POST /{model}/getRecordAccess` for those. The same fields are left out of what
 `GET /metadata/getMetaModel` serves this caller (metadata-starter README).
 
-The same controller lets the signed-in person change their own password and login mobile, each a
-chain of steps over `MyCredentialService` in which every step hands back a ticket only the next step
-accepts (`{"ticket": "..."}`):
+The same controller lets the holder of the signed-in account change its password, its mobile and
+its email, each a chain of steps over `MyCredentialService` in which every step hands back a ticket
+only the next step accepts. Every step acts on that one account, in the tenant signed in to. Whatever
+the holder sets here — a password, first or changed, a mobile or an email, added or replaced — ends
+every other session of the account; the device making the change stays signed in.
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
-| `POST /me/password/sendCode` | — | a code sent to the login mobile |
-| `POST /me/password/verifyCode` | `verificationCode` | a ticket for `/me/password/change`, ten minutes |
-| `POST /me/password/change` | `ticket`, `newPassword` | — ; every other device is signed out |
-| `POST /me/mobile/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password` | a ticket for `/me/mobile/checkNew` |
-| `POST /me/mobile/checkNew` | `ticket`, `newMobile` | a ticket for confirming; a code is sent to the new number |
-| `POST /me/mobile/resendCode` | `ticket` | another code, same ticket |
-| `POST /me/mobile/confirm` | `ticket`, `verificationCode` | — ; the number holds in every company, each told with a `LoginMobileChangedEvent` (*Programmatic API*); every other device is signed out, and the old number and the work mailbox of every company joined are told (`user.login-mobile-changed`), whichever proof was given |
+| `GET /me/account` | — | `mobile`, `email` (in full: they are the caller's own), `maskedMobile`, `maskedEmail` (what the page shows until its holder asks to see the full value), `username`, `tenantName`, `tenantCode`, `accountStatus`, `passwordAllowed`, `hasPassword`, `canSwitchTenant` |
+| `POST /me/sendCode` | `channel` (`mobile` or `email`) | a code sent to the account's own mobile or email |
+| `POST /me/password/verifyCode` | `channel`, `verificationCode` | `ticket` for `/me/password/change`, fifteen minutes. A join proven with a code hands out the same ticket without a second code — `prefill.passwordTicket` on `confirmJoin`'s answer — so the join's last screen can offer a first password; none after a join by password, for an account that has a password already, or for one that may hold none |
+| `POST /me/password/change` | `ticket`, `newPassword` | — ; every other device of the account is signed out |
+| `POST /me/{contact}/verifyCurrent` | `method` (`code` or `password`), `verificationCode` / `password`, `channel` (where the code went; adding: the other contact) | `ticket` for `checkNew`, fifteen minutes |
+| `POST /me/{contact}/checkNew` | `ticket`, `newValue` | `ticket` for confirming, `sync`, `tenants`; a code is sent to the new value |
+| `POST /me/{contact}/resendCode` | `ticket` | another code to the new value, same ticket |
+| `POST /me/{contact}/sendOldCode` | `ticket` | a code to the current value, to verify it before other tenants follow |
+| `POST /me/{contact}/verifyOld` | `ticket`, `verificationCode` | `tenants`: the other tenants that can follow |
+| `POST /me/{contact}/confirm` | `ticket`, `verificationCode`, `sync` | `synced`, `skipped` (`tenantName`, `reason`: `Taken` / `Failed`) |
+
+`{contact}` is `mobile` or `email`; the two change the same way.
+
+- **Proof.** `verifyCurrent` takes a code sent to the current value, or the account's password
+  (only when it has one) — under the same lock and failure count as signing in. Adding a mobile or
+  an email the account has none of asks for proof too: the password, or a code sent to the account's
+  other contact (adding a mobile, its email; `channel` names it) — a contact added is a way in that
+  outlives the session, so an unattended session must not be able to add one. An account with neither
+  is told "Ask your organization administrator to add your login mobile." (or email). `checkNew`
+  always takes the ticket.
+- **The new value** must differ from the current one and be free in this tenant
+  (`MOBILE_UNCHANGED` / `EMAIL_UNCHANGED`, `MOBILE_TAKEN` / `EMAIL_TAKEN`); another tenant's use of
+  it is another account and is neither checked nor revealed. Five different values a day per
+  account, mobiles and emails counted apart; ten proofs a day.
+- **Other tenants.** `sync` says whether the same person's joined accounts in other tenants — the
+  ones the *current* value opens — can follow: `None` (there are none), `Ready` (the current value
+  took a code; `tenants` names them), `NeedsOldCode` (proved by password: `sendOldCode` +
+  `verifyOld` first, and the tenants are named only then), `Unavailable` (the current mobile is in a
+  country no SMS route serves, so it cannot take that code). `confirm` with `sync: true` and the old
+  value unverified is refused with `SYNC_NEEDS_VERIFICATION`, the code for the new value unspent.
+  The ticket keeps a digest of the value the change set out from, and every later step refuses it
+  with `TICKET_EXPIRED` once the account holds another — HR's Update Login Contacts in between, say. Without
+  that, the old value verified at the start would vouch for a number put on the account afterwards,
+  and the joined accounts that number opens elsewhere, someone else's, would follow untold.
+  A consultant's accounts are one identity: changing the mobile or the email of one changes the
+  consultant profile and every other consultant account of theirs, asked or not (*Consultants*);
+  `sync` then only decides whether their accounts as an employee elsewhere follow.
+- **Confirming.** The signed-in account changes first, in a transaction of its own; if it cannot
+  take the value nothing changes anywhere. Then each other tenant's account changes in that tenant,
+  in a transaction of its own — one where the value is taken is skipped and reported, and undoes
+  nothing else. Every account that changed has its other sessions ended (this device stays signed
+  in). The account alone changes: the application's own copy of a mobile or an email — the
+  personal phone or the work email on an employee record — is not written, and no event is
+  published.
+- **Notices.** Whoever took no part in proving the change is told once it commits, as a password
+  change is. The old value is told unless a code from it proved the change — its holder then made
+  it: a mobile change by SMS to the old number, an email change by mail to the old address. The
+  account's other contact is told either way: a mobile change by mail to the account's email
+  (`user.login-mobile-changed`), an email change by SMS to the account's mobile when texts reach it
+  (`user.login-email-changed`, which therefore needs an SMS template beside its mail one). They are
+  platform messages, recorded on the security log row (`LoginMobileChanged` / `LoginEmailChanged`)
+  with how each send went. Only the signed-in account is told at its other contact; the same
+  person's accounts in other tenants that follow the change are not told again.
 
 They act on the caller only and carry no business permission: the application lists `/me/**` under
 `permission.authenticated-bypass-patterns`, as `uiContext` already needs.
@@ -292,30 +442,71 @@ They act on the caller only and carry no business permission: the application li
 ## Push devices
 
 The APP's push-device registrations (`AppPushDevice`, `/app/devices`) live in message-starter (its README, *Push
-devices*). The account flows here drop them: logout naming its token (`unregisterDevice`), Reset User and password
+devices*). The account flows here drop them: logout naming its token (`unregisterDevice`), Update Login Contacts and password
 reset (`unregisterPerson`), an account frozen or closed (`unregisterAccount`); a revoked session drops its own.
 
 ## Consultants
 
-Platform implementation staff, authorized into a client company for a bounded
+Platform implementation staff, authorized into a customer tenant for a bounded
 period. A **third principal**, not a third admin — the permission engine's
 [README](../permission-starter/README.md#principals) has the gate's half; this
 starter owns the data:
 
-- `ConsultantProfile` marks a person as consultant staff and carries the one
-  Enabled/Disabled switch covering all of their access at once.
-- `ConsultantAuthorization` is one grant: `(profileId, tenantId, startDate,
-  endDate)`, unique per pair, **inclusive on both ends**. Saving a grant mints the
-  matching `UserAccount` inside the target tenant; revoking one deletes the grant
-  and **keeps** the membership, because the tenant's audit log names it as the actor
-  of what was done while the access lasted.
+- `ConsultantProfile` is the consultant: `fullName`, `email`, `mobile` (each of the last two unique
+  among consultants) and the one Enabled/Disabled switch covering all of their access at once. It is
+  the master copy; there is no account in the platform's own tenant.
+- `ConsultantAuthorization` is one grant: `(consultantId, tenantId, accountId, endDate)`, unique per
+  consultant and tenant, admitting from the moment it is saved through `endDate` inclusive (empty =
+  open-ended). Saving a grant makes the consultant's `UserAccount` in that tenant — its `consultantId`
+  set (which is what makes it a consultant's account), Active, the profile's name, mobile and email, **no user name and no password** — and
+  the grant names it (`accountId`).
+- **A consultant signs in like anyone else**: a code to the mobile or the email finds their accounts
+  — consultant accounts and, if they are also an employee somewhere, that account too — and they pick
+  one. A consultant account is offered while its own grant stands (`grantStands(accountId)`: the
+  grant naming the account covers today and the consultant is enabled), on the web only.
+- Within a tenant a mobile names one account, so nobody is both employee and consultant of the same
+  tenant: a grant is refused where another account of the tenant has the consultant's mobile, and an
+  employee's account is refused the mobile of that tenant's consultant. The email is softer: where
+  another account of the tenant has the address, the consultant's account simply goes without one.
+- **The profile changes in two ways, and either reaches every account.** The platform edits it on the
+  consultant form (`/consultant/save`); or the consultant changes the mobile or the email of one of
+  their accounts themselves (`/me/{contact}/…`, the same flow as anyone — without a password it is
+  proved with a code to the current value), and the change itself takes the new value onto the profile
+  and the consultant's other accounts (`ConsultantService.adoptMobile` / `adoptEmail`), in the same
+  transaction. Accounts whose mobile or email changed have their
+  sessions ended. A change no account of an authorized tenant can take (the mobile is another
+  account's there) is refused as a whole.
+- Revoking a grant deletes it and closes the account the way off-boarding closes an employee's —
+  mobile and email moved to `closedMobile` / `closedEmail`, sessions ended — keeping the row, because
+  the tenant's audit log names it as the actor of what was done. Authorizing the same tenant again
+  reopens that row with the profile's current values. An account the tenant itself froze is left
+  frozen by both.
 - Access expires **by the calendar**, with nobody pressing anything, which is why
   `ConsultantAccessCheckerImpl` answers the engine's per-request question rather
-  than letting the permission snapshot's TTL decide.
-- Consultant memberships are **hidden from every tenant roster read**
-  (`UserRosterScope`): a tenant does not administer them, and an admin who could see
-  one could freeze it, leaving the platform's grant saying yes while the membership
-  said no.
+  than letting the permission snapshot's TTL decide. Disable, revoke and a moved end date take effect
+  on the next request.
+- A consultant's account **is on the tenant's account roster**, so the customer can freeze it without
+  calling the platform; that is all a tenant may do to it — its details, roles and existence are the
+  platform's (`UserAccountController` refuses the rest), and `consultantId` in a tenant-side write is
+  dropped.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /consultant/list?search=` | The consultants (`id`, `fullName`, `email`, `mobile`, `active`) with the tenants whose grant covers today |
+| `POST /consultant/save` | Create (`id` empty) or edit a consultant: `fullName`, `email`, `mobile`, `active`, and `authorizations` as changes — `create` / `update` (`id`, `endDate`) / `delete` |
+| `POST /consultant/authorizations?consultantId=` | A consultant's grants, lapsed ones included, each with its tenant's name and its account's status |
+| `POST /consultant/setActive?consultantId=&active=` | Enable or disable across every authorized tenant |
+| `POST /consultant/actors` | Which of a page's acting accounts are consultants, with the consultant's email, for a tenant's audit log |
+
+**Transition (4.0.0).** The consultant used to be a person (`UserProfile` + `UserIdentity`) that
+`ConsultantProfile.profileId` and `ConsultantAuthorization.profileId` pointed at. Before the new jar
+starts, the deploying application's release SQL must: add `full_name`, `email`, `mobile` to
+`consultant_profile` and fill them from that person; rewrite `consultant_authorization.profile_id` to
+the consultant profile's id (the jar then renames the column to `consultant_id`); add
+`user_account.consultant_id` and fill it on consultant accounts; put the consultant's mobile (and the
+email, where free in that tenant) on each consultant account and clear its `username`; move the
+contacts of closed consultant accounts to the closed columns; and make sure every grant has its
+`account_id`.
 
 ## Role data scopes
 
@@ -352,7 +543,7 @@ IS NULL` lists them.
 
 `UserListViewPreference` keeps what a person did to a list — its columns, the columns they added,
 their Dynamic Export fields and the list's other view state — on their account, one row per
-membership and list. The list is named by the client's view-state key (`viewStateKey`), which the
+account and list. The list is named by the client's view-state key (`viewStateKey`), which the
 server compares and never parses. The client builds it as `<view kind>|<model>|<route>|<tab>` —
 the kind of view (`table`, `card`, `board`), the model it lists, the page's path as the browser has
 it, and the active tab of a tabbed page (empty when there is none, so the key ends in `|`):
@@ -410,31 +601,142 @@ the columns of one page save at once, and writing the whole row back would undo 
 
 Limits: 500 names per list (columns included), 128 characters per name, 4000 characters of `viewSettings`.
 
+## Upgrading to 4.0.0
+
+Before 4.0.0 a person was a row of their own (`UserProfile`), with one password and one login mobile
+and email for all their tenants (`UserIdentity`), and each `UserAccount` pointed at it
+(`profileId`). 4.0.0 has accounts only. The upgrade is **one step for the whole deployment** — the
+sign-in requests and answers changed, so server and clients go together — and it **cannot be rolled
+back by starting the old jar**: a password set afterwards exists only in `user_credential`.
+
+**Before the new jar starts**, the deploying application's release SQL carries what the old rows
+know onto the accounts. Softa ships no script; the order matters because the first boot under a
+`scanner-scope` that covers these packages drops the old columns (below).
+
+1. **The person's settings onto each account.** Add `photo_id`, `language`, `timezone`, `density`,
+   `closed_mobile`, `consultant_id`, `last_entered_time` to `user_account`, and fill the first four
+   from `user_profile` through `user_account.profile_id`.
+2. **Passwords.** Create `user_credential` and give each joined account of a person who has a
+   password its own row, copied from `user_identity` (`password`, `password_salt`,
+   `password_locked_until`). None for the platform tenant's accounts and
+   consultant accounts, the platform's first super-administrator excepted (*Administrator
+   accounts*).
+3. **Mobile.** A joined account's `mobile` becomes the person's `login_mobile` where the two
+   differ; the email on the account is already what it signs in with.
+4. **User names.** `username` must be unique within the tenant and is what a password sign-in
+   types; the application decides what it is (an employee number). Accounts that sign in with a
+   code only get none; the first super-administrator's is its email address.
+5. **Closed accounts** give up their contacts: `mobile` to `closed_mobile`, `email` to
+   `closed_email`, both cleared.
+6. **Duplicates.** Within a tenant, no two open accounts with the same `mobile`, and no two accounts
+   with the same `username`: resolve them, or the new unique indexes cannot be built.
+7. **Consultants** — *Consultants*, Transition. **Tenant codes** — tenant-starter README.
+8. **Security log.** Delete the `user_security_log` rows whose `action` is `JoinBlocked`,
+   `DormantMobileReleased` or `WorkMobileReleased`: 4.0.0 has no such actions, and a row holding one
+   cannot be read.
+
+**At the first boot**, where the scanner manages `io.softa.starter.user.entity` and message-starter's
+entities, the columns the model no longer declares are dropped: `user_account.profile_id`,
+`former_profile_id` with the index `uk_user_account_tenant_profile`, and `consultant` (a consultant's
+account is the one whose `consultant_id` is set — step 7 fills it), and `profile_id` on
+`user_security_log`, `user_login_history` and `app_push_device`; and `user_account.nickname` is
+renamed `preferred_name`, its values kept (`renamedFrom`). Where the scanner does not manage the
+package, the same rename is done by hand before the new jar starts. The catalog gains
+`sys_model.enable_import_export` (default on), and the rows of the models kept out of files turn it
+off: `UserCredential` and `UserInvitation` here, and the models that store a credential (file-starter
+README) — that is what keeps password hashes, password links and stored credentials out
+of export and import; the boot does both wherever the scanner runs. An environment with an empty
+`scanner-scope` adds the column and sets those rows' value to false itself, and a Studio adds the same
+column to `design_model`. `UserAccountHistory` is gone — nothing ever wrote it — and its class with it;
+its `sys_model` and `sys_field` rows and the table `user_account_history` stay, as a model without a
+class, until the deploying app deletes the rows and drops the table after the new jar starts.
+The tables `user_profile` and `user_identity` stay, with their `sys_model` rows, as models without a
+class; dropping them is a later, manual cleanup. A deployment that wants the person-to-account links
+afterwards — to check the migration against — copies `user_account (id, tenant_id, profile_id)` into a
+table of its own in step 1's script: a table no model declares is left alone.
+
+**With the new jar**: delete every session and the sign-in keys in Redis (everybody signs in
+again; an old session would still open, with nothing proven), delete `user-info:*`, raise the APP's
+minimum version (an older APP sends no tenant code with a password), and tell each tenant its code.
+
+What clients change:
+
+- **Signing in.** `loginByPassword` takes `tenantCode` + `username` + `password`;
+  `resetPasswordByCode` takes `tenantCode`, `checkResetCode` answers the accounts to pick one from.
+  `loginByApple` / `loginByOAuth2` answer an `AuthenticationResult` like the other sign-ins, not a bare
+  `UserInfo`. `checkResetCode` lists a frozen account too, with `selectable: false`.
+- **`AuthenticationResult`** has no `profileId` and no `mustSetPassword`: no sign-in asks for a
+  password to be set first. `tenants`, and what `listTenants` / `myTenants` return, are
+  `AccountOption`s, with `tenantCode`; `prefill` carries `tenantCode` and `username`. `leaveTenant` answers `signInRequired` for a session that proved no
+  mobile or email (a password, a third party): it has no list to go back to.
+- **Joining.** `verifyJoinCode` answers only `{proof}`; `confirmJoin` takes no `profileId`;
+  `/login/setJoinPassword` is gone (joining with a code asks for no password). A link to an account
+  with no contact a code can reach joins by setting a password: `joinEntry` answers `setsPassword`,
+  and `confirmJoin` takes `newPassword` instead of `proof`. A proof that has expired (15 minutes), or
+  whose mobile or email the invitation no longer holds, is refused with
+  `errorCode = JOIN_NEEDS_VERIFICATION`: the join page goes back to its code step. `/UserAccount/invitationLink` answers an
+  `AccountLinkResult`, not a bare link, and takes a Pending account too.
+- **Switching tenant.** A session opened with a password or through a third party proves a code
+  before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).
+- **The account's holder** (*`/me`*). `UserInfo` has no `profileId`; `/UserProfile/*` is gone
+  (`/me/userInfo`, `/me/profile`, `/me/photo`), and so are `/UserAccount/saveMyAccount`,
+  `/UserAccount/mustSetMyPassword` and `/UserAccount/setMyFirstPassword` — a first password takes a
+  code like a changed one (`/me/password/verifyCode`, `/me/password/change`); `GET /me/account` is new. `/me/password/sendCode` is
+  `POST /me/sendCode` with a `channel`, and `/me/password/verifyCode` takes the same `channel`. The
+  mobile change is `/me/{contact}/*`, for the email too: `checkNew` takes `newValue` (was `newMobile`)
+  and answers `{ticket, sync, tenants}`, and always takes a ticket — adding a mobile or an email is
+  proved with `verifyCurrent` first (the password, or a code to the other contact, named by
+  `channel`); `confirm` takes `sync` and answers `{synced, skipped}`; `sendOldCode` / `verifyOld` are new.
+- **Reset Password.** `/UserAccount/resetPasswordLink` (purpose `AdminPasswordReset`, security-log action
+  `PasswordResetLinkIssued`) is the one way an administrator helps with a password, and only for an
+  account no verification code reaches; everyone else resets with Forgot password.
+- **Reset User is called Update Login Contacts.** Only the name people read changed: the endpoint
+  (`/UserAccount/resetWorkContacts`), the security-log action and login event `ResetUser`, and the
+  templates `user.reset-user` keep their codes. The login event now reads "Signed Out by
+  Administrator", since Unbind & Re-invite and a re-hire end a session under it too.
+- **`UserAccount.nickname`** is `preferredName`, on the generic model API as everywhere else.
+
 ## Programmatic API
 
 Inject the service interfaces:
 
-- `UserAccountService` — `listMembershipsOf(profileId)` /
-  `findMembershipInTenant(tenantId, profileId)` (the person ↔ membership hop),
-  `registerInvitedUser(email, mobile, fullName)` (create + invite, which is how an
-  account comes into existence), `registerNewUser(accountInfo, profileInfo)`,
-  `forceResetPassword(userId, newPassword)` (admin).
-- `LoginService` — `generateSessionId(userId)` (creates the Redis session),
-  `leaveTenant(currentAccountId)`.
-- `ConsultantService` — `isConsultant(profileId)`, `canEnter(profileId, tenantId)`
-  (grant **and** the company's own availability), `grantStands(...)` (the grant
-  alone), `save(form)`, `setActive(...)`, `replaceAuthorizations(...)`.
-- `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`.
+- `UserAccountService` — `registerInvitedUser(username, email, mobile, fullName)` (how an account
+  comes into existence: Pending, no password, nobody contacted; always a new row), `newAccountRefusal(username, email, mobile)` (the
+  same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
+  `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
+  moved to `closedEmail` / `closedMobile`), `syncInviteContacts` (the employee record's Work Email and
+  personal mobile onto an account nobody has joined yet, in one write; `inviteContactsRefusal` asks
+  ahead why it would be refused), `syncNames(accountId, username, fullName)` (its number and
+  name onto the account's user name and name), `changeMobile` / `changeEmail`.
+- `UserInvitationService` — `invitationLink(accountId, issuedBy)` / `resetPasswordLink(accountId, issuedBy)`
+  (a link to hand over, with what the message carrying it says; see *REST API*).
+- `LoginService` — `openSession(result)` for a resolved `AuthenticationResult`, or
+  `openSession(accountId, method, provenIdentifier)` (creates the Redis session),
+  `authenticateByThirdParty(accountId, method)`,
+  `leaveTenant(session)`.
+- `ConsultantService` — `canEnter(accountId, tenantId)` (grant **and** the tenant's own
+  availability), `grantStands(accountId)` (the grant alone), `save(form)`, `setActive(...)`,
+  `applyAuthorizations(...)`, `adoptMobile` / `adoptEmail` (a consultant account's own change,
+  taken onto the profile and the consultant's other accounts).
+- `OAuth2Service` — `loginByApple(idToken)`, `loginByOAuth2(credential)`: the `UserInfo` of the
+  account the verified identity is linked to. The caller hands its id to
+  `LoginService.authenticateByThirdParty`, which answers it as any sign-in.
 
-Listen for `LoginMobileChangedEvent(tenantId, accountId, loginMobile)` to keep the application's own
-copies of a person's number current, such as the personal phone on the employee record whose user
-id is `accountId`. It is fired when the person's login mobile becomes a new number — they changed it
-(`/me/mobile/confirm`) or HR reset it (Reset User) — once for each company they have joined (Active,
-Frozen or Locked). It is published synchronously, inside the change's transaction and in that
-company's tenant (`ContextUtils.inTenantContext`: permission checks off, whoever made the change kept
-for the change log), so a plain `@EventListener` writes in the right company, and what it throws
-undoes the change. Accounts not joined yet are not told: their mobile is the invitation's, which
-follows the employee record the other way.
+An account's own mobile and email are the account's. A change its holder makes
+(`/me/{contact}/confirm`) or HR's Update Login Contacts writes the account and nothing else — no event is
+published for the application to copy the value onto its records. The other direction is the
+application's to call, and only until the account is joined: `syncInviteContacts` carries
+what HR wrote on the employee record onto an account nobody has joined yet,
+where the invitation goes. Moving either one — there or on the account form — revokes the
+invitation links still out (`revokeOutstandingLinks`): a link sent to the address that was wrong
+must not go on working. The account stays as it is, Invited included; Resend or Copy Invitation
+Link issues the next one. After that a change on the record reaches the account only through Reset
+User.
+
+Within a tenant `username`, `email` and `mobile` each name one account (unique indexes
+`uk_user_account_tenant_username` / `_email` / `_mobile`); a closed account holds none of the last
+two. On a database that already has accounts, duplicates must be resolved before the new jar adds
+the two new indexes — the deploying application ships that check with its release.
 
 ## Configuration
 
@@ -448,7 +750,21 @@ social-oauth:
   tiktok:   { enable: true,  client-id: ..., client-secret: ... }
   x:        { enable: true,  client-id: ..., client-secret: ... }
   linkedin: { enable: false, client-id: ..., client-secret: ... }
+  auto-register: false
 ```
+
+A third-party identity is linked to **one account** (`UserAuthProvider`), so signing in through it
+enters that account and no other. The session carries no proven mobile or email: moving to another
+tenant from it asks for a verification code first (`/login/sendSwitchCode`), as after a password
+sign-in. An identity linked to no account is refused with `SOCIAL_NOT_LINKED`.
+
+`auto-register` (off by default) makes an account for an unlinked identity instead — Active, with a
+generated user name (`google_<name>`), no mobile, no email and no password — and links it. It does so
+only where multi-tenancy is off: in a multi-tenant deployment nothing says which tenant the account
+would belong to, and the sign-in is refused whatever the switch says.
+
+**Upgrade (4.0.0).** Before, a first sign-in through a third party always made an account where
+multi-tenancy was off. A deployment that relies on that sets `social-oauth.auto-register: true`.
 
 ### Sign-in protection
 
@@ -495,10 +811,13 @@ softa:
 - **Creates, never repairs.** An account with that address already in the platform tenant is never touched —
   its password above all, or the setting would reset it on every restart — and a revoked role is not
   re-granted.
-- **Refuses an address that already signs a person in.** Credentials belong to the person, not the
-  account, so the configured password would replace theirs in every tenant they belong to.
-- On a platform with no super-administrator, either refusal **fails the boot** and says what to do: carrying
-  on would leave nobody able to administer the platform.
+- **Its user name is the configured address**, and its password is its own: the same address on an
+  account of some other tenant is another account, with whatever password that one has. It is the
+  one platform account that signs in with a password — platform tenant code, the address, the
+  password — because it is how a deployment with no mail and no SMS configured yet gets configured.
+- On a platform with no super-administrator, finding the address already on a platform account
+  **fails the boot** and says what to do: carrying on would leave nobody able to administer the
+  platform.
 - Fails the boot when enabled without an email or password, or when the password fails the password
   policy. Several instances starting together on a fresh database race safely.
 - Under multi-tenancy the admin belongs to the platform tenant, which it creates first through
@@ -520,5 +839,5 @@ A fresh deployment, end to end:
 4. Unset the password, or set `PLATFORM_ADMIN_BOOTSTRAP` back to `false`. Startup does not depend on these
    keys afterwards: disabled, it returns before reading anything.
 
-Apart from that, there are no `softa.user.*` keys — password and login policy live in
-`UserSecurityPolicy` rows, not in `application.yml`.
+Apart from these, there are no `softa.user.*` keys. `UserSecurityPolicy` rows exist, but nothing
+enforces them yet.

@@ -4,25 +4,23 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.entity.UserIdentity;
+import io.softa.starter.user.entity.UserCredential;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginEvent;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -36,28 +34,30 @@ import static org.mockito.Mockito.when;
 class ChangeMyPasswordLockTest {
 
     private static final Long ACCOUNT = 100L;
-    private static final Long PROFILE = 7L;
-    private static final Long IDENTITY = 11L;
+    private static final Long TENANT = 1L;
 
-    private final UserIdentityService identityService = mock(UserIdentityService.class);
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
-    private final UserIdentity person = new UserIdentity();
+    private final UserAccount account = new UserAccount();
+    private final UserCredential credential = new UserCredential();
+    private final UserCredentialService credentialService;
 
     ChangeMyPasswordLockTest() {
         AccountServiceTestSupport.quiet(accountService);
-        ReflectionTestUtils.setField(accountService, "identityService", identityService);
-        UserAccount account = new UserAccount();
+        credentialService = (UserCredentialService) ReflectionTestUtils.getField(accountService, "credentialService");
+        AdministratorAccounts administrators =
+                (AdministratorAccounts) ReflectionTestUtils.getField(accountService, "administrators");
         account.setId(ACCOUNT);
-        account.setTenantId(1L);
-        account.setProfileId(PROFILE);
+        account.setTenantId(TENANT);
+        account.setUsername("E001");
         account.setStatus(AccountStatus.ACTIVE);
         doReturn(Optional.of(account)).when(accountService).getById(ACCOUNT);
-        person.setId(IDENTITY);
-        person.setProfileId(PROFILE);
-        when(identityService.requireIdentity(any())).thenReturn(person);
-        when(identityService.matchesPassword(person, "Right-Passw0rd")).thenReturn(true);
-        when(identityService.matchesPassword(person, "wrong")).thenReturn(false);
-        when(identityService.matchesPassword(person, "N3w-Passw0rd")).thenReturn(false);
+        credential.setId(11L);
+        credential.setAccountId(ACCOUNT);
+        credential.setPassword("hash");
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(true);
+        when(credentialService.findByAccount(ACCOUNT)).thenReturn(Optional.of(credential));
+        when(credentialService.matchesPassword(credential, "Right-Passw0rd")).thenReturn(true);
+        when(administrators.ownPasswordAllowed(account, true)).thenReturn(true);
     }
 
     private void change(String current) {
@@ -71,8 +71,8 @@ class ChangeMyPasswordLockTest {
     }
 
     @Test
-    void aWrongOldPassword_isCounted_onTheLoginCounter() {
-        when(identityService.recordPasswordFailure(person)).thenReturn(3L);
+    void aWrongOldPassword_isCounted_onTheAccountsLoginCounter() {
+        when(credentialService.recordPasswordFailure(credential)).thenReturn(3L);
 
         assertThatThrownBy(() -> change("wrong"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
@@ -80,13 +80,13 @@ class ChangeMyPasswordLockTest {
                     assertThat(e.getMessage()).isEqualTo("Incorrect old password.");
                 });
 
-        verify(identityService).recordPasswordFailure(person);
-        verify(identityService, never()).setPassword(anyLong(), anyString());
+        verify(credentialService).recordPasswordFailure(credential);
+        verify(credentialService, never()).setPassword(any(), anyString());
     }
 
     @Test
     void nearTheLimit_theAttemptsLeftAreNamed() {
-        when(identityService.recordPasswordFailure(person)).thenReturn(9L);
+        when(credentialService.recordPasswordFailure(credential)).thenReturn(9L);
 
         assertThatThrownBy(() -> change("wrong"))
                 .hasMessage("Incorrect old password. 1 attempt left before password login locks for 30 minutes.");
@@ -94,49 +94,73 @@ class ChangeMyPasswordLockTest {
 
     @Test
     void theFailureThatReachesTheLimit_locks() {
-        when(identityService.recordPasswordFailure(person)).thenReturn((long) UserIdentityService.FAILURES_BEFORE_LOCK);
+        when(credentialService.recordPasswordFailure(credential))
+                .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
 
         assertThatThrownBy(() -> change("wrong"))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"));
 
-        // The person's lock, not this company's: named without a company, so it is told to every one they work in.
-        verify(history()).record(eq(LoginEvent.LOCKED), eq(PROFILE), isNull(), isNull(), any(), any(), any());
-        verify(identityService, never()).setPassword(anyLong(), anyString());
+        // This account's lock, in its tenant: the same person's account elsewhere has its own password.
+        verify(history()).record(LoginEvent.LOCKED, ACCOUNT, TENANT, null, null, null);
+        verify(credentialService, never()).setPassword(any(), anyString());
     }
 
     @Test
     void whileLocked_evenTheRightPasswordIsRefused_andNotChecked() {
         // Checked before the password, or "locked" versus "incorrect" would confirm a guess.
-        when(identityService.isPasswordLocked(person)).thenReturn(true);
+        when(credentialService.isPasswordLocked(credential)).thenReturn(true);
 
+        // Signed in already: nothing about logging in, only the lock.
         assertThatThrownBy(() -> change("Right-Passw0rd"))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"));
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"))
+                .hasMessage("Too many failed attempts. Your password is locked for 30 minutes.");
 
-        verify(identityService, never()).matchesPassword(any(), anyString());
-        verify(identityService, never()).recordPasswordFailure(any());
-        verify(identityService, never()).setPassword(anyLong(), anyString());
+        verify(credentialService, never()).matchesPassword(any(), anyString());
+        verify(credentialService, never()).recordPasswordFailure(any());
+        verify(credentialService, never()).setPassword(any(), anyString());
     }
 
     @Test
     void theLockIsWrittenInItsOwnTransaction_soTheRefusalCannotRollItBack() throws NoSuchMethodException {
         // changeMyPassword is transactional and refuses by throwing; in the caller's transaction the
         // lock would be rolled back with the refusal, while the cache counter is already reset.
-        org.springframework.transaction.annotation.Transactional tx = UserIdentityServiceImpl.class
-                .getMethod("recordPasswordFailure", UserIdentity.class)
-                .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        Transactional tx = UserCredentialServiceImpl.class
+                .getMethod("recordPasswordFailure", UserCredential.class)
+                .getAnnotation(Transactional.class);
         assertThat(tx).isNotNull();
-        assertThat(tx.propagation())
-                .isEqualTo(org.springframework.transaction.annotation.Propagation.REQUIRES_NEW);
+        assertThat(tx.propagation()).isEqualTo(Propagation.REQUIRES_NEW);
     }
 
     @Test
     void theRightPassword_clearsTheCount_andChangesIt() {
         change("Right-Passw0rd");
 
-        verify(identityService).clearPasswordFailures(IDENTITY);
-        verify(identityService, never()).recordPasswordFailure(any());
-        verify(identityService).setPassword(IDENTITY, "N3w-Passw0rd");
+        verify(credentialService).clearPasswordFailures(ACCOUNT);
+        verify(credentialService, never()).recordPasswordFailure(any());
+        verify(credentialService).setPassword(account, "N3w-Passw0rd");
+    }
+
+    @Test
+    void theNewPassword_mustNotBeTheOldOne() {
+        when(credentialService.matchesPassword(credential, "N3w-Passw0rd")).thenReturn(true);
+        when(credentialService.matchesPassword(credential, "Right-Passw0rd")).thenReturn(true);
+
+        assertThatThrownBy(() -> change("Right-Passw0rd"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("same as the old password");
+        verify(credentialService, never()).setPassword(any(), anyString());
+    }
+
+    @Test
+    void anAccountThatSignsInWithCodesOnly_hasNoPasswordToChange() {
+        AdministratorAccounts administrators =
+                (AdministratorAccounts) ReflectionTestUtils.getField(accountService, "administrators");
+        when(administrators.ownPasswordAllowed(account, true)).thenReturn(false);
+
+        assertThatThrownBy(() -> change("Right-Passw0rd"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOGIN_NOT_ALLOWED"));
+        verify(credentialService, never()).matchesPassword(any(), anyString());
     }
 }

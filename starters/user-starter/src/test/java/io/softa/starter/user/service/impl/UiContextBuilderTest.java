@@ -377,7 +377,7 @@ class UiContextBuilderTest {
                 Map.of("id", "employee.view", "navigationId", "core-hr.employee"),
                 Map.of("id", "pay-item.view", "navigationId", "payroll.pay-item")));
         when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class)))
-                .thenReturn(List.of(Map.of("consultant", true)));
+                .thenReturn(List.of(Map.of("id", 42L, "consultantId", 9L)));
         Context c = new Context();
         c.setTenantId(tenantId);
         c.setUserId(42L);
@@ -420,27 +420,13 @@ class UiContextBuilderTest {
         // hand every roleless account in the deployment a tenant's entire menu.
         consultantOf(7L);
         when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class)))
-                .thenReturn(List.of(Map.of("consultant", false)));
+                .thenReturn(List.of(Map.of("id", 42L)));
 
         UiContext out = ContextHolder.callWith(ctx, () -> builder.build(42L));
 
         assertThat(out.getRoleCodes()).isEmpty();
         assertThat(out.getNavigations()).isEmpty();
         assertThat(out.getPermissions()).isEmpty();
-    }
-
-    @Test
-    void build_consultantFlagIsReadHoweverTheDriverMapsIt() {
-        // The generic map read hands a MySQL TINYINT(1) back as an Integer, not a Boolean. Read only
-        // as a Boolean, this answers false against a live database while every mock above stays green.
-        consultantOf(7L);
-        when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class)))
-                .thenReturn(List.of(Map.of("consultant", 1)));
-
-        UiContext out = ContextHolder.callWith(ctx, () -> builder.build(42L));
-
-        assertThat(out.getRoleCodes()).containsExactly("CONSULTANT");
-        assertThat(out.getNavigations()).isNotEmpty();
     }
 
     // ─── helpers ───

@@ -23,8 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *       working ACTIVE account only re-sends a link.</li>
  * </ul>
  *
- * <p>Judged by the account alone. The person behind it may already have a password from another
- * company; that says nothing about this one.
+ * <p>Judged by the account alone: its holder's account in another tenant says nothing about this one.
  */
 class InvitationStatusAxisTest {
 
@@ -102,7 +101,7 @@ class InvitationStatusAxisTest {
     @Test
     void revokingAnAlreadyJoinedAccount_isRefused() {
         // Revoking would strand a working account in a pre-activation state that nothing
-        // can move forward. Ending an existing membership is off-boarding, not revocation.
+        // can move forward. Ending an existing account is off-boarding, not revocation.
         UserAccount active = account(AccountStatus.ACTIVE);
 
         assertThatThrownBy(() -> UserInvitationServiceImpl.applyRevokeTransition(active))
@@ -151,7 +150,7 @@ class InvitationStatusAxisTest {
     @Test
     void deactivatedIsAvailableForOffboarding() {
         // Off-boarding's terminal state (PRD §2.1). Distinct from Frozen: Frozen is an
-        // admin hold on a current member, Deactivated ends the membership.
+        // admin hold on a current member, Deactivated ends the account.
         assertThat(AccountStatus.DEACTIVATED.getStatus()).isEqualTo("Deactivated");
         assertThat(AccountStatus.DEACTIVATED).isNotEqualTo(AccountStatus.FROZEN);
     }

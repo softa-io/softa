@@ -107,7 +107,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
 
         // Authenticated-bypass: caller IS logged in (above check passed) but the
         // endpoint is exempt from the permission gate. Used for "self-service"
-        // endpoints every user needs: /UserProfile/getMy*, /me/**,
+        // endpoints every user needs: /me/**,
         // /UserAccount/logout, /UserAccount/changeMyPassword, etc. No gate runs,
         // and role codes are intentionally NOT bridged on bypass paths, so
         // {@code @RequireRole} on a whitelisted path still fails closed.
@@ -141,22 +141,22 @@ public class PermissionInterceptor implements HandlerInterceptor {
         //
         // Ahead of the admin branches because those return early. This check used to sit inside the
         // consultant branch, which is reached only when the caller holds neither admin code — so a
-        // consultant membership that had somehow picked up TENANT_ADMIN took the admin branch and was
+        // consultant account that had somehow picked up TENANT_ADMIN took the admin branch and was
         // never asked whether its authorization still stood. Disable, revoke and expiry all stopped
         // applying to exactly the consultant with the most reach. The question is about the
-        // MEMBERSHIP, not about which bypass the caller earns afterwards, so it belongs before all of
+        // ACCOUNT, not about which bypass the caller earns afterwards, so it belongs before all of
         // them.
         //
         // Deliberately after the authenticated-bypass patterns above: /me/**, the tenant list and the
         // self-service reads have to keep working, or the client that just learned its authorization
-        // ended could not render that state or find the person's other tenants. Refusing everything
+        // ended could not render that state or list the other tenants to go to. Refusing everything
         // would strand them on a blank screen instead of the picker.
         if (PermissionInfo.isConsultant(pi) && consultantAccessChecker != null
                 && !consultantAccessChecker.stillAuthorized(ctx.getUserId())) {
             log.info("Consultant authorization ended — userId={}, tenantId={}, uri={} {}",
                     ctx.getUserId(), ctx.getTenantId(), method, uri);
             throw new BusinessException(ResponseCode.CONSULTANT_AUTHORIZATION_ENDED,
-                    "Your authorization for this tenant has ended.");
+                    "Your authorization for this organization has ended.");
         }
         // Platform super-admin — cross-tenant (crossTenant is set in the bridge above and stays: the
         // account roster and provisioning span tenants by definition), but no longer a full bypass.
@@ -270,8 +270,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
             // What still reaches across tenants, and how, now that this does not:
             //   - TenantInfo / TenantSubscription — not multiTenant models, never filtered.
             //   - Tenant provisioning — ContextUtils.inSystemContext().
-            //   - Creating a tenant's first admin — ContextUtils.inTenantContext(targetTenant), with
-            //     the globally-unique email check on @CrossTenant getUserByEmail before pinning.
+            //   - Creating a tenant's first admin — ContextUtils.inTenantContext(targetTenant).
             //   - The super-admin's account roster (admins of every tenant plus its own tenant's
             //     users) — a window the UserAccount search endpoints open around a scope filter they
             //     compute themselves; see UserAccountController.inRosterScope.

@@ -4,7 +4,7 @@ import io.softa.framework.base.context.UserInfo;
 
 /**
  * Framework SPI for rebuilding the session-facing {@link UserInfo} of an account. The
- * implementation ({@code UserProfileServiceImpl}) is provided by user-starter; framework consumers
+ * implementation ({@code AccountInfoServiceImpl}) is provided by user-starter; framework consumers
  * (above all {@code ContextBuilder}) depend only on this contract, never on the user entities.
  *
  * <p>It exists so that {@code user-info:{userId}} is a <b>cache</b> rather than the session payload.

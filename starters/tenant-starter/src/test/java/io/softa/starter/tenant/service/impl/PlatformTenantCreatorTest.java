@@ -85,6 +85,22 @@ class PlatformTenantCreatorTest {
     }
 
     @Test
+    void theCodeIsStoredUpperCase_andDefaultsToPLATFORM() {
+        assertEquals("PLATFORM", creator.row().get("code"));
+
+        properties.setCode(" ops1 ");
+        assertEquals("OPS1", creator.row().get("code"));
+    }
+
+    @Test
+    void aCodeThatIsNotATenantCode_failsNamingTheProperty() {
+        properties.setCode("zing_key");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, creator::row);
+        assertTrue(e.getMessage().contains("softa.tenant.platform.code"), e.getMessage());
+    }
+
+    @Test
     void theRowCarriesExactlyTheInsertedFieldsInOrder() {
         assertEquals(PlatformTenantCreator.INSERTED_FIELDS, List.copyOf(creator.row().keySet()));
     }

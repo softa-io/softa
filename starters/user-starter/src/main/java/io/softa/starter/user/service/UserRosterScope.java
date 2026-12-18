@@ -93,7 +93,7 @@ public class UserRosterScope {
     }
 
     /**
-     * Exclude consultant memberships from a read.
+     * Exclude consultant accounts from a read.
      *
      * <p><b>Consultants are visible on the account roster</b>, and deliberately so: the customer may
      * suspend one without going through the platform, which they cannot do to a row they cannot see.
@@ -105,15 +105,11 @@ public class UserRosterScope {
      * an administrator to configure something that decides nothing. The screens that pick PEOPLE TO
      * CONFIGURE apply this; the screens that LIST THE ROSTER do not.
      *
-     * <p>Matches rows where the flag is false OR unset: every membership that existed before
-     * consultants did carries null there, and a bare {@code eq(false)} would hide the entire
-     * existing roster.
+     * <p>A consultant's account is the one that names a consultant: {@code consultantId} is set.
      */
     public Filters excludeConsultants(Filters filters) {
         Filters base = filters == null ? new Filters() : filters;
-        return base.and(Filters.or()
-                .eq(UserAccount::getConsultant, false)
-                .isNotSet(UserAccount::getConsultant));
+        return base.and(new Filters().isNotSet(UserAccount::getConsultantId));
     }
 
     /**
