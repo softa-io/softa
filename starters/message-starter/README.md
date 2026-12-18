@@ -1780,7 +1780,9 @@ The credential columns of the config tables — the mail servers' `password`
 are declared `encrypted = true` and `maskingType = ALL`: AES-encrypted at rest,
 masked in API reads, kept when an update leaves them out. A value stored as
 plaintext before the flag was declared is still read as it is, with a WARN
-naming the rows; saving the secret again encrypts it.
+naming the rows; saving the secret again encrypts it. An export would read
+them decrypted and unmasked, so these five models keep out of export and
+import (`enableImportExport = false`, file-starter README).
 
 ## Extension Points
 

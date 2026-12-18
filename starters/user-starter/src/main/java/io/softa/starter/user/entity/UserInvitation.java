@@ -36,11 +36,16 @@ import io.softa.framework.orm.enums.WidgetType;
  * <p>Security: the raw token is emailed to the user and NEVER stored — only its SHA-256 hash lives
  * here (a DB leak can't yield usable tokens). The token is single-use (see {@link InvitationStatus})
  * and expires at {@link #expiresAt}.
+ *
+ * <p>Kept out of export and import ({@code enableImportExport = false}): a link is found by its token hash, so
+ * a row written from a file would be a password link nobody sent, and {@code acceptToken} would honour it
+ * for the account whose email it names.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Model(idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true,
-        description = "User invitation / password-set token record")
+        description = "User invitation / password-set token record",
+        enableImportExport = false)
 @Index(indexName = "uk_user_invitation_token", fields = {"tokenHash"}, unique = true)
 public class UserInvitation extends AuditableModel {
 

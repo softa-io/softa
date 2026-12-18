@@ -62,7 +62,7 @@ A session is one account's, so `Context.userId` is an account id.
 |---|---|---|
 | `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
-| `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time |
+| `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time Kept out of export and import: an invitation is found by its token hash, so a row written from a file would be a password link nobody sent. |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
 | `ConsultantAuthorization` | One consultant's dated access to one tenant | `consultantId`, `tenantId`, `accountId`, `endDate` |
 | `UserSecurityPolicy` | Per-account policy | `loginMethods`, `activeDeviceLimit`, `sessionDuration`, `sessionIdleDuration`, `passwordValidDays`, `passwordRetryLimit`, `minLength`, `minLowercase`, `minUppercase`, `minDigits`, `minSpecialChars` |
@@ -642,14 +642,18 @@ account is the one whose `consultant_id` is set — step 7 fills it), and `profi
 `user_security_log`, `user_login_history` and `app_push_device`; and `user_account.nickname` is
 renamed `preferred_name`, its values kept (`renamedFrom`). Where the scanner does not manage the
 package, the same rename is done by hand before the new jar starts. The catalog gains
-`sys_model.enable_import_export` (default on), and the `UserCredential` row turns it off — that is what
-keeps the password hashes out of export and import; the boot does both wherever the scanner runs. An
-environment with an empty `scanner-scope` adds the column and sets that row's value to false itself, and a
-Studio adds the same column to `design_model`. The tables `user_profile` and
-`user_identity` stay, with their `sys_model` rows, as models without a class; dropping them is a
-later, manual cleanup. A deployment that wants the person-to-account links afterwards — to check the
-migration against — copies `user_account (id, tenant_id, profile_id)` into a table of its own in
-step 1's script: a table no model declares is left alone.
+`sys_model.enable_import_export` (default on), and the rows of the models kept out of files turn it
+off: `UserCredential` and `UserInvitation` here, and the models that store a credential (file-starter
+README) — that is what keeps password hashes, password links and stored credentials out
+of export and import; the boot does both wherever the scanner runs. An environment with an empty
+`scanner-scope` adds the column and sets those rows' value to false itself, and a Studio adds the same
+column to `design_model`. `UserAccountHistory` is gone — nothing ever wrote it — and its class with it;
+its `sys_model` and `sys_field` rows and the table `user_account_history` stay, as a model without a
+class, until the deploying app deletes the rows and drops the table after the new jar starts.
+The tables `user_profile` and `user_identity` stay, with their `sys_model` rows, as models without a
+class; dropping them is a later, manual cleanup. A deployment that wants the person-to-account links
+afterwards — to check the migration against — copies `user_account (id, tenant_id, profile_id)` into a
+table of its own in step 1's script: a table no model declares is left alone.
 
 **With the new jar**: delete every session and the sign-in keys in Redis (everybody signs in
 again; an old session would still open, with nothing proven), delete `user-info:*`, raise the APP's

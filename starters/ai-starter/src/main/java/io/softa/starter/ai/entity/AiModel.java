@@ -14,6 +14,9 @@ import io.softa.starter.ai.enums.AiModelType;
 
 /**
  * AiModel Model
+ *
+ * <p>Kept out of export and import ({@code enableImportExport = false}): an export reads an encrypted field
+ * decrypted, so it would hand back the provider's API key.
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -22,7 +25,8 @@ import io.softa.starter.ai.enums.AiModelType;
         idStrategy = IdStrategy.DISTRIBUTED_LONG,
         softDelete = true,
         activeControl = true,
-        defaultOrder = {"name"}
+        defaultOrder = {"name"},
+        enableImportExport = false
 )
 public class AiModel extends AuditableModel {
 
