@@ -645,7 +645,9 @@ What clients change:
 - **Joining.** `verifyJoinCode` answers only `{proof}`; `confirmJoin` takes no `profileId`;
   `/login/setJoinPassword` is gone (joining with a code asks for no password). A link to an account
   with no contact a code can reach joins by setting a password: `joinEntry` answers `setsPassword`,
-  and `confirmJoin` takes `newPassword` instead of `proof`. `/UserAccount/invitationLink` answers an
+  and `confirmJoin` takes `newPassword` instead of `proof`. A proof that has expired (15 minutes), or
+  whose mobile or email the invitation no longer holds, is refused with
+  `errorCode = JOIN_NEEDS_VERIFICATION`: the join page goes back to its code step. `/UserAccount/invitationLink` answers an
   `AccountLinkResult`, not a bare link, and takes a Pending account too.
 - **Switching tenant.** A session opened with a password or through a third party proves a code
   before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).

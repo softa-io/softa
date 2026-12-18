@@ -4,10 +4,10 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
-import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.security.HashUtils;
 import io.softa.framework.base.utils.RandomUtils;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.util.LoginIdentifiers;
 
@@ -97,11 +97,11 @@ public class JoinProofGuard {
     public void require(String proof, String rawToken, UserAccount account) {
         String channel = this.channelOf(proof, rawToken);
         if (channel == null) {
-            throw new BusinessException(REFUSAL);
+            throw AccountErrorCodes.refusal(AccountErrorCodes.JOIN_NEEDS_VERIFICATION, REFUSAL);
         }
         String now = digest("mobile".equals(channel) ? account.getMobile() : account.getEmail());
         if (now == null || !now.equals(cacheService.get(addressKey(proof)))) {
-            throw new BusinessException(ADDRESS_CHANGED);
+            throw AccountErrorCodes.refusal(AccountErrorCodes.JOIN_NEEDS_VERIFICATION, ADDRESS_CHANGED);
         }
     }
 

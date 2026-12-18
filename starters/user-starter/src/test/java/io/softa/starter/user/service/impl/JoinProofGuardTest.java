@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.service.CacheService;
+import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.entity.UserAccount;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,7 +58,10 @@ class JoinProofGuardTest {
         String proof = guard.mint("link-a", "email", "ada@acme.com");
 
         assertThatThrownBy(() -> guard.require(proof, "link-b", holding(null, "ada@acme.com")))
-                .isInstanceOf(BusinessException.class).hasMessage(JoinProofGuard.REFUSAL);
+                .isInstanceOf(BusinessException.class).hasMessage(JoinProofGuard.REFUSAL)
+                // The code the join page reads to go back to its code step, rather than the sentence.
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(AccountErrorCodes.JOIN_NEEDS_VERIFICATION);
         assertThat(guard.channelOf(proof, "link-b")).isNull();
     }
 
