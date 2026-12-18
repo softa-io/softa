@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -212,10 +213,13 @@ public class EndpointIndex implements StartupSnapshot {
      * @param customWrites {@code <Model>} → the permission ids listing a custom write endpoint on that model.
      *                     See {@link #customWritePermissions}.
      * @param pageModels   the models some permission's navigation names. See {@link #hasPage}.
+     * @param declaredViews the models some permission opens the view of on purpose: its own model, or one whose
+     *                     endpoints it lists. See {@link #viewedOnlyByReference}.
      */
     private record Index(Map<String, Set<String>> exact, List<PatternEntry> patterns,
                          Map<String, Set<String>> actions, Map<String, Set<String>> modelActions,
-                         Map<String, Set<String>> customWrites, Set<String> pageModels) {
+                         Map<String, Set<String>> customWrites, Set<String> pageModels,
+                         Set<String> declaredViews) {
     }
 
     private volatile Index index;
@@ -233,6 +237,7 @@ public class EndpointIndex implements StartupSnapshot {
         Map<String, Set<String>> modelActions = new HashMap<>();
         Map<String, Set<String>> customWrites = new HashMap<>();
         Set<String> pageModels = new HashSet<>();
+        Map<String, Set<String>> declared = new HashMap<>();
 
         for (PermissionEndpointDef def : endpointSource.getPermissionEndpoints()) {
             if (def.model() != null && !def.model().isEmpty() && def.permissionId() != null) {
@@ -241,8 +246,12 @@ public class EndpointIndex implements StartupSnapshot {
                         .add(def.permissionId());
             }
             List<String> endpoints = explicitOrDerive(def);
+            boolean listed = def.explicitEndpoints() != null && !def.explicitEndpoints().isEmpty();
             for (String ep : endpoints) {
                 indexModelAction(ep, def.permissionId(), modelActions);
+                if (listed || ep.contains(" /" + def.model() + "/")) {
+                    indexModelAction(ep, def.permissionId(), declared);
+                }
                 indexCustomWrite(ep, def.permissionId(), customWrites);
                 if (ep.contains("{")) {
                     patterns.add(PatternEntry.compile(ep, def.permissionId()));
@@ -255,8 +264,10 @@ public class EndpointIndex implements StartupSnapshot {
         }
         // Freeze each inner Set, then publish the whole index at once: a reader sees the previous index or this
         // one, never half of each.
+        Set<String> declaredViews = declared.keySet().stream().filter(key -> key.endsWith(" view"))
+                .map(key -> key.substring(0, key.length() - " view".length())).collect(Collectors.toUnmodifiableSet());
         this.index = new Index(freeze(exact), List.copyOf(patterns), freeze(actions), freeze(modelActions),
-                freeze(customWrites), Set.copyOf(pageModels));
+                freeze(customWrites), Set.copyOf(pageModels), declaredViews);
         log.info("EndpointIndex built: {} exact + {} pattern entries",
                 exact.size(), patterns.size());
     }
@@ -343,6 +354,17 @@ public class EndpointIndex implements StartupSnapshot {
      */
     public Set<String> modelActionPermissions(String model, String action) {
         return built().modelActions().getOrDefault(model + " " + action, Set.of());
+    }
+
+    /**
+     * Whether every permission holding the view of {@code model} holds it only because its own model refers to
+     * {@code model}: none has {@code model} for its page, and none lists its endpoints. Nobody was granted such
+     * a view on purpose, so holding it says nothing about who else may read the model.
+     *
+     * @return false too when no permission holds the view at all
+     */
+    public boolean viewedOnlyByReference(String model) {
+        return !modelActionPermissions(model, "view").isEmpty() && !built().declaredViews().contains(model);
     }
 
     /**

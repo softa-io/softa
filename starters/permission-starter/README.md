@@ -471,6 +471,11 @@ hold that action (`holders`), each role bounded by its own company grant and its
 (an optional `Filters` AND-ed onto that role's rules for the model). Which action is asked:
 
 - a read asks `READ`; a write by id checks the ids against `UPDATE` / `DELETE` holders;
+- a record owned by another model (a one-to-one section, a keyed one-to-many row) is also read by the roles
+  reading its owner when the only views of it come from pages that refer to it (`EndpointIndex.viewedOnlyByReference`):
+  the owner's page registers no view of it, and a reference elsewhere must not shut its readers out. Each reaches the
+  records of the owners in its own range. A model with a page of its own, or whose endpoints a permission lists,
+  keeps to the holders of that view;
 - a read made *for* another action carries it in `AccessScope` (`io.softa.framework.orm.service`) — an
   export reads under `AccessScope.callAs(AccessType.EXPORT, …)`, so it reaches only the rows the
   exporting roles reach, an exemption from the department grant not counting, which may be fewer than the list
