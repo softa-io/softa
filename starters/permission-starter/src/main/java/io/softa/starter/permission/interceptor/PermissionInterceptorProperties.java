@@ -5,6 +5,8 @@ import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import lombok.Data;
 
+import io.softa.starter.permission.aspect.CustomEndpointScope;
+
 /**
  * Configuration binding for {@link PermissionInterceptor}'s whitelists.
  *
@@ -41,8 +43,7 @@ public class PermissionInterceptorProperties {
 
     /** Authenticated-bypass — caller must be logged in, but the endpoint
      *  is exempt from permission lookup. Self-service endpoints every
-     *  authenticated user needs unconditionally: {@code /me/**},
-     *  {@code /UserProfile/getMyUserInfo}, {@code /UserAccount/logout},
+     *  authenticated user needs unconditionally: {@code /me/**}, {@code /UserAccount/logout},
      *  {@code /MetaModel/**} etc. */
     private List<String> authenticatedBypassPatterns = List.of();
 
@@ -52,4 +53,8 @@ public class PermissionInterceptorProperties {
      *  provisioning). Empty by default — the app lists its platform endpoints in yml, e.g.
      *  {@code /Plan/**}, {@code /entitlement/**}, {@code /TenantInfo/**}. */
     private List<String> platformOnlyPatterns = List.of();
+
+    /** Whose rows a {@code @RequirePermission} endpoint checks against — see {@link CustomEndpointScope}.
+     *  {@code report} until the warnings it logs have been gone through, then {@code enforce}. */
+    private CustomEndpointScope customEndpointScope = CustomEndpointScope.REPORT;
 }

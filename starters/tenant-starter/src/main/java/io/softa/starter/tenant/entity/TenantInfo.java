@@ -17,6 +17,7 @@ import io.softa.starter.referencedata.entity.CountryRegion;
 import io.softa.starter.referencedata.entity.Currency;
 import io.softa.starter.tenant.enums.DataRegion;
 import io.softa.starter.tenant.enums.TenantStatus;
+import io.softa.starter.tenant.util.TenantCodes;
 
 /**
  * TenantInfo Model — the platform tenant registry. Lives in tenant-starter so it can
@@ -55,7 +56,12 @@ public class TenantInfo extends AuditableModel {
     @Field(required = true)
     private String name;
 
-    @Field(required = true)
+    // Typed by people: it is the first field of a password sign-in. One shape, one case — see
+    // TenantCodes. The pattern takes either case because the form applies it to what is typed; every
+    // write stores it upper case (TenantCodeWriteValidator, at the write root).
+    @Field(required = true, pattern = TenantCodes.PATTERN, constraintMessage = TenantCodes.MESSAGE,
+            description = "What people type to name this tenant when signing in with a password. "
+                    + "3 to 20 letters, digits and hyphens, stored upper case, unique across tenants.")
     private String code;
 
     @Field

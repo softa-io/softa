@@ -24,11 +24,11 @@ import io.softa.starter.user.dto.ConsultantRowDTO;
  *
  * <p>Platform-side throughout: these endpoints create the people who work inside client companies
  * and decide which companies, for how long. Nothing here is reachable from a tenant, and the
- * memberships it mints are hidden from the tenant's roster — a tenant neither administers its
+ * accounts it mints are hidden from the tenant's roster — a tenant neither administers its
  * consultants nor is told which ones exist.
  *
  * <p>Its own path rather than the generic model surface because the unit of work is not a row: one
- * save carries the person, the consultant record and the whole authorization table, and applying
+ * save carries the consultant's profile and the whole authorization table, and applying
  * them separately would leave a half-authorized consultant if the second call never came.
  */
 @Tag(name = "Consultant Profiles")
@@ -42,10 +42,9 @@ public class ConsultantController {
     /**
      * The Consultant Profiles list.
      *
-     * <p>Assembled rows rather than the generic model surface: the login identifiers live on a
-     * satellite pointing at the profile, so no cascade path reaches them, and Authorized Tenants is
-     * a calendar question — only the grants covering today, which is what keeps this list agreeing
-     * with the switcher each consultant actually sees.
+     * <p>Assembled rows rather than the generic model surface: Authorized Tenants is a calendar
+     * question — only the grants covering today, which is what keeps this list agreeing with the
+     * switcher each consultant actually sees.
      */
     @Operation(summary = "List consultant profiles with their live authorizations")
     @PostMapping("/list")
@@ -57,10 +56,10 @@ public class ConsultantController {
     /**
      * Create or update a consultant, grants included.
      *
-     * <p>If the email or mobile already belongs to somebody, that person becomes the consultant
-     * rather than a second profile being made — login identifiers are globally unique, and the
-     * person holding the address is the one being described. That is also what makes "employee of
-     * one company, consultant for another" possible; the two memberships hang off one person.
+     * <p>The profile is the master copy of the consultant's name, mobile and email; each authorized
+     * tenant gets an account of its own carrying them. Somebody who is also an employee of a tenant
+     * has an ordinary account there, which knows nothing of the consultant's accounts — a code to
+     * the mobile they share opens all of them.
      */
     @Operation(summary = "Create or update a consultant profile with its authorized tenants")
     @PostMapping("/save")
@@ -74,15 +73,15 @@ public class ConsultantController {
      * <p>Deliberately unfiltered, unlike the tenant switcher: the platform's own form edits the end
      * date, so it has to show a grant that has expired — that is the row an operator extends.
      *
-     * <p>Each row also carries the state of the membership it minted. Entry needs the platform's
+     * <p>Each row also carries the state of the account it minted. Entry needs the platform's
      * grant and the customer's own account to agree, and only one of those two is visible from here;
      * without the second, an operator answers "I cannot get in" with "but you are authorized".
      */
     @Operation(summary = "List a consultant's authorizations, including lapsed ones")
     @PostMapping("/authorizations")
     public ApiResponse<List<ConsultantGrantDTO>> authorizations(
-            @RequestParam @NotNull Long profileId) {
-        return ApiResponse.success(consultantService.grantsOf(profileId));
+            @RequestParam @NotNull Long consultantId) {
+        return ApiResponse.success(consultantService.grantsOf(consultantId));
     }
 
     /**
@@ -92,12 +91,12 @@ public class ConsultantController {
      * has no business knowing consultants exist. A tenant reading its own log calls this for the
      * actors on the page.
      *
-     * <p>Answerable by a tenant even though it may not administer these memberships — attribution
-     * is not administration. The flag and the consultant's login email come back — the actor column
+     * <p>Answerable by a tenant even though it may not administer these accounts — attribution
+     * is not administration. The flag and the consultant's email come back — the actor column
      * reads "{name} ({email})" — and nothing else: the hiding rule protects the roster —
      * mobile, grants, other customers — not the identity of somebody who changed this tenant's data.
      */
-    @Operation(summary = "Flag which acting accounts are consultants, with their login email, for audit attribution")
+    @Operation(summary = "Flag which acting accounts are consultants, with their email, for audit attribution")
     @PostMapping("/actors")
     public ApiResponse<Map<Long, String>> actors(@RequestBody List<Long> accountIds) {
         return ApiResponse.success(consultantService.consultantActors(accountIds));
@@ -106,16 +105,16 @@ public class ConsultantController {
     /**
      * Enable or disable a consultant — the list's row action.
      *
-     * <p>One switch over every company at once, and it leaves the grants alone — so re-enabling
+     * <p>One switch over every authorized tenant at once, and it leaves the grants alone — so re-enabling
      * restores exactly the access that was there, with each grant's own dates still deciding.
-     * Disabling is not revoking: the grants and the memberships both stay, which is what keeps the
+     * Disabling is not revoking: the grants and the accounts both stay, which is what keeps the
      * tenant's audit log able to name what this consultant did.
      */
     @Operation(summary = "Enable or disable a consultant across every authorized tenant")
     @PostMapping("/setActive")
-    public ApiResponse<Void> setActive(@RequestParam @NotNull Long profileId,
+    public ApiResponse<Void> setActive(@RequestParam @NotNull Long consultantId,
                                        @RequestParam @NotNull Boolean active) {
-        consultantService.setActive(profileId, active);
+        consultantService.setActive(consultantId, active);
         return ApiResponse.success();
     }
 }

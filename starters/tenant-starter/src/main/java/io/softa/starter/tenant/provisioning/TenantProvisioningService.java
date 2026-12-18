@@ -2,6 +2,7 @@ package io.softa.starter.tenant.provisioning;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,7 @@ import io.softa.starter.tenant.service.TenantSubscriptionPeriodService;
 import io.softa.starter.tenant.service.TenantSubscriptionService;
 import io.softa.starter.tenant.service.impl.TenantInfoServiceImpl;
 import io.softa.starter.tenant.service.impl.TenantProvisioningStatusService;
+import io.softa.starter.tenant.util.TenantCodes;
 
 import static io.softa.framework.base.context.ContextUtils.inSystemContext;
 
@@ -245,15 +247,27 @@ public class TenantProvisioningService {
         });
     }
 
-    /** Use the supplied code when present, else slug the name; lower-kebab, ≤64 chars. */
+    /**
+     * The supplied code, upper-cased, held to the shape every tenant code has. A blank code falls back to
+     * the letters and digits of the name, cut to the longest a code may be — a caller that names no code
+     * gets one people can still type, never a silent placeholder two tenants would collide on.
+     */
     private String normalizeCode(String code, String name) {
-        String raw = (code != null && !code.isBlank()) ? code : name;
-        String slug = raw.trim().toLowerCase()
-                .replaceAll("[^a-z0-9]+", "-")
-                .replaceAll("(^-+)|(-+$)", "");
-        if (slug.length() > 64) {
-            slug = slug.substring(0, 64).replaceAll("-+$", "");
+        String supplied = TenantCodes.normalize(code);
+        if (supplied != null) {
+            if (!TenantCodes.isWellFormed(supplied)) {
+                throw new BusinessException(TenantCodes.MESSAGE);
+            }
+            return supplied;
         }
-        return slug.isBlank() ? "tenant" : slug;
+        String fromName = name.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (fromName.length() > 20) {
+            fromName = fromName.substring(0, 20);
+        }
+        if (!TenantCodes.isWellFormed(fromName)) {
+            throw new BusinessException("Enter a tenant code: one cannot be made from this name. "
+                    + TenantCodes.MESSAGE);
+        }
+        return fromName;
     }
 }

@@ -8,7 +8,7 @@ import io.softa.starter.user.entity.ConsultantAuthorization;
 /**
  * Persistence for {@link ConsultantAuthorization}, kept package-private in intent: grants are only
  * ever read and written through {@link ConsultantServiceImpl}, which owns the rules that make a
- * grant mean something (the enabled switch, the calendar, minting the membership). A caller that
+ * grant mean something (the enabled switch, the calendar, minting the account). A caller that
  * reached the rows directly would get dates without the rules — which is how "authorized" and
  * "actually able to enter" drift apart.
  */

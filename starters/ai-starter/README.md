@@ -33,7 +33,7 @@ you can switch models without a restart.
 
 | Entity | What it holds |
 |---|---|
-| `AiModel` | A backend LLM: provider, API key (encrypted), base URL, context window, timeout, and per-1M-token input/output pricing for cost tracking |
+| `AiModel` | A backend LLM: provider, API key (encrypted; the model keeps out of export and import), base URL, context window, timeout, and per-1M-token input/output pricing for cost tracking |
 | `AiRobot` | A configured assistant: system prompt, which `AiModel` it uses, and generation params (temperature, output-token limit, penalties, stream flag) |
 | `AiConversation` | A multi-turn conversation with rolled-up token counts |
 | `AiMessage` | One user/assistant message: role, content, token usage, status; `parentId` supports threaded replies |

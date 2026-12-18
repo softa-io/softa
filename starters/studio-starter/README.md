@@ -121,8 +121,9 @@ Key setup for a SOFTA env:
 2. Put the returned public key into the target runtime's
    `system.metadata.public-key`.
 3. Keep Studio's generated private key only in `DesignAppEnv.privateKey` —
-   stored ORM-encrypted at rest, never returned by search, and not carried by
-   `copyById`.
+   stored ORM-encrypted at rest, never returned by search, not carried by
+   `copyById`, and never exported (`DesignAppEnv` keeps out of export and
+   import, `enableImportExport = false`).
 
 ## Core Data Model
 

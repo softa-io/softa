@@ -9,18 +9,18 @@ public enum SessionRevokeReason {
     LOGOUT,
     /** The person switched to another tenant, which replaces the session. */
     SWITCHED_TENANT,
-    /** The person left the tenant for the company step. */
+    /** The person left the tenant for the list of accounts. */
     LEFT_TENANT,
     /** The account became Frozen or Deactivated, or its tenant stopped being active. */
     ORG_UNAVAILABLE,
-    /** Another device of the same person changed the password or the login mobile. */
+    /** Another device of the same account changed its password, mobile or email. */
     KICKED_BY_OTHER_DEVICE,
     /** The password was reset: through forgot-password, an invitation, or by an administrator. */
     PASSWORD_RESET,
     /** An administrator changed the email or mobile the person signs in with. */
     LOGIN_IDENTIFIER_CHANGED,
-    /** HR ran Reset User on the person. */
+    /** HR ran Update Login Contacts on the person (named Reset User before 4.0.0). */
     RESET_USER,
-    /** HR unbound the account from its person to re-invite someone. */
+    /** The account was handed back to be joined again: an Unbind & Re-invite, or a re-hire reopening it. */
     UNBOUND
 }

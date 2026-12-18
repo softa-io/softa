@@ -20,9 +20,13 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.constant.RedisConstant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -85,6 +89,19 @@ class CacheServiceImplTest {
                 eq(List.of(ROOT_KEY + ":login:attempts:42")), eq("30"))).thenReturn(2L);
 
         assertEquals(2L, cacheService.increment("login:attempts:42", 30));
+    }
+
+    @Test
+    void replaceIfPresentRunsTheAtomicScript_andSaysWhetherTheKeyWasThere() {
+        when(stringRedisTemplate.execute(ArgumentMatchers.<RedisScript<Long>>any(),
+                eq(List.of(ROOT_KEY + ":session:live")), eq("proven"))).thenReturn(1L);
+        when(stringRedisTemplate.execute(ArgumentMatchers.<RedisScript<Long>>any(),
+                eq(List.of(ROOT_KEY + ":session:gone")), eq("proven"))).thenReturn(0L);
+
+        assertTrue(cacheService.replaceIfPresent("session:live", "proven"));
+        assertFalse(cacheService.replaceIfPresent("session:gone", "proven"));
+        // Never a plain SET: that would bring a removed key back.
+        verify(valueOperations, never()).set(anyString(), anyString(), any(Duration.class));
     }
 
     @Test

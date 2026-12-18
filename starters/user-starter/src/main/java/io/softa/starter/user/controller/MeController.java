@@ -5,17 +5,22 @@ import java.util.Set;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import lombok.RequiredArgsConstructor;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.EmpInfo;
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.orm.meta.WithheldFields;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.orm.service.EntitlementService;
@@ -23,14 +28,23 @@ import io.softa.framework.orm.service.PermissionService;
 import io.softa.framework.web.response.ApiResponse;
 import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.dto.MeCredentialRequests.ChangePasswordBody;
-import io.softa.starter.user.dto.MeCredentialRequests.CheckNewMobileBody;
+import io.softa.starter.user.dto.MeCredentialRequests.ChangeResult;
+import io.softa.starter.user.dto.MeCredentialRequests.ChannelBody;
+import io.softa.starter.user.dto.MeCredentialRequests.CheckNewBody;
 import io.softa.starter.user.dto.MeCredentialRequests.CodeBody;
-import io.softa.starter.user.dto.MeCredentialRequests.ConfirmMobileBody;
+import io.softa.starter.user.dto.MeCredentialRequests.ConfirmBody;
+import io.softa.starter.user.dto.MeCredentialRequests.NewValueCheck;
+import io.softa.starter.user.dto.MeCredentialRequests.OtherTenants;
 import io.softa.starter.user.dto.MeCredentialRequests.TicketBody;
+import io.softa.starter.user.dto.MeCredentialRequests.TicketCodeBody;
 import io.softa.starter.user.dto.MeCredentialRequests.TicketView;
 import io.softa.starter.user.dto.MeCredentialRequests.VerifyCurrentBody;
+import io.softa.starter.user.dto.MyAccountSummary;
+import io.softa.starter.user.dto.MyProfileDTO;
 import io.softa.starter.user.dto.UiContext;
+import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.MyCredentialService;
+import io.softa.starter.user.service.MyCredentialService.Contact;
 import io.softa.starter.user.service.impl.UiContextBuilder;
 import io.softa.starter.user.util.PermissionSnapshotKey;
 
@@ -48,9 +62,14 @@ import io.softa.starter.user.util.PermissionSnapshotKey;
  * <p>Frontend Sidebar / RouteGuard / business pages all consume this single
  * payload via the {@code useUIContext} hook (cached 30s; 401 triggers refetch).
  *
- * <p>Also the signed-in person changing their own password and login mobile ({@link MyCredentialService}). Each
- * acts on the caller only, so the application lists {@code /me/**} under its authenticated-bypass patterns; a
- * change is proved step by step, each step handing back a ticket that only the next step accepts.
+ * <p>Also who the signed-in account is ({@code /me/userInfo}) and the part of it the person may change
+ * ({@code /me/profile}, {@code /me/preferredName}, {@code /me/photo}): the account's own name, photo,
+ * language and timezone, in the tenant they are signed in to.
+ *
+ * <p>Also the holder of the signed-in account changing its password, its mobile and its email
+ * ({@link MyCredentialService}). Each acts on the caller's own account only, so the application lists
+ * {@code /me/**} under its authenticated-bypass patterns; a change is proved step by step, each step handing
+ * back a ticket that only the next step accepts.
  */
 @Tag(name = "Me")
 @RestController
@@ -67,6 +86,43 @@ public class MeController {
      *  deployment without a permission engine, which then hides nothing. */
     private final ObjectProvider<PermissionService> permissionServiceProvider;
     private final MyCredentialService credentialService;
+    private final AccountInfoService accountInfoService;
+
+    @GetMapping("/userInfo")
+    @Operation(summary = "Who the signed-in account is: name, tenant, language, timezone, photo")
+    public ApiResponse<UserInfo> userInfo() {
+        return ApiResponse.success(accountInfoService.withPhotoUrl(accountInfoService.getMyUserInfo()));
+    }
+
+    @GetMapping("/profile")
+    @Operation(summary = "The signed-in account's own profile")
+    public ApiResponse<Map<String, Object>> profile() {
+        return ApiResponse.success(accountInfoService.getMyProfile());
+    }
+
+    @PostMapping("/profile")
+    @Operation(summary = "Save the photo, language, timezone and density of the signed-in account")
+    public ApiResponse<Void> saveProfile(@RequestBody MyProfileDTO body) {
+        accountInfoService.saveMyProfile(body);
+        return ApiResponse.success();
+    }
+
+    @PostMapping("/preferredName")
+    @Operation(summary = "Change what the signed-in account is called")
+    public ApiResponse<String> changePreferredName(@RequestBody PreferredNameRequest body) {
+        return ApiResponse.success(accountInfoService.changeMyPreferredName(body == null ? null : body.preferredName()));
+    }
+
+    /** @param preferredName the account's new Preferred Name; never blank */
+    public record PreferredNameRequest(String preferredName) {
+    }
+
+    @PostMapping("/photo")
+    @Operation(summary = "Replace the signed-in account's photo with an uploaded picture")
+    public ApiResponse<Void> changePhoto(@RequestParam MultipartFile file) {
+        accountInfoService.changeMyPhoto(file);
+        return ApiResponse.success();
+    }
 
     @GetMapping("/uiContext")
     @Operation(summary = "Get the current user's UI context (navigations, permissions, sensitive field sets)")
@@ -137,50 +193,75 @@ public class MeController {
         info.setEntitledModules(modules != null ? modules : Set.of());
     }
 
-    @PostMapping("/password/sendCode")
-    @Operation(summary = "Send a code to the login mobile (changing the password, or proving it is you before changing the mobile)")
-    public ApiResponse<Void> sendCode() {
-        credentialService.sendCurrentMobileCode();
+    @GetMapping("/account")
+    @Operation(summary = "The signed-in account's own sign-in details: mobile, email, user name, tenant, what it may do")
+    public ApiResponse<MyAccountSummary> account() {
+        return ApiResponse.success(credentialService.summary());
+    }
+
+    @PostMapping("/sendCode")
+    @Operation(summary = "Send a code to the account's own mobile or email, to prove it is you")
+    public ApiResponse<Void> sendCode(@RequestBody ChannelBody body) {
+        credentialService.sendCurrentCode(Contact.of(body.channel()));
         return ApiResponse.success();
     }
 
     @PostMapping("/password/verifyCode")
     @Operation(summary = "Check the code; the ticket opens /password/change for ten minutes")
     public ApiResponse<TicketView> verifyPasswordCode(@RequestBody CodeBody body) {
-        return ApiResponse.success(new TicketView(credentialService.verifyCodeForPassword(body.verificationCode())));
+        return ApiResponse.success(new TicketView(
+                credentialService.verifyCodeForPassword(Contact.of(body.channel()), body.verificationCode())));
     }
 
     @PostMapping("/password/change")
-    @Operation(summary = "Set a new password; every other device is signed out")
+    @Operation(summary = "Set a new password for this account; every other device is signed out")
     public ApiResponse<Void> changePassword(@RequestBody ChangePasswordBody body) {
         credentialService.changePassword(body.ticket(), body.newPassword());
         return ApiResponse.success();
     }
 
-    @PostMapping("/mobile/verifyCurrent")
-    @Operation(summary = "Prove it is you with the code sent to the login mobile, or your password")
-    public ApiResponse<TicketView> verifyCurrent(@RequestBody VerifyCurrentBody body) {
-        return ApiResponse.success(new TicketView(
-                credentialService.verifyCurrentForMobile(body.method(), body.verificationCode(), body.password())));
+    // The mobile and the email change the same way, step by step: {contact} is "mobile" or "email".
+
+    @PostMapping("/{contact}/verifyCurrent")
+    @Operation(summary = "Prove it is you before replacing or adding: a code to the current value (adding: to the "
+            + "other contact), or your password")
+    public ApiResponse<TicketView> verifyCurrent(@PathVariable String contact, @RequestBody VerifyCurrentBody body) {
+        return ApiResponse.success(new TicketView(credentialService.verifyCurrent(
+                Contact.of(contact), body.method(), body.verificationCode(), body.password(),
+                StringUtils.isBlank(body.channel()) ? null : Contact.of(body.channel()))));
     }
 
-    @PostMapping("/mobile/checkNew")
-    @Operation(summary = "Name the new login mobile; a code is sent to it")
-    public ApiResponse<TicketView> checkNew(@RequestBody CheckNewMobileBody body) {
-        return ApiResponse.success(new TicketView(credentialService.checkNewMobile(body.ticket(), body.newMobile())));
+    @PostMapping("/{contact}/checkNew")
+    @Operation(summary = "Name the new value; a code is sent to it. Says whether other tenants can follow")
+    public ApiResponse<NewValueCheck> checkNew(@PathVariable String contact, @RequestBody CheckNewBody body) {
+        return ApiResponse.success(credentialService.checkNew(Contact.of(contact), body.ticket(), body.newValue()));
     }
 
-    @PostMapping("/mobile/resendCode")
-    @Operation(summary = "Send the new number another code; the ticket stays the same")
-    public ApiResponse<Void> resendCode(@RequestBody TicketBody body) {
-        credentialService.resendNewMobileCode(body.ticket());
+    @PostMapping("/{contact}/resendCode")
+    @Operation(summary = "Send the new value another code; the ticket stays the same")
+    public ApiResponse<Void> resendCode(@PathVariable String contact, @RequestBody TicketBody body) {
+        credentialService.resendNewCode(Contact.of(contact), body.ticket());
         return ApiResponse.success();
     }
 
-    @PostMapping("/mobile/confirm")
-    @Operation(summary = "Confirm the new login mobile; it holds in every company, every other device is signed out")
-    public ApiResponse<Void> confirm(@RequestBody ConfirmMobileBody body) {
-        credentialService.confirmNewMobile(body.ticket(), body.verificationCode());
+    @PostMapping("/{contact}/sendOldCode")
+    @Operation(summary = "Send a code to the current value, to prove it before the other tenants follow")
+    public ApiResponse<Void> sendOldCode(@PathVariable String contact, @RequestBody TicketBody body) {
+        credentialService.sendOldCode(Contact.of(contact), body.ticket());
         return ApiResponse.success();
+    }
+
+    @PostMapping("/{contact}/verifyOld")
+    @Operation(summary = "Check the code sent to the current value; answers with the other tenants that can follow")
+    public ApiResponse<OtherTenants> verifyOld(@PathVariable String contact, @RequestBody TicketCodeBody body) {
+        return ApiResponse.success(credentialService.verifyOld(
+                Contact.of(contact), body.ticket(), body.verificationCode()));
+    }
+
+    @PostMapping("/{contact}/confirm")
+    @Operation(summary = "Confirm the new value with its code; every other device of the account is signed out")
+    public ApiResponse<ChangeResult> confirm(@PathVariable String contact, @RequestBody ConfirmBody body) {
+        return ApiResponse.success(credentialService.confirm(
+                Contact.of(contact), body.ticket(), body.verificationCode(), body.sync()));
     }
 }

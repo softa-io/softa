@@ -98,8 +98,7 @@ public class ContextBuilder implements SmartInitializingSingleton {
         UserNotFoundException e = new UserNotFoundException(message);
         e.withErrorCode(SessionErrorCodes.ORG_UNAVAILABLE);
         ReentryTokenIssuer issuer = reentryTokenIssuer == null ? null : reentryTokenIssuer.getIfAvailable();
-        String token = issuer == null || session.profileId() == null ? null
-                : issuer.issueReentryToken(session.profileId());
+        String token = issuer == null ? null : issuer.issueReentryToken(session);
         if (token != null) {
             e.withErrorDetail("authToken", token);
         }
@@ -152,20 +151,12 @@ public class ContextBuilder implements SmartInitializingSingleton {
             throw sessionExpired("This session belongs to another kind of client.");
         }
         UserInfo userInfo = this.getUserInfo(session.accountId());
-        // The account now belongs to someone else: closed, reopened and joined by another person. A
-        // session opened for the person before stays theirs and never becomes the new one's. Read
-        // from the cached UserInfo, which every write to the account evicts, so no query is added.
-        if (userInfo.getProfileId() != null && session.profileId() != null
-                && !userInfo.getProfileId().equals(session.profileId())) {
-            this.revokeWithRequest(request, sessionId, SessionRevokeReason.UNBOUND);
-            throw sessionExpired("The account now belongs to another person; session terminated.");
-        }
         // Account lifecycle gate: a session outlives credential entry, so re-check that
         // the account is still active on every request (symmetric to the tenant gate in
-        // setMultiTenancyEnv). A Frozen / Deactivated account loses THIS session only — the
-        // person's sessions in other tenants are untouched — and the client is told the
-        // organisation is unavailable rather than that it must log in again, so it can offer
-        // the person's other companies. A password lock is not inactivity: the session stays.
+        // setMultiTenancyEnv). A Frozen / Deactivated account loses its own sessions only — another
+        // tenant's account is another account — and the client is told the organisation is
+        // unavailable rather than that it must log in again, so it can offer the other accounts the
+        // same mobile or email opens. A password lock is not inactivity: the session stays.
         // active == null is a legacy entry cached before this field existed — left alone.
         if (Boolean.FALSE.equals(userInfo.getActive())) {
             throw this.orgUnavailable(request, sessionId, session, "Account is not active; session terminated.");
@@ -329,7 +320,7 @@ public class ContextBuilder implements SmartInitializingSingleton {
         // a missing provider in multi-tenancy mode also rejects rather than letting the user in).
         if (tenantInfoService == null || !tenantInfoService.isTenantActive(tenantId)) {
             throw this.orgUnavailable(request, sessionId, session,
-                    "Tenant " + tenantId + " is not active or cannot be verified; session terminated.");
+                    "This organization is not active or cannot be verified; session terminated.");
         }
         context.setTenantId(tenantId);
     }

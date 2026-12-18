@@ -141,6 +141,7 @@ public class EndpointIndex implements StartupSnapshot {
                     "POST /import/dynamicImport", "POST /import/importByTemplate",
                     "POST /import/validateImport",
                     "POST /ImportTemplate/listByModel", "GET /ImportTemplate/getTemplateFile",
+                    "POST /ImportTemplate/getImportSettings",
                     "POST /ImportHistory/myImportHistory")),
             // getCopyableFields backs the copy dialog, so it rides on the copy perm.
             Map.entry("copy",   List.of("POST copy",
@@ -210,10 +211,11 @@ public class EndpointIndex implements StartupSnapshot {
      *                     {@link #modelActionPermissions}.
      * @param customWrites {@code <Model>} → the permission ids listing a custom write endpoint on that model.
      *                     See {@link #customWritePermissions}.
+     * @param pageModels   the models some permission's navigation names. See {@link #hasPage}.
      */
     private record Index(Map<String, Set<String>> exact, List<PatternEntry> patterns,
                          Map<String, Set<String>> actions, Map<String, Set<String>> modelActions,
-                         Map<String, Set<String>> customWrites) {
+                         Map<String, Set<String>> customWrites, Set<String> pageModels) {
     }
 
     private volatile Index index;
@@ -230,9 +232,11 @@ public class EndpointIndex implements StartupSnapshot {
         Map<String, Set<String>> actions = new HashMap<>();
         Map<String, Set<String>> modelActions = new HashMap<>();
         Map<String, Set<String>> customWrites = new HashMap<>();
+        Set<String> pageModels = new HashSet<>();
 
         for (PermissionEndpointDef def : endpointSource.getPermissionEndpoints()) {
             if (def.model() != null && !def.model().isEmpty() && def.permissionId() != null) {
+                pageModels.add(def.model());
                 actions.computeIfAbsent(def.model() + " " + lastSegment(def.permissionId()), k -> new HashSet<>())
                         .add(def.permissionId());
             }
@@ -252,7 +256,7 @@ public class EndpointIndex implements StartupSnapshot {
         // Freeze each inner Set, then publish the whole index at once: a reader sees the previous index or this
         // one, never half of each.
         this.index = new Index(freeze(exact), List.copyOf(patterns), freeze(actions), freeze(modelActions),
-                freeze(customWrites));
+                freeze(customWrites), Set.copyOf(pageModels));
         log.info("EndpointIndex built: {} exact + {} pattern entries",
                 exact.size(), patterns.size());
     }
@@ -309,6 +313,17 @@ public class EndpointIndex implements StartupSnapshot {
      */
     public Set<String> actionPermissions(String model, String action) {
         return built().actions().getOrDefault(model + " " + action, Set.of());
+    }
+
+    /**
+     * Whether {@code model} has a page of its own: some permission's navigation names it, so the page's
+     * permissions say what may be done on it, and a standard action none of them declares was left out.
+     *
+     * @param model the model, as a navigation names it
+     * @return true when at least one permission's navigation names the model
+     */
+    public boolean hasPage(String model) {
+        return model != null && built().pageModels().contains(model);
     }
 
     /**

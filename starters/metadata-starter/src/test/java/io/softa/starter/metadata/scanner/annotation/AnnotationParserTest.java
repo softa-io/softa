@@ -90,6 +90,7 @@ class AnnotationParserTest {
         assertEquals(false, m.getMultiTenant());
         assertEquals(Boolean.TRUE, m.getCopyable(), "copyable defaults to true");
         assertEquals(Boolean.TRUE, m.getEnableAuditLog(), "enableAuditLog defaults to true");
+        assertEquals(Boolean.TRUE, m.getEnableImportExport(), "enableImportExport defaults to true");
     }
 
     @Test
@@ -104,6 +105,20 @@ class AnnotationParserTest {
         }
         SysModel m = parser.parse(List.of(HeadcountSnapshot.class), List.of()).models().get(0);
         assertEquals(Boolean.FALSE, m.getEnableAuditLog());
+    }
+
+    @Test
+    void modelEnableImportExport_falseIsParsed() {
+        @Model(enableImportExport = false)
+        @SuppressWarnings("unused")
+        class PasswordHash extends AuditableModel {
+            @Override
+            public Serializable getId() {
+                return null;
+            }
+        }
+        SysModel m = parser.parse(List.of(PasswordHash.class), List.of()).models().get(0);
+        assertEquals(Boolean.FALSE, m.getEnableImportExport());
     }
 
     @Test

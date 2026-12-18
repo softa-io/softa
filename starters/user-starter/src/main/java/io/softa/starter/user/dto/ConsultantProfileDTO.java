@@ -16,61 +16,34 @@ import lombok.Data;
  * changed in the authorization table. The table arrives as changes rather than as a replacement
  * set — see {@code ConsultantService.applyAuthorizations} for why.
  *
- * <p><b>Why this is not an entity.</b> One save spans FOUR tables, and no entity is the shape of
- * it: the username belongs to {@link io.softa.starter.user.entity.UserProfile}, the email and
- * mobile to {@link io.softa.starter.user.entity.UserIdentity}, the Enabled switch to
- * {@link io.softa.starter.user.entity.ConsultantProfile}, and the grant rows to
- * {@link io.softa.starter.user.entity.ConsultantAuthorization}. Taking
- * {@code ConsultantProfile} as the parameter would carry exactly one of the five fields the
- * screen edits.
- *
- * <p>Nor can the generic model surface bridge it. A cascade write reaches a satellite whose FK
- * points AT the row being saved; {@code UserIdentity}'s FK points at the PROFILE, so there is no
- * forward path from the consultant record to the identifiers — which is deliberate, since those
- * identifiers are kept off the browsable person record on purpose.
- *
- * <p>And splitting it into four calls is not available either: the four writes have to land or fail
- * together. A grant saved without its minted membership, or a person created without the consultant
- * record, is a half-authorized consultant that the form cannot show and an operator cannot repair —
- * which is why {@code ConsultantService.save} is {@code @Transactional} over the whole payload.
+ * <p>One payload and one transaction, because the consultant's details and the grants have to land
+ * or fail together: each grant makes an account carrying the mobile and the email in this same
+ * payload, and a consultant saved without them is one nobody can sign in as.
  */
 @Data
 public class ConsultantProfileDTO {
 
-    /**
-     * The person, when this edits an existing one.
-     *
-     * <p>Also how a consultant is made out of somebody who ALREADY exists — an employee of some
-     * client company being brought onto the implementation team. Login identifiers are globally
-     * unique, so that person cannot be given a second profile with the same address; they are the
-     * same person wearing another hat, which is exactly what the model represents. Null creates a
-     * new person.
-     */
-    private Long profileId;
+    /** The consultant profile being edited; null creates one. */
+    private Long id;
 
     /**
-     * The person's full name, and its column's width. Checked here so an over-long name is refused by its
-     * own name — the column's check answered with the model and column it lands in.
+     * The consultant's name, and its column's width. Checked here so an over-long name is refused by
+     * its own name — the column's check answered with the model and column it lands in.
      */
-    @NotBlank(message = "Username is required")
-    @Size(max = 64, message = "Username must be 64 characters or fewer")
-    private String username;
+    @NotBlank(message = "Name is required")
+    @Size(max = 128, message = "Name must be 128 characters or fewer")
+    private String fullName;
 
     /**
-     * Required, like {@link #mobile}: they are the consultant's two login identifiers, and the
-     * profile is defined with both.
+     * Required, like {@link #mobile}: the two things the consultant signs in with — a code to either
+     * opens their accounts.
      *
      * <p>Blank answers with the format message rather than a separate "required" one — an empty
      * address is not a valid address, and it is the sentence the form already shows for it.
-     *
-     * <p>This was once either-or, because the edit form showed the email read-only and a person who
-     * had joined by mobile alone could not be saved at all. Both fields are editable there now, so
-     * the operator can supply the missing one, and the relaxation only let a payload create a
-     * consultant the form itself would have refused.
      */
     @NotBlank(message = "Please enter a valid email address")
     @Email(message = "Please enter a valid email address")
-    @Size(max = 64, message = "Email must be 64 characters or fewer")
+    @Size(max = 256, message = "Email must be 256 characters or fewer")
     private String email;
 
     @NotBlank(message = "Mobile is required")
@@ -107,9 +80,9 @@ public class ConsultantProfileDTO {
         /**
          * Grants whose end date the operator moved, each naming the row by id.
          *
-         * <p>Only the date: a grant's company is not editable. Moving access from one company to
-         * another is revoking one grant and adding another, which is what it is — the membership
-         * minted under the old company has to be closed either way.
+         * <p>Only the date: a grant's tenant is not editable. Moving access from one tenant to
+         * another is revoking one grant and adding another, which is what it is — the account in
+         * the old tenant has to be closed either way.
          */
         @Valid
         private List<AuthorizationRow> update;
@@ -125,7 +98,7 @@ public class ConsultantProfileDTO {
         /** The grant being re-dated; null on a row being added. */
         private Long id;
 
-        @NotNull(message = "Every authorization needs a company")
+        @NotNull(message = "Every authorization needs a tenant")
         private Long tenantId;
 
         /**

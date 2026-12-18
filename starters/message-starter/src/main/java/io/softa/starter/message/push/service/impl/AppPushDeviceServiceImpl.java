@@ -87,7 +87,6 @@ public class AppPushDeviceServiceImpl extends EntityServiceImpl<AppPushDevice, L
         details.setLocale(StringUtils.abbreviate(StringUtils.trimToNull(locale), 32));
         details.setTenantId(session.tenantId());
         details.setAccountId(session.accountId());
-        details.setProfileId(session.profileId());
         details.setSessionKey(sessionKey(sessionId));
         details.setLastSeenAt(LocalDateTime.now());
         acrossTenants(() -> {
@@ -145,7 +144,6 @@ public class AppPushDeviceServiceImpl extends EntityServiceImpl<AppPushDevice, L
         to.setLocale(from.getLocale());
         to.setTenantId(from.getTenantId());
         to.setAccountId(from.getAccountId());
-        to.setProfileId(from.getProfileId());
         to.setSessionKey(from.getSessionKey());
         to.setLastSeenAt(from.getLastSeenAt());
     }
@@ -191,27 +189,20 @@ public class AppPushDeviceServiceImpl extends EntityServiceImpl<AppPushDevice, L
     @Override
     public void unregisterMine(String deviceToken) {
         SessionRecord session = this.currentSession(currentSessionId());
-        this.unregisterDevice(deviceToken, session == null ? null : session.profileId());
+        this.unregisterDevice(deviceToken, session == null ? null : session.accountId());
     }
 
     // ── the account flows' side ────────────────
 
     @Override
-    public void unregisterDevice(String deviceToken, Long profileId) {
+    public void unregisterDevice(String deviceToken, Long accountId) {
         String token = StringUtils.trimToNull(deviceToken);
-        if (token == null || profileId == null) {
+        if (token == null || accountId == null) {
             return;
         }
-        // Only the person's own: naming a token is not proof of holding it.
-        this.drop(new Filters().eq(AppPushDevice::getDeviceToken, token).eq(AppPushDevice::getProfileId, profileId),
-                "token ..." + StringUtils.right(token, 6) + " of person " + profileId);
-    }
-
-    @Override
-    public void unregisterPerson(Long profileId) {
-        if (profileId != null) {
-            this.drop(new Filters().eq(AppPushDevice::getProfileId, profileId), "person " + profileId);
-        }
+        // Only the account's own: naming a token is not proof of holding it.
+        this.drop(new Filters().eq(AppPushDevice::getDeviceToken, token).eq(AppPushDevice::getAccountId, accountId),
+                "token ..." + StringUtils.right(token, 6) + " of account " + accountId);
     }
 
     @Override

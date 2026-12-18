@@ -83,7 +83,7 @@ in to work on — but the MENUS they get are whatever the tenant bought, no more
 Merging the two predicates would silently sell a tenant's entire menu to whoever
 authorized a consultant into it.
 
-`CONSULTANT` is **derived from the acting membership, never stored as a `Role`
+`CONSULTANT` is **derived from the acting account, never stored as a `Role`
 row**. A stored role would appear in the tenant's own role management, which this
 one is explicitly not supposed to be visible in; and the entitlement cleanup
 hard-deletes role grants on a plan downgrade without restoring them, so one
@@ -108,7 +108,7 @@ calls it directly); the rest live in `io.softa.starter.permission.spi`.
 | `PermissionEndpointSource` | `permission-starter.spi` | endpoint → permission rows | `DbPermissionEndpointSource` |
 | `SensitiveFieldSetSource` | `permission-starter.spi` | sensitive-field-set defs | `DbSensitiveFieldSetSource` |
 | `EntitlementService` | `softa-orm` | tenantId → the modules its plan entitles | tenant-starter; **optional** — absent = everything entitled |
-| `ConsultantAccessChecker` | `softa-orm` | accountId → may this membership still act, right now | user-starter; **optional** — absent = the question is never asked |
+| `ConsultantAccessChecker` | `softa-orm` | accountId → may this account still act, right now | user-starter; **optional** — absent = the question is never asked |
 
 Every SPI ships a **`@ConditionalOnMissingBean` default in this module**, so
 permission-starter is self-sufficient: `DefaultPermissionSnapshotProvider` builds
@@ -477,7 +477,9 @@ hold that action (`holders`), each role bounded by its own company grant and its
   shows (`POST /export/countExportable` gives the number);
 - a create is refused when the new row falls outside every creating role's scope
   (`The record is outside your data scope.`);
-- `@RequirePermission(accessType = …)` checks a custom endpoint's id / filters against that action.
+- `@RequirePermission` checks a custom endpoint's id / filters against the roles holding the permission
+  that admitted the request — see *Custom endpoints and custom permissions* below — or, without one,
+  against `accessType`.
 
 A role holds an action on a model when one of its permissions reaches any standard endpoint of that
 action on that model (`EndpointIndex.modelActionPermissions`): the endpoints a permission derives, its
@@ -533,6 +535,11 @@ exactly what its menus reach; passing it on its role would let it export or impo
 whose page is the platform's or outside its plan. A model with no such permission registered
 stays granted, bounded by row scope — except to a caller who reads past row scope (a tenant
 administrator, a consultant) when the model is not multiTenant: one table holds every tenant's rows.
+An import is refused, too, when the model has a page of its own — some permission's navigation names
+it (`EndpointIndex.hasPage`) — and that page registers no import: the page left it out, as the User
+Accounts page does. Row scope bounds no created row, and an import writes through `ModelService`,
+past the rules the model's own controller holds. A model no page names — a child record imported
+only through a template — stays importable.
 
 **Sensitive fields, per row.** A sensitive field is visible on a row only when a role that reaches the
 row also holds the field's set; editable only when one role holds the write action, the set and the
@@ -587,6 +594,43 @@ field at a time: a list cell, a form field outside any section that declares its
 field by field, as the mask and the write check are, so a set counted editable because one of its fields
 is can still list its other fields as read-only.
 
+**Custom endpoints and custom permissions.** A custom endpoint stands for an action of its own — cancel a
+termination, sign a payslip — that no standard endpoint does, so the roles holding a standard action
+cannot say who may perform it. Judged by `READ`, every role that may view the model lent its rows: a
+role that may cancel terminations in one department, held beside a directory role that views everyone,
+cancelled anyone's. The roles that can answer are the ones holding the permission the endpoint gate let
+the request in on, which `AdmittedRequest` keeps for the rest of the request. With
+`permission.custom-endpoint-scope: enforce`, `@RequirePermission` checks ids
+(`checkIdsAccessHeldBy`) and rewrites filters (`appendScopeAccessFiltersHeldBy`) against those roles'
+rows — inferred, never declared on the annotation, so it cannot drift from the permission seed:
+
+- an endpoint registered under several permissions is reached through the holders of any of them, as the
+  gate lets in a holder of any;
+- an endpoint every signed-in user may call is admitted on no permission and keeps `accessType`;
+- a permission none of the caller's roles holds is refused, never answered with every role's rows — the
+  gate already required one, so an empty set of holders is a misconfiguration, not "nobody said";
+- a snapshot without per-role grants is one combined role, as everywhere else;
+- an exemption from the department grant does not count: it lets a role view past the grant, and a custom
+  permission is never just viewing, whatever `accessType` the endpoint declares.
+
+`report` (the default) keeps judging by `accessType` and logs every call the admitting roles would
+refuse (`Custom endpoint scope (report): would refuse …`), and every filtered query whose range they would
+change (`… would change the rows of …`, whether or not today's rows differ). A call already running with
+permission checks skipped is not logged, as `enforce` lets it through; a refused batch is logged by its size
+and first ten ids. `off` drops the log. Switching every annotated
+endpoint at once changes who may call them, so an app runs `report` until those warnings are accounted
+for, then `enforce`.
+
+A permission that guards fields or a step rather than an endpoint — who may fill in a form's HR section,
+who may reassign a leaver's reports outside an approval — asks the same question in code:
+`PermissionService.holdsOn(model, ids, permissionIds)`. It is asked of the person, as the field mask is, so it
+answers the same inside work running with permission checks skipped — an approval's writes, a step taken on the
+caller's behalf — and passes only a call with nobody behind it. For buttons, `getRecordAccess` takes the custom
+permissions to answer for (`{ids, permissions}`) and returns, per record, those the caller may use on it
+(`permissions`) — so a page offers the action only on the records it will work on. It is judged by the scope
+`holdsOn` uses, permissions held by the same roles share one query, and one call asks about at most 50. Both
+stay within the department grant, as the endpoint check does.
+
 **Approvals.** An approver rarely holds update on what they approve, so per-action scope would refuse
 the approval's own writes. Approval endpoints check once, at the entry, that the approver can see the
 request (`@RequirePermission`), and run the approval's writes past their row scope; the flow engine does
@@ -612,6 +656,7 @@ permission:
     - /Plan/**                    # billing / provisioning / cross-tenant Ops
   platform-nav-prefixes: navigation.system.,navigation.studio.
   shared-nav-prefixes: navigation.crm.          # an example: pages both sides work in, on multiTenant models
+  custom-endpoint-scope: report   # off | report | enforce — whose rows a @RequirePermission endpoint checks (Grant pairs)
 ```
 
 The two prefix lists are **separate, and answer different questions**:

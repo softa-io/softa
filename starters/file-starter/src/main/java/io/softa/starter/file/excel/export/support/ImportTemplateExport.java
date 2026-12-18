@@ -35,9 +35,11 @@ import io.softa.starter.file.entity.ExportHistory;
 import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.enums.ImportRule;
 import io.softa.starter.file.excel.export.ExcelSheetData;
+import io.softa.starter.file.excel.imports.ImportRowProcessors;
 import io.softa.starter.file.excel.imports.ImportTemplateWorkbook;
 import io.softa.starter.file.service.ImportService;
 import io.softa.starter.file.service.ImportTemplateService;
+import io.softa.starter.file.support.ImportExportSwitch;
 import io.softa.starter.file.support.ImportTemplateCountryScope;
 import io.softa.starter.file.support.ImportTemplateDisplayOrder;
 import io.softa.starter.file.vo.ExportableImportTemplate;
@@ -98,14 +100,20 @@ public class ImportTemplateExport {
     @Autowired
     private ExcelUploadService excelUploadService;
 
+    /** Empty until wired, so an export built by hand runs as one with no processors. */
+    @Autowired
+    private ImportRowProcessors importRowProcessors = new ImportRowProcessors(List.of());
+
     /**
      * The import templates of {@code modelName} a file for re-import can be exported with by the caller,
      * in display order. Only the model's own: a child model's template would need the rows of the page's
-     * model turned into its own. Empty when the caller cannot both export and import the model.
+     * model turned into its own. Empty when the caller cannot both export and import the model, or the
+     * model turned the file module off.
      */
     public List<ExportableImportTemplate> listFor(String modelName) {
         Assert.notBlank(modelName, "The model to export must be specified.");
         if (!ModelManager.existModel(modelName)
+                || ImportExportSwitch.isOff(modelName)
                 || !permissionService.hasModelImportGrant(modelName)
                 || !permissionService.hasModelExportGrant(modelName)) {
             return List.of();
@@ -119,7 +127,11 @@ public class ImportTemplateExport {
         Map<String, Set<String>> hidden = permissionService.getHiddenSensitiveFields();
         List<ExportableImportTemplate> exportable = new ArrayList<>();
         for (ImportTemplate template : templates) {
-            Sheet sheet = Sheet.of(template, importService.getImportTemplateDTO(template, null), hidden);
+            importRowProcessors.applySettings(template);
+            ImportTemplateDTO shape = importService.getImportTemplateDTO(template, null);
+            // As export will judge it: a column the import requires and the caller cannot see refuses the template.
+            importRowProcessors.markRequiredColumns(shape);
+            Sheet sheet = Sheet.of(template, shape, hidden);
             if (sheet.refusal() == null) {
                 exportable.add(sheet.describe(template));
             } else {
@@ -141,6 +153,7 @@ public class ImportTemplateExport {
     public ExportResult export(String modelName, Long importTemplateId, FlexQuery flexQuery) {
         Assert.notBlank(modelName, "The model to export must be specified.");
         Assert.notNull(importTemplateId, "The import template must be specified.");
+        ImportExportSwitch.assertExportable(modelName);
         if (!permissionService.hasModelImportGrant(modelName)) {
             throw new PermissionException(
                     "You are not permitted to import {0}, which a file for re-import is exported for.", modelName);
@@ -153,8 +166,12 @@ public class ImportTemplateExport {
             throw new IllegalArgumentException("Import template {0} is a template of {1}, not of {2}.",
                     template.getName(), template.getModelName(), modelName);
         }
-        Sheet sheet = Sheet.of(template, importService.getImportTemplateDTO(template, null),
-                permissionService.getHiddenSensitiveFields());
+        // The rule and key its import will run under, which say whether a row can be matched back.
+        importRowProcessors.applySettings(template);
+        ImportTemplateDTO shape = importService.getImportTemplateDTO(template, null);
+        // Required in the sheet as the import will require it.
+        importRowProcessors.markRequiredColumns(shape);
+        Sheet sheet = Sheet.of(template, shape, permissionService.getHiddenSensitiveFields());
         if (sheet.refusal() != null) {
             throw new BusinessException(sheet.refusal().pattern(), sheet.refusal().args());
         }

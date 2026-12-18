@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.softa.framework.base.config.SystemConfig;
-import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.utils.LambdaUtils;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.ModelService;
@@ -29,7 +28,7 @@ import io.softa.starter.user.enums.UserRoleSource;
 import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
-import io.softa.starter.user.service.UserIdentityService;
+import io.softa.starter.user.service.UserCredentialService;
 import io.softa.starter.user.service.UserRoleRelService;
 
 import static io.softa.framework.base.constant.BaseConstant.PLATFORM_TENANT_ID;
@@ -56,11 +55,13 @@ import static io.softa.framework.base.context.ContextUtils.inTenantContext;
  * above all its password, or this configuration would quietly reset the super-administrator's password on
  * every restart; and a revoked role is not re-granted, because revoking it was someone's decision.
  *
- * <p>An address that already signs a person in is refused too. Credentials belong to the person, not to the
- * account: creating the account would link it to that person, and setting the configured password would
- * replace theirs in every tenant they belong to.
+ * <p>The account's user name is the configured address, and the password is its own: the same address on an
+ * account of some other tenant is another account, with whatever password that one has. This is the one
+ * platform account that signs in with a password — tenant code, address, password — because it is how a
+ * deployment with no mail and no SMS configured yet gets configured. Every other platform account signs in
+ * with a verification code.
  *
- * <p>Either refusal on a platform with no super-administrator stops the boot, naming the way out. Carrying on
+ * <p>That refusal on a platform with no super-administrator stops the boot, naming the way out. Carrying on
  * would leave nobody able to administer the platform, which is what switching this on was meant to prevent.
  */
 @Slf4j
@@ -72,7 +73,7 @@ public class PlatformAdminBootstrap {
 
     private final PlatformAdminProperties properties;
     private final UserAccountService accountService;
-    private final UserIdentityService identityService;
+    private final UserCredentialService credentialService;
     private final RoleService roleService;
     private final UserRoleRelService userRoleRelService;
     private final ModelService<Long> modelService;
@@ -84,14 +85,14 @@ public class PlatformAdminBootstrap {
 
     public PlatformAdminBootstrap(PlatformAdminProperties properties,
                                   UserAccountService accountService,
-                                  UserIdentityService identityService,
+                                  UserCredentialService credentialService,
                                   RoleService roleService,
                                   UserRoleRelService userRoleRelService,
                                   ModelService<Long> modelService,
                                   TransactionTemplate transactionTemplate) {
         this.properties = properties;
         this.accountService = accountService;
-        this.identityService = identityService;
+        this.credentialService = credentialService;
         this.roleService = roleService;
         this.userRoleRelService = userRoleRelService;
         this.modelService = modelService;
@@ -161,18 +162,16 @@ public class PlatformAdminBootstrap {
                     + " already has an account in the platform tenant. The bootstrap never changes an existing "
                     + "account: grant it SUPER_ADMIN directly, or configure an address with no account.");
         }
-        if (identityService.findByLoginIdentifier(email).isPresent()) {
-            throw new IllegalStateException("The platform has no super-administrator, and " + email
-                    + " already signs a person in: the account would be linked to them and the configured "
-                    + "password would replace theirs everywhere. Configure an address no one uses yet.");
-        }
         Long roleId = superAdmin.map(Role::getId).orElseGet(this::createSuperAdminRole);
 
-        UserInfo user = accountService.registerInvitedUser(email, null, null);
-        UserAccount account = accountService.getById(user.getUserId()).orElseThrow(() ->
-                new IllegalStateException("Account " + user.getUserId() + " is missing right after its creation."));
+        // The one platform account with a user name and a password: the address doubles as the user
+        // name, so it can be signed in to — tenant code, this address, the password — when mail and
+        // SMS are what is not working yet. Every other platform account signs in with a code.
+        Long accountId = accountService.registerInvitedUser(email, email, null, null).getId();
+        UserAccount account = accountService.getById(accountId).orElseThrow(() ->
+                new IllegalStateException("Account " + accountId + " is missing right after its creation."));
         // Goes through the password policy; a weak configured password fails here and rolls everything back.
-        identityService.setPassword(account, password);
+        credentialService.setPassword(account, password);
         // Active from the start. An invited account is activated by accepting a mailed link, and a fresh
         // deployment may not have mail configured yet — this account is how it gets configured.
         account.setStatus(AccountStatus.ACTIVE);
