@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import lombok.extern.slf4j.Slf4j;
 
+import io.softa.framework.base.context.ContextUtils;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
@@ -18,6 +19,7 @@ import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.UserRoleRel;
 import io.softa.starter.user.event.UserRoleRelChangedEvent;
+import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserRoleRelService;
 
@@ -188,11 +190,19 @@ public class UserRoleRelServiceImpl extends EntityServiceImpl<UserRoleRel, Long>
 
         for (Role role : systemRoles) {
             if (!RoleConstant.requiresAtLeastOneHolder(role)) continue;
-            long toRemove = rels.stream()
+            // Counted among the accounts that can act: a closed account keeps its roles until it is
+            // reinstated or re-hired, but administers nothing. Taking a role off one never strands it.
+            List<Long> ofRole = rels.stream()
                     .filter(r -> role.getId().equals(r.getRoleId()))
-                    .count();
-            long currentHolders = count(new Filters().eq(UserRoleRel::getRoleId, role.getId()));
-            if (currentHolders - toRemove <= 0) {
+                    .map(UserRoleRel::getId)
+                    .toList();
+            // Counted as the system: how many hold the role does not depend on which accounts the caller
+            // may read, and a condition on the account's status is narrowed to those.
+            long toRemove = ContextUtils.withoutPermissionChecks(
+                    () -> count(RoleHolders.inForce(new Filters().in(UserRoleRel::getId, ofRole))));
+            long currentHolders = ContextUtils.withoutPermissionChecks(
+                    () -> count(RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, role.getId()))));
+            if (toRemove > 0 && currentHolders - toRemove <= 0) {
                 throw new BusinessException(
                         "Cannot revoke the last holder of system role '" + role.getName()
                                 + "' (code=" + role.getCode() + ")");

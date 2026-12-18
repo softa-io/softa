@@ -31,8 +31,8 @@ import io.softa.starter.user.enums.AccountStatus;
  *   <li>granting the tenant administrator role to an account no code can reach;</li>
  *   <li>taking the last such contact from an account that holds the role.</li>
  * </ul>
- * Closing an account is not the second: off-boarding moves both aside on purpose, and takes the
- * roles with them. Nor is an account that already had no such contact made worse by being edited:
+ * Closing an account is not the second: off-boarding moves both aside on purpose, and nobody signs
+ * in to it. Nor is an account that already had no such contact made worse by being edited:
  * one granted the role before this rule keeps it, and is put right by adding an email.
  */
 @Component

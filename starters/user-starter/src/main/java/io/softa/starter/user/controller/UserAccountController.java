@@ -193,6 +193,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
         dropConsultantId(row);
+        dropClosedState(row);
         refuseStatus(row);
         boolean ok = onRosterAccounts(List.of(idOf(row)), () -> service.updateKeepingJoinedContacts(
                 List.of(row), () -> modelService.updateOne(MODEL, row)));
@@ -209,6 +210,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         IdUtils.formatMapId(MODEL, row);
         dropDerivedLock(row);
         dropConsultantId(row);
+        dropClosedState(row);
         refuseStatus(row);
         Map<String, Object> result = onRosterAccounts(List.of(idOf(row)),
                 () -> service.updateKeepingJoinedContacts(List.of(row),
@@ -379,6 +381,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         rows.forEach(row -> {
             dropDerivedLock(row);
             dropConsultantId(row);
+            dropClosedState(row);
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
@@ -398,6 +401,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         rows.forEach(row -> {
             dropDerivedLock(row);
             dropConsultantId(row);
+            dropClosedState(row);
             refuseStatus(row);
         });
         List<Long> ids = rows.stream().map(UserAccountController::idOf).toList();
@@ -429,6 +433,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         refuseStatus(values);
         dropDerivedLock(values);
         dropConsultantId(values);
+        dropClosedState(values);
         // Emptiness is judged on what SURVIVES the derived-field drops, not on what arrived. A
         // payload of nothing but `consultant` or `locked` passed the old order and then reached the
         // ORM with an empty SET clause — an error about SQL, or a count implying rows had been
@@ -682,6 +687,21 @@ public class UserAccountController extends EntityController<UserAccountService, 
      */
     private static void dropConsultantId(Map<String, Object> row) {
         row.remove(CONSULTANT_ID_FIELD);
+    }
+
+    /** What an account closed with, kept by off-boarding and given back when the termination is undone. */
+    private static final List<String> CLOSED_STATE_FIELDS = List.of("closedStatus", "closedEmail", "closedMobile");
+
+    /**
+     * Drop what the account closed with from an incoming write: only off-boarding writes it.
+     *
+     * <p>Undoing a termination gives the account back its status, email and mobile from these fields. Written
+     * from a form, they would say what a closed account reopens as — Active for one nobody ever joined, or
+     * with a mobile of the editor's choosing, which a verification code then opens. Dropped, not refused,
+     * as the derived lock is: a form that round-trips the row as it read it must not fail for it.
+     */
+    private static void dropClosedState(Map<String, Object> row) {
+        CLOSED_STATE_FIELDS.forEach(row::remove);
     }
 
     /**

@@ -125,6 +125,14 @@ public class UserAccount extends AuditableModel {
             + "closed; shown in the account list, never a login or a uniqueness check")
     private String closedMobile;
 
+    /**
+     * What {@code status} was when the account closed, written with the close itself: what undoing a
+     * termination returns it to. Null on an open account, and on one closed before this was kept.
+     */
+    @Field(copyable = false, description = "The status the account had when it closed; "
+            + "what undoing a termination returns it to")
+    private AccountStatus closedStatus;
+
     @Field(label = "Photo File ID", fieldType = FieldType.FILE, copyable = false)
     private Long photoId;
 

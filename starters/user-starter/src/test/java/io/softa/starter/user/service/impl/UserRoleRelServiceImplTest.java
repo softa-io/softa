@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -67,9 +68,59 @@ class UserRoleRelServiceImplTest {
         systemRole.setCode("SUPER_ADMIN");
         systemRole.setName("Super Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(systemRole));
-        doReturn(3L).when(svc).count(any(Filters.class));   // 3 total holders; deleting 1 leaves 2
+        doReturn(1L, 3L).when(svc).count(any(Filters.class));   // deleting 1 of 3 holders that can act leaves 2
 
         invokePrivateGuard(svc, List.of(1L));
+    }
+
+    @Test
+    void guard_removingAClosedAccountsSystemRole_passes() throws Exception {
+        // The account left: its grant waits for a termination undone and administers nothing, so taking
+        // it off never strands the role — even when nobody who can act holds it.
+        UserRoleRel rel = new UserRoleRel();
+        rel.setId(1L);
+        rel.setRoleId(500L);
+        doReturn(List.of(rel)).when(svc).searchList(any(Filters.class));
+
+        Role systemRole = new Role();
+        systemRole.setId(500L);
+        systemRole.setCode("TENANT_ADMIN");
+        systemRole.setName("Tenant Admin");
+        when(roleService.searchList(any(Filters.class))).thenReturn(List.of(systemRole));
+        counts(svc, 0L, 1L, 0L, 1L);
+
+        invokePrivateGuard(svc, List.of(1L));   // must not throw
+    }
+
+    /** Counts of the rows being removed and of the role's holders: in force, or closed accounts included. */
+    private static void counts(UserRoleRelServiceImpl svc, long removedInForce, long removed,
+                               long holdersInForce, long holders) {
+        doAnswer(inv -> {
+            String filters = inv.getArgument(0).toString();
+            boolean inForce = filters.contains("userId.status");
+            return filters.contains("roleId")
+                    ? (inForce ? holdersInForce : holders)
+                    : (inForce ? removedInForce : removed);
+        }).when(svc).count(any(Filters.class));
+    }
+
+    @Test
+    void guard_closedHoldersDoNotKeepTheLastOneWhoCanAct_throws() throws Exception {
+        // Two closed accounts still carry the role, but the one being revoked is the last who can act.
+        UserRoleRel rel = new UserRoleRel();
+        rel.setId(1L);
+        rel.setRoleId(500L);
+        doReturn(List.of(rel)).when(svc).searchList(any(Filters.class));
+
+        Role systemRole = new Role();
+        systemRole.setId(500L);
+        systemRole.setCode("TENANT_ADMIN");
+        systemRole.setName("Tenant Admin");
+        when(roleService.searchList(any(Filters.class))).thenReturn(List.of(systemRole));
+        counts(svc, 1L, 1L, 1L, 3L);
+
+        assertThatThrownBy(() -> invokePrivateGuard(svc, List.of(1L)))
+                .hasCauseInstanceOf(BusinessException.class);
     }
 
     @Test
@@ -84,7 +135,7 @@ class UserRoleRelServiceImplTest {
         systemRole.setCode("SUPER_ADMIN");
         systemRole.setName("Super Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(systemRole));
-        doReturn(1L).when(svc).count(any(Filters.class));   // only 1 holder — deleting it strands the role
+        doReturn(1L, 1L).when(svc).count(any(Filters.class));   // only 1 holder — deleting it strands the role
 
         assertThatThrownBy(() -> invokePrivateGuard(svc, List.of(1L)))
                 .hasCauseInstanceOf(BusinessException.class);
@@ -104,7 +155,7 @@ class UserRoleRelServiceImplTest {
         tenantAdmin.setCode("TENANT_ADMIN");
         tenantAdmin.setName("Tenant Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(tenantAdmin));
-        doReturn(1L).when(svc).count(any(Filters.class));
+        doReturn(1L, 1L).when(svc).count(any(Filters.class));
 
         assertThatThrownBy(() -> invokePrivateGuard(svc, List.of(1L)))
                 .hasCauseInstanceOf(BusinessException.class);
@@ -126,7 +177,7 @@ class UserRoleRelServiceImplTest {
         hrAdmin.setCode("HR_ADMIN");
         hrAdmin.setName("HR Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(hrAdmin));
-        doReturn(1L).when(svc).count(any(Filters.class));   // the only holder — and that is allowed
+        doReturn(1L, 1L).when(svc).count(any(Filters.class));   // the only holder — and that is allowed
 
         invokePrivateGuard(svc, List.of(1L));   // must not throw
     }
@@ -151,7 +202,7 @@ class UserRoleRelServiceImplTest {
         tenantAdmin.setCode("TENANT_ADMIN");
         tenantAdmin.setName("Tenant Admin");
         when(roleService.searchList(any(Filters.class))).thenReturn(List.of(hrAdmin, tenantAdmin));
-        doReturn(1L).when(svc).count(any(Filters.class));
+        doReturn(1L, 1L).when(svc).count(any(Filters.class));
 
         // The helper rewraps, and BusinessException's Lombok toString drops the message, so the
         // name has to be read off the cause itself — it is the point of the assertion: the batch
