@@ -63,8 +63,7 @@ class UnbindAndReinviteTest {
     private final UserAccountService accountService = mock(UserAccountService.class);
     private final MessageService messageService = mock(MessageService.class);
     private final UserInvitationServiceImpl invitationService = spy(new UserInvitationServiceImpl(
-            accountService, messageService, null, mock(JoinProofGuard.class),
-            mock(VerificationCodeGuard.class), siteAt("http://localhost:3000")));
+            accountService, messageService, null, mock(JoinProofGuard.class), siteAt("http://localhost:3000")));
     private final io.softa.starter.user.service.UserSecurityLogService invitationSecurityLog =
             InvitationServiceTestSupport.quiet(invitationService);
 
@@ -217,6 +216,19 @@ class UnbindAndReinviteTest {
     }
 
     @Test
+    void aRecordWithAWorkEmailAndNoPersonalMobile_isReinvitedAtTheEmail() {
+        // A personal mobile is not required on a record; the email alone is somewhere to invite to.
+        UserAccount account = given(AccountStatus.ACTIVE);
+        when(accountService.archivePersonalMobile(ACCOUNT)).thenReturn(null);
+
+        invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR);
+
+        assertThat(account.getEmail()).isEqualTo("right@acme.com");
+        assertThat(account.getMobile()).isNull();
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+    }
+
+    @Test
     void roleGrantsAreKept_unlikeOffBoarding() {
         // The position stands; only its holder was wrong. Clearing them here would quietly strip a
         // department's manager of their authority as a side effect of fixing a typo.
@@ -305,11 +317,12 @@ class UnbindAndReinviteTest {
         // from the record now, so the message points at the record.
         given(AccountStatus.ACTIVE);
         when(accountService.archivePersonalMobile(ACCOUNT)).thenReturn(null);
+        when(accountService.archiveWorkContacts(ACCOUNT)).thenReturn(new WorkContacts(null, null));
 
         assertThatThrownBy(() ->
                 invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("before re-inviting");
+                .hasMessageContaining("personal mobile or Work Email");
     }
 
     private io.softa.starter.user.service.UserCredentialService credentials() {

@@ -13,7 +13,7 @@ public record PasswordChangedVariables(
         String employeeName,
         @Schema(title = "Company name", example = "Acme Pte Ltd")
         String companyName,
-        @Schema(title = "Time", description = "When the password was changed, in the company's time zone",
-                example = "2026-11-18 14:30")
+        @Schema(title = "Time", description = "When the password was changed, in the company's time zone, with its offset",
+                example = "2026-11-18 14:30 (GMT+8)")
         String time) {
 }

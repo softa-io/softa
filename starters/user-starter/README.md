@@ -29,8 +29,8 @@ a different scheduler omits it, the consumer stays dormant via `@ConditionalOnCl
 ships in `data-system/SysCron.UserMaintenance.json`, which the app lists under `platform` in its
 `seed-manifest.yml`; an unlisted file never loads, and the job never runs.
 Auto-configured by `io.softa.starter.user.UserAutoConfiguration` (component-scans the
-module — no enabling flag). Sessions require Redis. Login and join codes, invitation and
-password-reset links, account-change notices and subscription reminders are sent through
+module — no enabling flag). Sessions require Redis. Login and join codes, invitation
+links, account-change notices and subscription reminders are sent through
 message-starter's `MessageService`; a send it rejects (an address that does not parse) is logged at
 ERROR and never fails the change that triggered it — except the codes of the self-service password
 and mobile changes, where it refuses that step.
@@ -59,7 +59,7 @@ A session is one account's, so `Context.userId` is an account id.
 |---|---|---|
 | `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
-| `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it or the person asked for a reset), `sentAt`, `expiresAt`, `acceptedAt` |
+| `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
 | `ConsultantAuthorization` | One consultant's dated access to one tenant | `consultantId`, `tenantId`, `accountId`, `endDate` |
 | `UserSecurityPolicy` | Per-account policy | `loginMethods`, `activeDeviceLimit`, `sessionDuration`, `sessionIdleDuration`, `passwordValidDays`, `passwordRetryLimit`, `minLength`, `minLowercase`, `minUppercase`, `minDigits`, `minSpecialChars` |
@@ -121,7 +121,10 @@ app is not invited, or is frozen.
     whoever took that code has just shown they hold it; the other contact is where a change by
     somebody else gets noticed. Proved by the current password or by an administrator's link, it goes
     to both; joining by password, to neither (there is nowhere to send it). The security log row
-    records the channels and how each send went (`PasswordChangeNotices`).
+    records the channels and how each send went (`PasswordChangeNotices`). The time an account
+    notice prints (`noticeTimeOf`: this one, `user.reset-user`, `user.enterprise-email-changed`) is
+    to the minute on the clock of the legal entity on the employee record, with that zone's offset —
+    `2026-11-12 13:00 (GMT+8)` — since its reader may be somewhere else.
   - **Who has none**: an account with no user name cannot be given or set a password, and neither
     can a consultant's or a platform account (*Administrator accounts*).
 - **Mobiles and emails are matched in one spelling.** `LoginIdentifiers` is the rule — an email
@@ -234,10 +237,13 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   it, and so is joining by password: whoever copied the link could set the password and sign in as
   the administrator. A forgotten password is reset with a code or a link to the account's own mobile
   or email, as for anyone.
-- **The role needs somewhere to send a code.** Granting Tenant Admin to an account with no mobile
-  and no email is refused, and so is clearing the last of the two on an account that holds the role
-  (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and `UserAccount`, so the
-  role wizard, a bulk grant, a dynamic role rule, an import and the account form are all covered).
+- **The role needs somewhere a code can reach.** Granting Tenant Admin is refused unless the account
+  has an email, or a mobile number a code can be texted to (`SmsCodeRoute.reaches`: a number in a
+  country with no SMS route counts as none), and so is an edit that leaves an account holding the
+  role with neither (`TenantAdminContactValidator`, a `ModelWriteValidator` on `UserRoleRel` and
+  `UserAccount`, so the role wizard, a bulk grant, a dynamic role rule, an import and the account
+  form are all covered). An account no code reached before the edit is not held to it — the rule
+  refuses making things worse, and an application lists the accounts already in that state itself.
   Closing an account is not that: off-boarding moves both aside and takes the roles with them.
 - **Only an administrator moves an administrator's codes.** Update Login Contacts (`resetWorkContacts`) and
   Unbind & Re-invite on an account holding Tenant Admin are refused unless the caller holds Tenant
@@ -255,8 +261,8 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   The email and the mobile go in one write, so clearing one while filling in the other is not.
 
 Every account of the platform tenant, and a consultant's, signs in with a verification code only
-(`AdministratorAccounts.codeOnly`): no reset link is copied for it, and forgot-password does
-nothing for it. The platform's first super-administrator keeps the password the bootstrap sets, for
+(`AdministratorAccounts.codeOnly`): no reset link is copied for it, and a reset by code does
+not list it. The platform's first super-administrator keeps the password the bootstrap sets, for
 the day mail and SMS are what is broken.
 
 ## REST API
@@ -289,8 +295,8 @@ to choose from, with a single-use sign-in token.
 | `sendSwitchCode` / `verifySwitchCode` | Prove the signed-in account's own mobile or email with a code; the session may then switch for as long as it lasts |
 | `leaveTenant` | Drop this tenant's session and return to the list of accounts, **still authenticated** — what the client calls on a 414 instead of signing the person out |
 | `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for. The proof names the address the code went to (as a digest): if HR corrected the account's mobile or email after the code was passed, `confirmJoin` refuses and the page is reloaded to verify the address on file now — otherwise whoever held the wrong number would join, and their session would count the corrected number as proven. When `joinEntry` answers `setsPassword: true` (with `tenantCode` and `username`), there is no code: `confirmJoin` takes `{token, newPassword}`, sets the password, enters the account and answers `prefill.channel = "password"`. `NO_SIGN_IN` is a link to an account with nothing to sign in with (see *Joining*) |
-| `inviteInfo` | What a set-password page may show for a token; a set-password link (forgot-password, or an administrator's `AdminPasswordReset`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
-| `forgetPassword` / `resetPassword` | Mail a reset link for the account with this email in the tenant the code names; set the password with a set-password link — that one, or an administrator's. Every session of the account ends; the client then shows password sign-in filled in from `inviteInfo` |
+| `inviteInfo` | What a set-password page may show for a token; a set-password link (an administrator's `AdminPasswordReset`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
+| `resetPassword` | Set the password with a set-password link — an administrator's (`resetPasswordLink`). There is no endpoint that mails one: a forgotten password is reset with a code (`checkResetCode` / `resetPasswordByCode`). `forgetPassword` is gone; a `PasswordReset` link it mailed before works until it expires. Every session of the account ends; the client then shows password sign-in filled in from `inviteInfo` |
 | `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts — one per organization (`tenantCode`, `tenantName`, `username`, `status`, `selectable`), the ones it can reset first, most recently entered first: joined, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. A frozen account is listed with `selectable: false`, so its holder learns where it went, and cannot be reset ("This account is frozen. Please contact your organization administrator."). The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID. A right code stays good for fifteen minutes from the check, however little it had left from its sending: the person has the new password to think of yet |
 
 `GET /me/account` carries `canSwitchTenant`, which tells the client whether to show the switcher:
@@ -312,8 +318,8 @@ to lists, plus:
 | `invite` / `revokeInvitation` | Send or withdraw an invitation; `invite` is refused with "Failed to send. Please try again." — the account staying where it was — when none of the account's channels has a mail server or SMS provider to go out through |
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
-| `resetWorkContacts` | Update Login Contacts: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
-| `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do. Answers whether the invitation could be sent: `false` when the record has no email and its mobile is in a country no text reaches — the account is unbound all the same, and `invitationLink` gives the link to pass on |
+| `resetWorkContacts` | Update Login Contacts: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address — `MOBILE_TAKEN` / `EMAIL_TAKEN`, with a message that names the holder ("This email is already linked to Grace Hopper (E0077)."), since the administrator is the one who sorts it out; a consultant's account is not named, and the holder's own change (`/me`) never says whose. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
+| `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again — refused only when the record has neither ("Enter the employee's personal mobile or Work Email on their record before re-inviting."). On a Tenant Admin's account, an administrator's to do. Answers whether the invitation could be sent: `false` when the record has no email and its mobile is in a country no text reaches — the account is unbound all the same, and `invitationLink` gives the link to pass on |
 | `logout`, `getMyAccount`, `changeMyPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
 `GET /me/userInfo` returns the session's `UserInfo`, which sign-in also returns. Besides the
@@ -411,11 +417,15 @@ every other session of the account; the device making the change stays signed in
   in). The account alone changes: the application's own copy of a mobile or an email — the
   personal phone or the work email on an employee record — is not written, and no event is
   published.
-- **Notices.** A change proved with a code from the old value tells nobody: its holder made it. One
-  proved with the password alone is told to the old value once the change commits — a mobile change
-  by SMS to the old number and by mail to the account's email (`user.login-mobile-changed`), an email
-  change by mail to the old address (`user.login-email-changed`) — as platform messages, recorded on
-  the security log row (`LoginMobileChanged` / `LoginEmailChanged`) with how each send went.
+- **Notices.** Whoever took no part in proving the change is told once it commits, as a password
+  change is. The old value is told unless a code from it proved the change — its holder then made
+  it: a mobile change by SMS to the old number, an email change by mail to the old address. The
+  account's other contact is told either way: a mobile change by mail to the account's email
+  (`user.login-mobile-changed`), an email change by SMS to the account's mobile when texts reach it
+  (`user.login-email-changed`, which therefore needs an SMS template beside its mail one). They are
+  platform messages, recorded on the security log row (`LoginMobileChanged` / `LoginEmailChanged`)
+  with how each send went. Only the signed-in account is told at its other contact; the same
+  person's accounts in other tenants that follow the change are not told again.
 
 They act on the caller only and carry no business permission: the application lists `/me/**` under
 `permission.authenticated-bypass-patterns`, as `uiContext` already needs.
@@ -634,8 +644,8 @@ minimum version (an older APP sends no tenant code with a password), and tell ea
 
 What clients change:
 
-- **Signing in.** `loginByPassword` takes `tenantCode` + `username` + `password`; `forgetPassword` and
-  `resetPasswordByCode` take `tenantCode`, `checkResetCode` answers the accounts to pick one from.
+- **Signing in.** `loginByPassword` takes `tenantCode` + `username` + `password`;
+  `resetPasswordByCode` takes `tenantCode`, `checkResetCode` answers the accounts to pick one from.
   `loginByApple` / `loginByOAuth2` answer an `AuthenticationResult` like the other sign-ins, not a bare
   `UserInfo`. `checkResetCode` lists a frozen account too, with `selectable: false`.
 - **`AuthenticationResult`** has no `profileId` and no `mustSetPassword`: no sign-in asks for a
@@ -700,7 +710,10 @@ An account's own mobile and email are the account's. A change its holder makes
 published for the application to copy the value onto its records. The other direction is the
 application's to call, and only until the account is joined: `syncInviteContacts` carries
 what HR wrote on the employee record onto an account nobody has joined yet,
-where the invitation goes. After that a change on the record reaches the account only through Reset
+where the invitation goes. Moving either one — there or on the account form — revokes the
+invitation links still out (`revokeOutstandingLinks`): a link sent to the address that was wrong
+must not go on working. The account stays as it is, Invited included; Resend or Copy Invitation
+Link issues the next one. After that a change on the record reaches the account only through Reset
 User.
 
 Within a tenant `username`, `email` and `mobile` each name one account (unique indexes

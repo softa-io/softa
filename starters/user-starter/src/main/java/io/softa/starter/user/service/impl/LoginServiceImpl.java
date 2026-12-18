@@ -680,11 +680,6 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     @Override
-    public void forgetPassword(String tenantCode, String email) {
-        invitationService.forgotPassword(tenantCode, email);
-    }
-
-    @Override
     @Transactional
     public void resetPassword(String token, String newPassword) {
         invitationService.acceptToken(token, newPassword);

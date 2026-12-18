@@ -17,9 +17,10 @@ import io.softa.framework.orm.enums.IdStrategy;
 import io.softa.framework.orm.enums.WidgetType;
 
 /**
- * A password-set-by-email token record ("邀请明细") — issued when Ops invites a user (first-time
- * password set for an INVITED account) or when a user requests a forgot-password reset. One row per
- * issuance; a resend REVOKEs the prior PENDING row and issues a new one.
+ * A link token record ("邀请明细") — issued when an account is invited or re-invited, and when an
+ * administrator copies a Reset Password link. One row per issuance; a resend REVOKEs the prior
+ * PENDING row and issues a new one. Rows of purpose {@code PasswordReset} are from the mailed reset
+ * link this module once had.
  *
  * <p>Lives in its OWN package ({@code io.softa.starter.user.invitation}) so the metadata scanner can
  * reconcile just this new model via a narrow {@code scanner-scope} — annotation-scanning the shared
@@ -28,8 +29,7 @@ import io.softa.framework.orm.enums.WidgetType;
  *
  * <p><b>Multi-tenant</b>: each row carries a {@code tenant_id}, stamped &amp; filtered by the framework
  * so the authed 明细 view is naturally tenant-scoped. Issuance pins the context to the invited account's
- * tenant ({@code UserInvitationServiceImpl#issue}) — the self-service forgot-password path is public and
- * has no ambient tenant, so the context is set there explicitly. The public accept / inspect token
+ * tenant ({@code UserInvitationServiceImpl#newLink}). The public accept / inspect token
  * endpoints run under {@link io.softa.framework.orm.annotation.CrossTenant} (no tenant context) and match
  * the row by {@link #tokenHash} globally — the token hash is the unique key ({@code uk_user_invitation_token}).
  *

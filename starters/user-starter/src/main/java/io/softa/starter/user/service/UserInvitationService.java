@@ -192,17 +192,9 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     boolean unbindAndReinvite(Long userId, String reason, Long operatedBy);
 
     /**
-     * Self-service forgot-password: mail a PASSWORD_RESET link for the account registered with this
-     * email in the tenant the code names. Only that account's password is reset by the link.
-     *
-     * <p>Silently does nothing when the tenant code or the email is unknown there, when the account
-     * has not joined, or when it is one that does not use a password (no account enumeration).
-     */
-    void forgotPassword(String tenantCode, String email);
-
-    /**
-     * Set a new password with a set-password link: a forgot-password one (its account still registered
-     * with the address it was mailed to) or an administrator's ({@link #resetPasswordLink}). Validates the
+     * Set a new password with a set-password link: an administrator's ({@link #resetPasswordLink}), or
+     * one mailed by the forgot-password endpoint this module no longer has, good until it expires
+     * while its account is still registered with the address it went to. Validates the
      * link (PENDING, unexpired), sets that account's password, signs the account out everywhere, marks
      * the link ACCEPTED and tells the account's contacts. Public entry point — throws a generic
      * {@code BusinessException} on any invalid link.

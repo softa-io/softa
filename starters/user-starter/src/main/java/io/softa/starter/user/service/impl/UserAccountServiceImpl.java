@@ -2,6 +2,7 @@ package io.softa.starter.user.service.impl;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.function.Supplier;
@@ -585,14 +586,19 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                     "No change to the login mobile or email. Update the employee profile first.");
         }
         // Another account of this tenant signs in with it. The same value in another tenant is
-        // another account, and no obstacle.
-        if (mobileChanges && this.contactHolderInTenant(account.getTenantId(), newMobile, userId).isPresent()) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_TAKEN,
-                    "This mobile number is already linked to another account.");
+        // another account, and no obstacle. Whose it is is said: the caller administers this tenant's
+        // accounts and can look the holder up anyway, and without the name has to.
+        if (mobileChanges) {
+            this.contactHolderInTenant(account.getTenantId(), newMobile, userId).ifPresent(holder -> {
+                throw AccountErrorCodes.refusal(AccountErrorCodes.MOBILE_TAKEN,
+                        "This mobile number is already linked to " + this.holderLabel(holder) + ".");
+            });
         }
-        if (emailChanges && this.contactHolderInTenant(account.getTenantId(), newEmail, userId).isPresent()) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN,
-                    "This email is already linked to another account.");
+        if (emailChanges) {
+            this.contactHolderInTenant(account.getTenantId(), newEmail, userId).ifPresent(holder -> {
+                throw AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN,
+                        "This email is already linked to " + this.holderLabel(holder) + ".");
+            });
         }
         if (mobileChanges) {
             this.changeMobile(userId, newMobile);
@@ -645,6 +651,23 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         }
         log.info("Contacts of account {} reset (mobile: {}, email: {}). Reason: {}", userId, mobileChanges,
                 emailChanges, reason);
+    }
+
+    /**
+     * How an administrator is told whose account already has a contact: the name and the Employee ID
+     * ({@code Grace Hopper (E0042)}), whichever of the two there is, else "another account". A
+     * consultant's account is not an employee of the tenant and is not named.
+     */
+    private String holderLabel(UserAccount holder) {
+        if (holder.getConsultantId() != null) {
+            return "another account";
+        }
+        String name = StringUtils.trimToNull(this.noticeNameOf(holder));
+        String code = StringUtils.trimToNull(holder.getUsername());
+        if (name == null) {
+            return code == null ? "another account" : "the account " + code;
+        }
+        return code == null ? name : name + " (" + code + ")";
     }
 
     private void logReset(UserAccount account, String reason, String oldValue, String newValue, String smsResult,
@@ -712,6 +735,18 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // One write for both: an administrator's account must keep a contact (TenantAdminContactValidator),
         // and a save that clears the email and fills in the mobile has one throughout.
         this.updateOne(account, false);
+        this.revokeLinksAfterContactChange(account.getId());
+    }
+
+    /**
+     * The links still out for a not-joined account die when its mobile or email moves: each was sent
+     * to, or copied for, what the account had then. Left alive, a link mailed to an address since
+     * cleared would turn into "set a password and you are in" once the account has nothing a code
+     * can reach. The account stays as it was (Invited stays Invited): Resend, or Copy Invitation
+     * Link, issues the next one, to where the account points now.
+     */
+    private void revokeLinksAfterContactChange(Long accountId) {
+        invitationService.revokeOutstandingLinks(accountId);
     }
 
     /** Finishes "Only a tenant administrator can …" for a move of where the invitation goes. */
@@ -806,18 +841,22 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         return StringUtils.defaultString(tenantInfoService.getTenantName(tenantId));
     }
 
-    /** How a security notice prints when the change was made: {@code 2026-11-12 13:00}. */
-    private static final DateTimeFormatter NOTICE_TIME =
-            DateTimeFormatter.ofPattern(TimeConstant.DATE_FORMAT + " " + TimeConstant.SIMPLE_TIME_FORMAT);
+    /**
+     * How a security notice prints when the change was made: {@code 2026-11-12 13:00 (GMT+8)}. The
+     * offset goes with it — the reader may be elsewhere than the clock it was read from — and as an
+     * offset rather than a zone's abbreviation, which names more than one zone.
+     */
+    private static final DateTimeFormatter NOTICE_TIME = DateTimeFormatter.ofPattern(
+            TimeConstant.DATE_FORMAT + " " + TimeConstant.SIMPLE_TIME_FORMAT + " '('O')'", Locale.ENGLISH);
 
     /**
      * Now, as a security notice about this account prints it — to the minute, in the time zone of the
-     * legal entity on the employee record: the notice tells the person when to look back to, on the
-     * clock they work by, and seconds only make it read like a log line.
+     * legal entity on the employee record, with that zone's offset: the notice tells the person when
+     * to look back to, on the clock they work by, and seconds only make it read like a log line.
      */
     @Override
     public String noticeTimeOf(UserAccount account) {
-        return LocalDateTime.now(this.noticeZoneOf(account)).format(NOTICE_TIME);
+        return ZonedDateTime.now(this.noticeZoneOf(account)).format(NOTICE_TIME);
     }
 
     /**
@@ -1097,9 +1136,13 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @Override
     @Transactional
     public <T> T updateKeepingJoinedContacts(List<Map<String, Object>> rows, Supplier<T> write) {
+        List<Long> moved = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             if (row.containsKey(EMAIL_FIELD) || row.containsKey(MOBILE_FIELD)) {
-                this.refuseJoinedContactEdit(row);
+                Long changed = this.refuseJoinedContactEdit(row);
+                if (changed != null) {
+                    moved.add(changed);
+                }
             }
             // Stored as every other write stores it, so the unique index catches the same mailbox in
             // another case.
@@ -1107,19 +1150,24 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 row.put(EMAIL_FIELD, workContact(email));
             }
         }
-        return write.get();
+        T result = write.get();
+        // After the write, and in its transaction: a write that is refused revokes nothing.
+        moved.forEach(this::revokeLinksAfterContactChange);
+        return result;
     }
 
     /**
      * One row's share of {@link #updateKeepingJoinedContacts}: a joined account's email and mobile
      * are what its holder signs in with, and an account form must not move them, silently, to
      * whatever was typed — a code would then open the account wherever it lands.
+     *
+     * @return the id of a not-joined account whose mobile or email this row moves; null when it moves neither
      */
-    private void refuseJoinedContactEdit(Map<String, Object> row) {
+    private Long refuseJoinedContactEdit(Map<String, Object> row) {
         Long id = row.get("id") instanceof Number number ? number.longValue() : null;
         UserAccount account = id == null ? null : this.getById(id).orElse(null);
         if (account == null) {
-            return;     // the write itself rejects a row without an id, or with an unknown one
+            return null;     // the write itself rejects a row without an id, or with an unknown one
         }
         boolean changed = row.containsKey(EMAIL_FIELD) && !sameContact(account.getEmail(), (String) row.get(EMAIL_FIELD))
                 || row.containsKey(MOBILE_FIELD) && !sameContact(account.getMobile(), (String) row.get(MOBILE_FIELD));
@@ -1131,6 +1179,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         if (changed) {
             administrators.requireAdministratorFor(account, CHANGE_CONTACTS);
         }
+        return changed ? id : null;
     }
 
     private static boolean sameContact(String stored, String incoming) {

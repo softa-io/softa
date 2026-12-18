@@ -731,7 +731,7 @@ the one that declares the set (`user`, `flow`, `subscription` in softa). A set f
 for one template takes that template's code (`user.verification-code`,
 `user.login-mobile-changed`). A set several templates share is named after what they
 have in common: `flow.approval-notice` for the eight approval notices,
-`user.account-link` for the invitation and the password reset, `subscription.reminder`
+`user.account-link` for the invitation, by mail and by SMS, `subscription.reminder`
 for the four contract reminders. The record is named after the set and ends in
 `Variables` (`ApprovalNoticeVariables`). Templates store the name, so renaming a set
 ships SQL that rewrites their `variable_set_name`, like any stored code.

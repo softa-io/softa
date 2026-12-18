@@ -17,7 +17,7 @@ public record ResetUserVariables(
         String companyName,
         @Schema(title = "New mobile (masked)", example = "+65 98** **32")
         String newMobile,
-        @Schema(title = "Time", description = "When the reset was made, in the company's time zone",
-                example = "2026-11-18 14:30")
+        @Schema(title = "Time", description = "When the reset was made, in the company's time zone, with its offset",
+                example = "2026-11-18 14:30 (GMT+8)")
         String time) {
 }

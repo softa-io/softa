@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -37,9 +36,7 @@ import static org.mockito.Mockito.when;
  * wrong one is not a degraded render but a different company's wording and mail server, or an
  * outright "No mail template found".
  *
- * <p>The two entry points reach the tier differently and both have to hold: {@code invite} is authed
- * and renders under the invitee's tenant, while {@code forgotPassword} is anonymous with no context
- * at all and deliberately renders platform-tier.
+ * <p>{@code invite} is authed and renders under the invitee's tenant, whoever's tenant the caller is in.
  */
 class UserInvitationTenantScopeTest {
 
@@ -71,7 +68,7 @@ class UserInvitationTenantScopeTest {
         // tenantInfoService is null: it only supplies the company NAME shown on the /join screens,
         // and this test is about which tenant tier the mail is rendered under.
         service = spy(new UserInvitationServiceImpl(accountService, messageService,
-                null, mock(JoinProofGuard.class), mock(VerificationCodeGuard.class), siteAt("https://app.example.test/")));
+                null, mock(JoinProofGuard.class), siteAt("https://app.example.test/")));
         // Stub the inherited ORM surface: this test is about which tier reaches the mail, not about
         // how the invitation row is stored.
         doReturn(List.<UserInvitation>of()).when(service).searchList(any(Filters.class));
@@ -86,10 +83,6 @@ class UserInvitationTenantScopeTest {
         }).when(service).createOne(any(UserInvitation.class));
 
         InvitationServiceTestSupport.quiet(service);
-        // forgotPassword issues against the ACTIVE account registered with the address in the tenant
-        // the code names (ResetLinkTest owns that gate); here it only has to reach issue().
-        when(accountService.findRegisteredInTenant(any(), eq("invitee@example.test")))
-                .thenAnswer(inv -> Optional.of(activeAccount()));
     }
 
     private UserAccount account() {
@@ -150,17 +143,6 @@ class UserInvitationTenantScopeTest {
     }
 
     @Test
-    void aResetIsThePlatformsMailEvenInsideATenant() {
-        // A password reset is an account credential: the platform's template through the platform's
-        // servers whatever the context, so no company can rewrite or swallow it.
-        Context ctx = new Context();
-        ctx.setTenantId(OPERATOR_TENANT);
-        ContextHolder.runWith(ctx, () -> service.forgotPassword("ACME", "invitee@example.test"));
-
-        assertThat(captureMail().getScope()).isEqualTo(MessageScope.PLATFORM);
-    }
-
-    @Test
     void theRowLandsInTheInviteesTenantEvenWhenTheCallerIsCrossTenant() {
         // UserAccountController.invite wraps the call in a cross-tenant window so a platform super-admin
         // can reach a roster spanning tenants. That window also switches off tenant stamping, so the
@@ -176,28 +158,5 @@ class UserInvitationTenantScopeTest {
         assertThat(tenantSeenByRowInsert.get())
                 .as("row must be filed under the invitee's tenant, not left unstamped")
                 .isEqualTo(ACCOUNT_TENANT);
-    }
-
-    @Test
-    void aResetIsRenderedPlatformTier_andFiledUnderTheAccountsTenant() {
-        // /login/forgetPassword is public: no session, no tenant context. The mail stays
-        // platform-tier deliberately — a password reset is an account credential, and template
-        // resolution has no fallback across tiers. Whom it is filed under is a separate question:
-        // the password is one tenant's account's, so the send and the row are that tenant's.
-        service.forgotPassword("ACME", "invitee@example.test");
-
-        assertThat(tenantSeenByRowInsert.get()).isEqualTo(ACCOUNT_TENANT);
-        assertThat(captureMail().getScope()).isEqualTo(MessageScope.PLATFORM);
-        assertThat(tenantSeenByMail.get()).isEqualTo(ACCOUNT_TENANT);
-    }
-
-    @Test
-    void theLinkIsStillTheSetPasswordUrlWithASingleSlash() {
-        // The trailing slash on the configured base url is trimmed; a doubled slash would 404 on
-        // some proxies and is invisible in a passing "mail was published" assertion.
-        service.forgotPassword("ACME", "invitee@example.test");
-
-        assertThat((String) captureMail().getTemplateVariables().get("link"))
-                .startsWith("https://app.example.test/set-password?token=");
     }
 }

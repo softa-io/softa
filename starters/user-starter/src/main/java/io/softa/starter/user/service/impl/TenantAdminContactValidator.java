@@ -15,21 +15,25 @@ import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.service.validation.ModelWriteValidator;
 import io.softa.framework.orm.service.validation.WriteContext;
+import io.softa.starter.message.service.MessageService;
 import io.softa.starter.user.enums.AccountStatus;
 
 /**
- * A tenant administrator's account always has somewhere to send a verification code.
+ * A tenant administrator's account always has somewhere a verification code can reach.
  *
- * <p>Such an account does not sign in with a password ({@link AdministratorAccounts}), so a mobile
- * or an email is the only way into it. Two writes could leave it with neither, and both are refused
- * here, at the write roots — the role wizard, the bulk grant, a dynamic role rule, an import and the
- * account form all pass through:
+ * <p>A code is how such an account is joined, and the only way back into it once its password is
+ * forgotten: Reset Password is not offered for it ({@link AdministratorAccounts}). "Somewhere" is an
+ * email, or a mobile of a country codes are texted to ({@link SmsCodeRoute}) — a number nothing
+ * routes to is no way in at all. Two writes could leave the account without one, and both are
+ * refused here, at the write roots — the role wizard, the bulk grant, a dynamic role rule, an import
+ * and the account form all pass through:
  * <ul>
- *   <li>granting the tenant administrator role to an account that has no mobile and no email;</li>
- *   <li>clearing the last of the two on an account that holds the role.</li>
+ *   <li>granting the tenant administrator role to an account no code can reach;</li>
+ *   <li>taking the last such contact from an account that holds the role.</li>
  * </ul>
  * Closing an account is not the second: off-boarding moves both aside on purpose, and takes the
- * roles with them.
+ * roles with them. Nor is an account that already had no such contact made worse by being edited:
+ * one granted the role before this rule keeps it, and is put right by adding an email.
  */
 @Component
 @Order(150)
@@ -44,19 +48,22 @@ public class TenantAdminContactValidator implements ModelWriteValidator {
     static final String STATUS = "status";
 
     static final String GRANT_NEEDS_CONTACT = "A tenant administrator signs in with a verification code. "
-            + "Give this account a mobile number or an email first.";
+            + "Give this account an email, or a mobile number a code can be texted to, first.";
     static final String MUST_KEEP_CONTACT = "A tenant administrator signs in with a verification code, "
-            + "so this account must keep a mobile number or an email.";
+            + "so this account must keep an email, or a mobile number a code can be texted to.";
 
     private static final Set<String> MODELS = Set.of(ACCOUNT, GRANT);
 
     private final AdministratorAccounts administrators;
     private final ModelService<Long> modelService;
+    private final MessageService messageService;
 
     @SuppressWarnings("unchecked")
-    public TenantAdminContactValidator(AdministratorAccounts administrators, ModelService<?> modelService) {
+    public TenantAdminContactValidator(AdministratorAccounts administrators, ModelService<?> modelService,
+                                       MessageService messageService) {
         this.administrators = administrators;
         this.modelService = (ModelService<Long>) modelService;
+        this.messageService = messageService;
     }
 
     @Override
@@ -92,7 +99,7 @@ public class TenantAdminContactValidator implements ModelWriteValidator {
         // once per role per write.
         boolean adminRole = (Boolean) ctx.scratch().computeIfAbsent(ROLE_ID + ":" + roleId,
                 key -> administrators.isTenantAdminRole(roleId));
-        if (adminRole && this.hasNoContact(userId)) {
+        if (adminRole && this.noCodeReaches(userId)) {
             ctx.reject(USER_ID, GRANT_NEEDS_CONTACT);
         }
     }
@@ -103,12 +110,12 @@ public class TenantAdminContactValidator implements ModelWriteValidator {
         }
         Map<String, Object> merged = ctx.row();
         Map<String, Object> stored = ctx.originalRow();
-        if (!isBlank(merged.get(MOBILE)) || !isBlank(merged.get(EMAIL)) || isClosed(merged.get(STATUS))) {
+        if (this.codeReaches(merged.get(MOBILE), merged.get(EMAIL)) || isClosed(merged.get(STATUS))) {
             return;
         }
-        // Only the write that takes the last one away: an account that already had neither is not
+        // Only the write that takes the last one away: an account no code reached already is not
         // made worse by being edited.
-        if (stored == null || (isBlank(stored.get(MOBILE)) && isBlank(stored.get(EMAIL)))) {
+        if (stored == null || !this.codeReaches(stored.get(MOBILE), stored.get(EMAIL))) {
             return;
         }
         if (administrators.isTenantAdmin(asLong(ctx.id()))) {
@@ -116,8 +123,8 @@ public class TenantAdminContactValidator implements ModelWriteValidator {
         }
     }
 
-    /** Whether the account exists and has neither a mobile nor an email. */
-    private boolean hasNoContact(Long accountId) {
+    /** Whether the account exists and has neither an email nor a mobile a code can be texted to. */
+    private boolean noCodeReaches(Long accountId) {
         // In whichever tenant the account is, and whatever the caller may read of it: the question
         // is about the row, not about the caller.
         Context context = ContextHolder.cloneContext();
@@ -125,7 +132,12 @@ public class TenantAdminContactValidator implements ModelWriteValidator {
         context.setSkipPermissionCheck(true);
         List<Map<String, Object>> rows = ContextHolder.callWith(context, () -> modelService.searchList(ACCOUNT,
                 new FlexQuery(List.of(MOBILE, EMAIL), new Filters().eq(ModelConstant.ID, accountId))));
-        return !rows.isEmpty() && isBlank(rows.get(0).get(MOBILE)) && isBlank(rows.get(0).get(EMAIL));
+        return !rows.isEmpty() && !this.codeReaches(rows.get(0).get(MOBILE), rows.get(0).get(EMAIL));
+    }
+
+    /** An email always carries a code; a mobile does when its country is one codes are texted to. */
+    private boolean codeReaches(Object mobile, Object email) {
+        return !isBlank(email) || (!isBlank(mobile) && SmsCodeRoute.reaches(messageService, mobile.toString()));
     }
 
     private static boolean isBlank(Object value) {

@@ -319,11 +319,4 @@ class JoinAndResetLoginTest {
                 .isEqualTo(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED);
         verify(world.credentialService, never()).setPassword(any(), any());
     }
-
-    @Test
-    void theMailedLink_isAskedForByTenantCodeAndEmail() {
-        world.service.forgetPassword("ACME", "ada@acme.com");
-
-        verify(world.invitationService).forgotPassword("ACME", "ada@acme.com");
-    }
 }

@@ -620,7 +620,7 @@ class MyCredentialServiceTest {
     // ── confirming: this account ────────────────────────────────────
 
     @Test
-    void aChangeProvenWithACodeFromTheOldNumber_changesThisAccount_andTellsNobody() {
+    void aChangeProvenWithACodeFromTheOldNumber_changesThisAccount_andTellsOnlyTheAccountsEmail() {
         NewValueCheck check = named(Contact.MOBILE, "code", NEW_MOBILE);
 
         ChangeResult result = signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
@@ -632,12 +632,14 @@ class MyCredentialServiceTest {
         verify(sessions).revokeAccount(ACCOUNT, SESSION, SessionRevokeReason.KICKED_BY_OTHER_DEVICE);
         // The session goes on listing tenants by the value it has just shown it holds.
         verify(sessions).proveCurrent(NEW_MOBILE);
-        // The old number took a code: whoever holds it made the change, and needs no telling.
-        assertThat(notices()).isEmpty();
+        // The old number took a code: whoever holds it made the change, and needs no telling. The
+        // mailbox took no part, and hears: a code to the phone says nothing to it.
+        assertThat(notices()).extracting(Sent::to).containsExactly(EMAIL);
+        assertThat(notices().getFirst().template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_MOBILE_CHANGED);
         UserSecurityLog row = logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT);
         assertThat(row.getOldValue()).isEqualTo("+65 912****567");
         assertThat(row.getNewValue()).isEqualTo("+65 987****432");
-        assertThat(row.getReminderChannels()).isNull();
+        assertThat(row.getReminderChannels()).isEqualTo("email");
         assertThat(result.synced()).isEmpty();
         assertThat(result.skipped()).isEmpty();
     }
@@ -813,21 +815,45 @@ class MyCredentialServiceTest {
     // ── the email ───────────────────────────────────────────────────
 
     @Test
-    void theEmail_changesTheSameWay_andAPasswordProofIsToldToTheOldAddress() {
+    void theEmail_changesTheSameWay_andAPasswordProofIsToldToTheOldAddress_andToTheAccountsMobile() {
         NewValueCheck check = named(Contact.EMAIL, "password", NEW_EMAIL);
 
         signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
 
         verify(accountService).changeEmail(ACCOUNT, NEW_EMAIL);
         verify(sessions).proveCurrent(NEW_EMAIL);
-        assertThat(notices()).hasSize(1);
-        Sent notice = notices().getFirst();
-        assertThat(notice.to()).isEqualTo(EMAIL);
-        assertThat(notice.template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_EMAIL_CHANGED);
-        assertThat(notice.variables()).containsEntry("oldEmail", EMAIL).containsEntry("newEmail", NEW_EMAIL);
+        assertThat(notices()).extracting(Sent::to).containsExactly(EMAIL, MOBILE);
+        assertThat(notices()).allSatisfy(notice -> {
+            assertThat(notice.template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_EMAIL_CHANGED);
+            assertThat(notice.scope()).isEqualTo(MessageScope.PLATFORM);
+            assertThat(notice.variables()).containsEntry("oldEmail", EMAIL).containsEntry("newEmail", NEW_EMAIL);
+        });
         UserSecurityLog row = logged(SecurityAction.LOGIN_EMAIL_CHANGED, ACCOUNT);
         assertThat(row.getOldValue()).isEqualTo("a***@acme.com");
-        assertThat(row.getReminderResult()).isEqualTo("email:sent");
+        assertThat(row.getReminderChannels()).isEqualTo("email,sms");
+        assertThat(row.getReminderResult()).isEqualTo("email:sent,sms:sent");
+    }
+
+    @Test
+    void anEmailChangeProvenWithACodeFromTheOldAddress_isTextedToTheAccountsMobile_whenTextsReachIt() {
+        NewValueCheck check = named(Contact.EMAIL, "code", NEW_EMAIL);
+
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+
+        // The old address took a code, so it is not mailed; the phone took no part, and hears.
+        assertThat(notices()).extracting(Sent::to).containsExactly(MOBILE);
+        assertThat(logged(SecurityAction.LOGIN_EMAIL_CHANGED, ACCOUNT).getReminderChannels()).isEqualTo("sms");
+    }
+
+    @Test
+    void anEmailChange_isNotTexted_toAMobileNoTextReaches() {
+        when(messages.canSendSms(MOBILE)).thenReturn(false);
+        NewValueCheck check = named(Contact.EMAIL, "code", NEW_EMAIL);
+
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+
+        assertThat(notices()).isEmpty();
+        assertThat(logged(SecurityAction.LOGIN_EMAIL_CHANGED, ACCOUNT).getReminderChannels()).isNull();
     }
 
     @Test
@@ -914,7 +940,7 @@ class MyCredentialServiceTest {
     }
 
     @Test
-    void theOtherTenants_followEachInItsOwnTenant_signedOutEverywhere_andNobodyIsTold() {
+    void theOtherTenants_followEachInItsOwnTenant_signedOutEverywhere_andAreNotToldAgain() {
         UserAccount globex = elsewhere(200L, GLOBEX);
         UserAccount initech = elsewhere(300L, INITECH);
         List<Long> tenantsWrittenIn = new ArrayList<>();
@@ -942,8 +968,11 @@ class MyCredentialServiceTest {
         // Each is asked whether the number is free in ITS tenant, and logged under ITS account.
         verify(accountService).findContactHolderInTenant(GLOBEX, NEW_MOBILE, 200L);
         assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, 200L).getNewValue()).isEqualTo("+65 987****432");
-        // The old number took a code: no notice anywhere.
-        assertThat(notices()).isEmpty();
+        // The old number took a code, so no text. The signed-in account's mailbox hears, once: the
+        // accounts that follow are the same person's, and are not told again.
+        assertThat(notices()).extracting(Sent::to).containsExactly(EMAIL);
+        assertThat(notices().getFirst().tenantId()).isEqualTo(ACME);
+        assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, 200L).getReminderChannels()).isNull();
     }
 
     @Test
@@ -1056,6 +1085,8 @@ class MyCredentialServiceTest {
         verify(accountService, atLeastOnce()).listJoinedElsewhere(account, EMAIL);
         assertThat(globex.getEmail()).isEqualTo(NEW_EMAIL);
         assertThat(result.synced()).containsExactly("Globex");
-        assertThat(notices()).isEmpty();
+        // Told once, at the signed-in account's mobile.
+        assertThat(notices()).extracting(Sent::to).containsExactly(MOBILE);
+        assertThat(notices().getFirst().tenantId()).isEqualTo(ACME);
     }
 }

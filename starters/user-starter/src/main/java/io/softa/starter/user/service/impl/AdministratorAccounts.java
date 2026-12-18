@@ -31,7 +31,7 @@ import org.apache.commons.lang3.StringUtils;
  * <ul>
  *   <li>its password is never one somebody else could set: no administrator's reset link is
  *       issued for it, and its invitation always asks for a code;</li>
- *   <li>it always has somewhere to send a code ({@link TenantAdminContactValidator}), which is also
+ *   <li>it is not left without somewhere a code reaches ({@link TenantAdminContactValidator}), which is also
  *       how a forgotten password is reset;</li>
  *   <li>only another administrator may move where its codes go, or send it an invitation — before
  *       it is joined as much as after ({@link #requireAdministratorFor}).</li>

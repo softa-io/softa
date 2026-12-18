@@ -36,9 +36,12 @@ class AccountContactEditTest {
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
     private final AccountRows accounts = AccountRows.behind(accountService);
     private final AdministratorAccounts administrators = mock(AdministratorAccounts.class);
+    private final io.softa.starter.user.service.UserInvitationService invitationService =
+            mock(io.softa.starter.user.service.UserInvitationService.class);
 
     AccountContactEditTest() {
         ReflectionTestUtils.setField(accountService, "administrators", administrators);
+        ReflectionTestUtils.setField(accountService, "invitationService", invitationService);
     }
 
     private UserAccount given(AccountStatus status, String email, String mobile) {
@@ -137,6 +140,33 @@ class AccountContactEditTest {
                 .isInstanceOf(BusinessException.class).hasMessageContaining("Only a tenant administrator");
         // Saved with its contacts as they are, it is anybody's who may edit the form.
         assertThat(edit(patch("email", "Admin@acme.com", "preferredName", "Ann"))).isTrue();
+    }
+
+    @Test
+    void movingANotJoinedAccountsContacts_killsTheLinksSentToTheOldOnes() {
+        given(AccountStatus.INVITED, "old@acme.com", "+6590000001");
+
+        assertThat(edit(patch("email", null))).isTrue();
+
+        verify(invitationService).revokeOutstandingLinks(ACCOUNT);
+    }
+
+    @Test
+    void anEditThatMovesNeither_revokesNothing() {
+        given(AccountStatus.INVITED, "old@acme.com", "+6590000001");
+
+        assertThat(edit(patch("email", "OLD@acme.com", "preferredName", "Ann"))).isTrue();
+
+        verify(invitationService, never()).revokeOutstandingLinks(any());
+    }
+
+    @Test
+    void anEditThatIsRefused_revokesNothing() {
+        given(AccountStatus.ACTIVE, "old@acme.com", "+6590000001");
+
+        assertThatThrownBy(() -> edit(patch("email", "new@acme.com"))).isInstanceOf(BusinessException.class);
+
+        verify(invitationService, never()).revokeOutstandingLinks(any());
     }
 
     @Test

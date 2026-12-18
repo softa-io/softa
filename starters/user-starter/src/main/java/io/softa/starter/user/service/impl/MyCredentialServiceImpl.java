@@ -467,7 +467,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
      * Put the new value on one account, inside the transaction the caller opened for it: asked once
      * more whether another account of that tenant took it meanwhile, written, and the tenant's
      * records told. Once it commits, the account's other sessions end, the log row is written, and
-     * the old value is told — unless it was verified with a code, when its holder made the change.
+     * the change is told ({@link #noticesOfChange}).
      *
      * @param keepSessionId the session the change is made from; null for an account in another tenant
      */
@@ -491,8 +491,10 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         // What to send and to whom is settled now; it goes out only once the change has committed,
         // and the log row with it, so that the row can say how the telling went. A change that
         // rolls back is told to nobody.
-        List<Runnable> notices = oldVerified || previous == null ? List.of()
-                : this.noticesToOldValue(contact, account, previous, value, row);
+        // The account signed in is the one told at its other contact; an account in another tenant
+        // that follows it is the same person, already told once.
+        List<Runnable> notices = previous == null ? List.of()
+                : this.noticesOfChange(contact, account, previous, value, oldVerified, keepSessionId != null, row);
         UserSessionServiceImpl.afterCommit(() -> {
             send(notices, row);
             securityLog.record(row);
@@ -503,13 +505,20 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     }
 
     /**
-     * The notices for a change proved with the password alone: nobody has shown they hold the old
-     * value, so it is told. A mobile change is texted to the old number and mailed to the account's
-     * email; an email change is mailed to the old address. The values go in full — it is the owner
-     * being told their own. The channels are put on the log row now; {@link #send} adds how each went.
+     * The notices of a change, to whoever did not take part in proving it — as a password change is
+     * told ({@link PasswordChangeNotices}):
+     * <ul>
+     *   <li>the old value, unless it was verified with a code: its holder then made the change. A
+     *       mobile change is texted to the old number, an email change mailed to the old address;</li>
+     *   <li>the account's other contact, when {@code tellOther}: a mobile change is mailed to the
+     *       account's email, an email change texted to the account's mobile (when texts reach it).
+     *       That one hears either way — a code to the old number says nothing to the mailbox.</li>
+     * </ul>
+     * The values go in full — it is the owner being told their own. The channels are put on the log
+     * row now; {@link #send} adds how each went.
      */
-    private List<Runnable> noticesToOldValue(Contact contact, UserAccount account, String previous, String value,
-                                             UserSecurityLog row) {
+    private List<Runnable> noticesOfChange(Contact contact, UserAccount account, String previous, String value,
+                                           boolean oldVerified, boolean tellOther, UserSecurityLog row) {
         Long tenantId = account.getTenantId();
         List<String> channels = new ArrayList<>();
         List<Runnable> notices = new ArrayList<>();
@@ -519,10 +528,12 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             LoginMobileChangedVariables vars = new LoginMobileChangedVariables(
                     StringUtils.defaultString(mobileFormat.spaced(previous)),
                     StringUtils.defaultString(mobileFormat.spaced(value)));
-            channels.add("sms");
-            notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendSms(
-                    SendSmsDTO.ofTemplate(previous, TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM))));
-            String email = StringUtils.trimToNull(account.getEmail());
+            if (!oldVerified) {
+                channels.add("sms");
+                notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendSms(
+                        SendSmsDTO.ofTemplate(previous, TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM))));
+            }
+            String email = tellOther ? StringUtils.trimToNull(account.getEmail()) : null;
             if (email != null) {
                 channels.add("email");
                 notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
@@ -530,11 +541,21 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             }
         } else {
             LoginEmailChangedVariables vars = new LoginEmailChangedVariables(previous, value);
-            channels.add("email");
-            notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
-                    SendMailDTO.ofTemplate(List.of(previous), TEMPLATE_LOGIN_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
+            if (!oldVerified) {
+                channels.add("email");
+                notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
+                        SendMailDTO.ofTemplate(List.of(previous), TEMPLATE_LOGIN_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
+            }
+            String mobile = tellOther ? StringUtils.trimToNull(account.getMobile()) : null;
+            if (mobile != null && messageService.canSendSms(mobile)) {
+                channels.add("sms");
+                notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendSms(
+                        SendSmsDTO.ofTemplate(mobile, TEMPLATE_LOGIN_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
+            }
         }
-        row.setReminderChannels(String.join(",", channels));
+        if (!channels.isEmpty()) {
+            row.setReminderChannels(String.join(",", channels));
+        }
         return notices;
     }
 

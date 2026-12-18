@@ -5,13 +5,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.softa.framework.base.annotation.TemplateVariableSet;
 
 /**
- * What the {@code user.invitation} mail and SMS and the {@code user.password-reset} mail are filled
- * with: a link that opens the join page or the page that sets a new password, valid for a number of
- * days, and the two things a password sign-in to that company asks for besides the password.
+ * What the {@code user.invitation} mail and SMS are filled with: a link that opens the join page,
+ * valid for a number of days, and the two things a password sign-in to that company asks for
+ * besides the password.
  */
-@TemplateVariableSet(name = "user.account-link", label = "Invitation / password reset link")
+@TemplateVariableSet(name = "user.account-link", label = "Invitation link")
 public record AccountLinkVariables(
-        @Schema(title = "Link", description = "Opens the join page, or the page that sets a new password",
+        @Schema(title = "Link", description = "Opens the join page",
                 example = "https://app.example.com/join?token=…")
         String link,
         @Schema(title = "Expiry (days)", description = "How long the link stays valid", example = "7")

@@ -10,11 +10,14 @@ import io.softa.framework.orm.enums.AccessType;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.service.validation.WriteContext;
 import io.softa.framework.orm.service.validation.WriteValidationException;
+import io.softa.starter.message.service.MessageService;
 import io.softa.starter.user.enums.AccountStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -23,9 +26,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * A tenant administrator signs in with a verification code and nothing else, so their account
- * always has a mobile or an email to send one to: the role is not granted to an account with
- * neither, and the last of the two is not taken from an account that holds it.
+ * A tenant administrator's account always has somewhere a verification code can reach — an email,
+ * or a mobile of a country codes are texted to: the role is not granted to an account without one,
+ * and the last one is not taken from an account that holds it.
  */
 class TenantAdminContactValidatorTest {
 
@@ -36,10 +39,17 @@ class TenantAdminContactValidatorTest {
     private final AdministratorAccounts administrators = mock(AdministratorAccounts.class);
     @SuppressWarnings("unchecked")
     private final ModelService<Long> modelService = mock(ModelService.class);
-    private final TenantAdminContactValidator validator = new TenantAdminContactValidator(administrators, modelService);
+    private final MessageService messageService = mock(MessageService.class);
+    private final TenantAdminContactValidator validator =
+            new TenantAdminContactValidator(administrators, modelService, messageService);
+
+    /** A number of a country no route serves. */
+    private static final String UNROUTED = "+8613800138000";
 
     TenantAdminContactValidatorTest() {
         when(administrators.isTenantAdminRole(ADMIN_ROLE)).thenReturn(true);
+        when(messageService.canSendSms(anyString())).thenReturn(true);
+        when(messageService.canSendSms(startsWith("+86"))).thenReturn(false);
     }
 
     private void stored(String mobile, String email) {
@@ -115,6 +125,16 @@ class TenantAdminContactValidatorTest {
     }
 
     @Test
+    void aMobileNoCodeCanBeTextedTo_isNotEnoughByItself() {
+        stored(UNROUTED, null);
+        assertThat(granting(ACCOUNT, ADMIN_ROLE)).singleElement().satisfies(error ->
+                assertThat(error.message()).isEqualTo(TenantAdminContactValidator.GRANT_NEEDS_CONTACT));
+
+        stored(UNROUTED, "ada@acme.com");
+        assertThat(granting(ACCOUNT, ADMIN_ROLE)).isEmpty();
+    }
+
+    @Test
     void anyOtherRole_isNoBusinessOfThis_andTheAccountIsNotRead() {
         assertThat(granting(ACCOUNT, HR_ROLE)).isEmpty();
 
@@ -185,6 +205,28 @@ class TenantAdminContactValidatorTest {
         when(administrators.isTenantAdmin(ACCOUNT)).thenReturn(true);
 
         assertThat(updating(account("+6591234567", "ada@acme.com", AccountStatus.ACTIVE), patch("mobile", null)))
+                .isEmpty();
+    }
+
+    @Test
+    void theEmailCannotGo_whenTheMobileLeftIsOneNoCodeCanBeTextedTo() {
+        when(administrators.isTenantAdmin(ACCOUNT)).thenReturn(true);
+
+        assertThat(updating(account(UNROUTED, "ada@acme.com", AccountStatus.ACTIVE), patch("email", null)))
+                .singleElement().satisfies(error -> {
+                    assertThat(error.field()).isEqualTo("email");
+                    assertThat(error.message()).isEqualTo(TenantAdminContactValidator.MUST_KEEP_CONTACT);
+                });
+        // Nor may a number a code reaches be swapped for one it does not.
+        assertThat(updating(account("+6591234567", null, AccountStatus.ACTIVE), patch("mobile", UNROUTED)))
+                .singleElement().satisfies(error -> assertThat(error.field()).isEqualTo("mobile"));
+    }
+
+    @Test
+    void anAccountNoCodeReachedAlready_isNotMadeWorseByAnEdit() {
+        when(administrators.isTenantAdmin(ACCOUNT)).thenReturn(true);
+
+        assertThat(updating(account(UNROUTED, null, AccountStatus.ACTIVE), patch("mobile", "+8613900139000")))
                 .isEmpty();
     }
 

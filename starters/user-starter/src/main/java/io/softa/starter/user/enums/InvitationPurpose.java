@@ -13,7 +13,7 @@ import io.softa.framework.base.annotation.OptionSet;
 @OptionSet
 public enum InvitationPurpose {
     INVITE("Invite"),                 // Ops onboards a new (INVITED) account — first-time password set
-    PASSWORD_RESET("PasswordReset"),  // existing ACTIVE user self-service forgot-password
+    PASSWORD_RESET("PasswordReset"),  // a reset link mailed on request: no longer issued, kept for the rows that hold it
     REINVITE("Reinvite"),             // the account was bound to the WRONG person — see W5
     ADMIN_PASSWORD_RESET("AdminPasswordReset"),  // Reset Password: an administrator's link, no code reaching
     ;

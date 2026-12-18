@@ -63,8 +63,7 @@ class InvitationDeliveryTest {
     @BeforeEach
     void setUp() {
         service = spy(new UserInvitationServiceImpl(accountService, messageService,
-                tenants, mock(JoinProofGuard.class), mock(VerificationCodeGuard.class),
-                siteAt("https://app.example.test/")));
+                tenants, mock(JoinProofGuard.class), siteAt("https://app.example.test/")));
         doReturn(List.<UserInvitation>of()).when(service).searchList(any(Filters.class));
         doReturn(1L).when(service).createOne(any(UserInvitation.class));
         securityLog = InvitationServiceTestSupport.quiet(service);

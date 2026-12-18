@@ -161,7 +161,7 @@ class UpdateLoginContactsTest {
                 // The old number may be in a stranger's hands: never the new one in full.
                 .containsEntry("newMobile", "+65 922****222");
         assertThat(PlaceholderUtils.replacePlaceholders("changed on {{time}}.", variables))
-                .matches("changed on \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\.");
+                .matches("changed on \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} \\(GMT[+-]?[\\d:]*\\)\\.");
     }
 
     @Test
@@ -257,11 +257,18 @@ class UpdateLoginContactsTest {
     @Test
     void anEmailAnotherAccountOfTheTenantHas_isTaken_andNothingChanges() {
         recordEmail("grace@acme.com");
-        accounts.add(300L, ACME, AccountStatus.ACTIVE, row -> row.setEmail("Grace@acme.com"));
+        accounts.add(300L, ACME, AccountStatus.ACTIVE, row -> {
+            row.setEmail("Grace@acme.com");
+            row.setUsername("E0077");
+            row.setPreferredName("Grace Hopper");
+        });
 
+        // The administrator is told whose it is: they are the one who has to go and sort it out.
         assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo("EMAIL_TAKEN"));
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("EMAIL_TAKEN");
+                    assertThat(e.getMessage()).isEqualTo("This email is already linked to Grace Hopper (E0077).");
+                });
         assertThat(account.getMobile()).isEqualTo(OLD);
         assertThat(account.getEmail()).isEqualTo("ada@acme.com");
         verifyNoInteractions(messageService);
@@ -269,11 +276,18 @@ class UpdateLoginContactsTest {
 
     @Test
     void aNumberAnotherAccountOfTheTenantHas_isTaken() {
-        accounts.add(300L, ACME, AccountStatus.INVITED, row -> row.setMobile(NEW));
+        accounts.add(300L, ACME, AccountStatus.INVITED, row -> {
+            row.setMobile(NEW);
+            row.setUsername("E0077");
+        });
 
+        // No name on that account: its Employee ID alone still says where to look.
         assertThatThrownBy(() -> accountService.resetWorkContacts(ACCOUNT, "Verified"))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo("MOBILE_TAKEN"));
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("MOBILE_TAKEN");
+                    assertThat(e.getMessage())
+                            .isEqualTo("This mobile number is already linked to the account E0077.");
+                });
         assertThat(account.getMobile()).isEqualTo(OLD);
     }
 

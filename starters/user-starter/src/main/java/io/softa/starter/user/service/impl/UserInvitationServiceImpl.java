@@ -64,10 +64,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *  template ({@code MailTemplate}, each tenant's own copy, the platform tenant's included) and the
      *  platform's {@code SmsTemplate}, a row per country. Both are seeded by the host app. */
     private static final String TEMPLATE_INVITE = "user.invitation";
-    /** Mail only, and a platform template ({@code PlatformMailTemplate}). A password reset starts from the
-     *  login screen by typing an email, so the address is known and an SMS counterpart would add cost
-     *  without reach. */
-    private static final String TEMPLATE_RESET = "user.password-reset";
 
     private final UserAccountService accountService;
     private final MessageService messageService;
@@ -75,8 +71,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     private final TenantInfoService tenantInfoService;
     /** The "code was passed" proof that confirmJoin demands and spends. */
     private final JoinProofGuard proofGuard;
-    /** Send limits for one-time codes. A reset link spends the same budget — see forgotPassword. */
-    private final VerificationCodeGuard codeGuard;
     /** Site origin every invitation / reset link is built on ({@code system.site-url}). */
     private final SystemConfig systemConfig;
 
@@ -107,13 +101,11 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                                      MessageService messageService,
                                      @Autowired(required = false) TenantInfoService tenantInfoService,
                                      JoinProofGuard proofGuard,
-                                     VerificationCodeGuard codeGuard,
                                      SystemConfig systemConfig) {
         this.accountService = accountService;
         this.messageService = messageService;
         this.tenantInfoService = tenantInfoService;
         this.proofGuard = proofGuard;
-        this.codeGuard = codeGuard;
         this.systemConfig = systemConfig;
     }
 
@@ -182,7 +174,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (applyInviteTransition(account)) {
             accountService.updateOne(account);
         }
-        issue(account, InvitationPurpose.INVITE, invitedBy, null, null, requireDelivery);
+        issue(account, InvitationPurpose.INVITE, invitedBy, null, requireDelivery);
     }
 
     /** Statuses a mis-binding can be corrected from with Unbind & Re-invite. */
@@ -201,14 +193,15 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // From the employee record, not the caller: the corrected contact is HR's edit
         // to the record, and this operation carries it onto the account. A typo is fixed where
         // it lives rather than retyped here, so the two cannot end up disagreeing.
-        // The enterprise email is the record's Work Email; the invitation goes to the record's
-        // personal mobile, which is the account's mobile from then on.
+        // The enterprise email is the record's Work Email and the mobile its personal mobile; they
+        // are the account's from then on. Either is enough to invite to, as for a first invitation:
+        // a record need not have a personal mobile.
         String email = LoginIdentifiers.workContact(accountService.archiveWorkContacts(userId).email());
         String mobile = LoginIdentifiers.collapseMobile(StringUtils.trimToNull(
                 accountService.archivePersonalMobile(userId)));
-        if (mobile == null) {
+        if (mobile == null && email == null) {
             throw new BusinessException(
-                    "Enter the employee's personal mobile on their record before re-inviting.");
+                    "Enter the employee's personal mobile or Work Email on their record before re-inviting.");
         }
 
         UserAccount account = accountService.getById(userId)
@@ -308,54 +301,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     }
 
     /**
-     * {@inheritDoc}
-     *
-     * <p>The send is counted against the address before anyone is looked up, so the limit holds
-     * for an address nobody has as well as for one somebody does.
-     */
-    @SkipPermissionCheck
-    @Override
-    @Transactional
-    public void forgotPassword(String tenantCode, String email) {
-        if (StringUtils.isBlank(email)) {
-            return;
-        }
-        codeGuard.beforeSend(LoginIdentifiers.normalize(email));
-        Optional<UserAccount> target = this.resolveResetTarget(tenantCode, email);
-        if (target.isEmpty()) {
-            log.info("forgotPassword for a tenant code and email with nothing to reset — ignored (no enumeration).");
-            return;
-        }
-        issue(target.get(), InvitationPurpose.PASSWORD_RESET, null, null, LoginIdentifiers.normalize(email));
-    }
-
-    /**
-     * The account a reset link may be mailed for: the one registered with this email in the tenant
-     * the code names, joined and active, and of a kind that uses a password at all.
-     *
-     * <p>An account that never set a password is a target like any other: the link is then how its
-     * first password is set.
-     */
-    private Optional<UserAccount> resolveResetTarget(String tenantCode, String email) {
-        if (email == null || !email.contains("@")) {
-            return Optional.empty();
-        }
-        Long tenantId = null;
-        if (SystemConfig.env != null && SystemConfig.env.isEnableMultiTenancy()) {
-            // An unknown code names nobody: it must not fall through to "any tenant".
-            tenantId = tenantInfoService == null ? null : tenantInfoService.findTenantIdByCode(tenantCode);
-            if (tenantId == null) {
-                return Optional.empty();
-            }
-        }
-        return accountService.findRegisteredInTenant(tenantId, email)
-                .filter(account -> account.getStatus() == AccountStatus.ACTIVE)
-                .filter(account -> !administrators.codeOnly(account))
-                // No user name, nothing to sign in with: a password set here could never be used.
-                .filter(account -> StringUtils.isNotBlank(account.getUsername()));
-    }
-
-    /**
      * Move the account back for a withdrawn invitation, returning whether it changed.
      *
      * <p>Refuses outright once the person has joined this company: "revoking" them would strand a
@@ -386,36 +331,25 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *
      * <p><b>Do NOT source the tenant from {@code account.getTenantId()}</b>: UserAccount is non-multiTenant,
      * so its own {@code tenant_id} is readonly-dropped on insert (always null) — reading it and pinning the
-     * context to it would stamp the invitation null. The public {@link #forgotPassword} path has no tenant
-     * context, so its reset rows carry a null {@code tenant_id} (they are looked up cross-tenant by token,
-     * so a null only affects the authed 明细 scoping — a super-admin still sees them; a tenant-admin does not).
+     * context to it would stamp the invitation null.
      */
     private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy) {
         return this.issue(account, purpose, invitedBy, null);
     }
 
     private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason) {
-        return this.issue(account, purpose, invitedBy, reason, null);
-    }
-
-    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                          String deliverTo) {
-        return this.issue(account, purpose, invitedBy, reason, deliverTo, false);
+        return this.issue(account, purpose, invitedBy, reason, false);
     }
 
     /**
-     * @param deliverTo when non-null, the ONE address the link is sent to and recorded under, in
-     *                  place of the account's work email / mobile fan-out. A self-service reset
-     *                  passes the address that was typed and found the account, so the link goes
-     *                  there alone.
      * @param requireDelivery refuse the whole invitation — rolling back the token and the status
      *                  change with it — when no channel could take the message
      * @return whether a channel could take the message ({@link #deliver})
      */
     private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                          String deliverTo, boolean requireDelivery) {
-        String link = this.newLink(account, purpose, invitedBy, reason, deliverTo, true).link();
-        return this.deliver(account, purpose, link, deliverTo, requireDelivery);
+                          boolean requireDelivery) {
+        String link = this.newLink(account, purpose, invitedBy, reason, true).link();
+        return this.deliver(account, purpose, link, requireDelivery);
     }
 
     @SkipPermissionCheck
@@ -443,7 +377,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // An Unbind & Re-invite stays one: copying its link again must not turn it into a first invitation.
         InvitationPurpose purpose = this.pendingPurpose(userId) == InvitationPurpose.REINVITE
                 ? InvitationPurpose.REINVITE : InvitationPurpose.INVITE;
-        IssuedLink issued = this.newLink(account, purpose, issuedBy, null, null, false);
+        IssuedLink issued = this.newLink(account, purpose, issuedBy, null, false);
         log.info("Invitation link for user {} issued to {} to pass on; the earlier link no longer works.",
                 userId, issuedBy);
         return this.linkResult(account, issued, byPassword);
@@ -489,7 +423,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         }
         // Nothing changes until the link is used: the password in use keeps working, and nobody is
         // signed out. Using it is a password reset, told to the account's mobile and email.
-        IssuedLink issued = this.newLink(account, InvitationPurpose.ADMIN_PASSWORD_RESET, issuedBy, null, null, false);
+        IssuedLink issued = this.newLink(account, InvitationPurpose.ADMIN_PASSWORD_RESET, issuedBy, null, false);
         securityLog.record(securityLog.entry(SecurityAction.PASSWORD_RESET_LINK_ISSUED, SecurityLogSource.USER_ACCOUNTS,
                 account));
         log.info("Reset link for account {} issued to {} to pass on.", userId, issuedBy);
@@ -546,7 +480,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * @param sent whether a message goes out with it; a link copied to pass on has no sent time
      */
     private IssuedLink newLink(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                               String deliverTo, boolean sent) {
+                               boolean sent) {
         revokePending(account.getId());
 
         // Who this invitation BELONGS to: the invitee's own tenant, never the caller's. It is a record
@@ -555,11 +489,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // across tenants. Provisioning agrees anyway: it creates the account inside
         // inTenantContext(newTenantId) before inviting. Ambient is only the fallback for an account
         // carrying no tenant of its own.
-        //
-        // Deliberately NOT the same value as the render tier chosen further down. Ownership and tier
-        // answer different questions, and on the public forgotPassword path they legitimately part
-        // ways: the row still belongs to the account's tenant, while the mail renders platform-tier
-        // because there is no context to trust and no cross-tier template fallback to catch a miss.
         Long owningTenant = account.getTenantId() != null
                 ? account.getTenantId()
                 : ContextHolder.getContext().getTenantId();
@@ -570,13 +499,11 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // Both identifiers are recorded, so the row answers "which channels was this addressed
         // to?" — which the email alone could not once delivery fanned out. The delivery OUTCOME
         // (sent / bounced / retried) stays in message-starter's send records; duplicating it here
-        // would give two answers that drift. With an explicit address, that address is the only
-        // channel — and acceptToken reads it back as the proof the link was mailed to the person.
-        // An administrator's reset link is addressed to nobody: it is handed over, not sent.
-        boolean pinned = deliverTo != null;
+        // would give two answers that drift. An administrator's reset link is addressed to nobody:
+        // it is handed over, not sent.
         boolean addressed = purpose != InvitationPurpose.ADMIN_PASSWORD_RESET;
-        invitation.setEmail(pinned ? deliverTo : addressed ? account.getEmail() : null);
-        invitation.setMobile(pinned || !addressed ? null : account.getMobile());
+        invitation.setEmail(addressed ? account.getEmail() : null);
+        invitation.setMobile(addressed ? account.getMobile() : null);
         invitation.setPurpose(purpose);
         invitation.setTokenHash(HashUtils.sha256Hex(rawToken));
         invitation.setStatus(InvitationStatus.PENDING);
@@ -615,19 +542,15 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * @return whether a channel could take the message; false means the link was issued and nobody
      *         was sent it
      */
-    private boolean deliver(UserAccount account, InvitationPurpose purpose, String link, String deliverTo,
-                         boolean requireDelivery) {
-        boolean pinned = deliverTo != null;
+    private boolean deliver(UserAccount account, InvitationPurpose purpose, String link, boolean requireDelivery) {
         // Deliver to EVERY channel the account has, not just the email: an employee reachable
         // only by work mobile is a normal case, and one who has both should not depend on which
         // inbox they check first. Both carry the SAME link — it is one invitation, so accepting
         // from either channel consumes the same token.
         //
         // Tier of the render: an invitation in a tenant context is the tenant's mail — its own
-        // template and wording, its own server or the platform's relay. A password reset is the
-        // platform's whatever the context (an account credential: the platform's template through
-        // the platform's servers), and so is anything sent with no tenant context, such as the public
-        // forgotPassword path.
+        // template and wording, its own server or the platform's relay; with no tenant context it is
+        // the platform's.
         //
         // WHICH tenant, though, is the account's — not the ambient one. They differ exactly when an
         // operator who can see across tenants clicks Invite: the ambient context is then the
@@ -635,21 +558,16 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // routes through another company's mail server for a mail about this person's account at
         // theirs. On every other path the two already agree, since provisioning creates the account
         // inside inTenantContext(newTenantId) before inviting.
-        //
-        // The no-context path stays the platform's rather than reaching for the account's tenant:
-        // it is the public forgotPassword path, a reset, and the reset template is the platform's.
         Long tenantId = ContextHolder.getContext().getTenantId() != null ? account.getTenantId() : null;
-        MessageScope scope = tenantId != null && purpose != InvitationPurpose.PASSWORD_RESET
-                ? MessageScope.TENANT : MessageScope.PLATFORM;
+        MessageScope scope = tenantId != null ? MessageScope.TENANT : MessageScope.PLATFORM;
         // Whom the send is filed under and counted against — a different question from the tier: always
-        // the account's company. A reset sets that one account's password, so the public reset, which
-        // has no context, is that company's send too.
+        // the account's company.
         Long sendFor = account.getTenantId();
         // The company is the account's own, named for the reason the tier is taken from it above.
         AccountLinkVariables variables = new AccountLinkVariables(link, EXPIRY_DAYS,
                 this.companyNameOf(account.getTenantId()), accountService.noticeNameOf(account),
                 this.tenantCodeOf(account.getTenantId()), StringUtils.defaultString(account.getUsername()));
-        String mailTo = pinned ? deliverTo : account.getEmail();
+        String mailTo = account.getEmail();
         // Whether any channel can carry the message. Delivery is asynchronous, so "can carry" means it
         // passed the checks that can be made now — a server or provider to go out through, an address
         // that parses — not that it arrived. Each channel is sent to whether or not it can: a channel
@@ -657,13 +575,11 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // every other message does, so an invitation that never reached a phone can be traced.
         boolean accepted = false;
         if (StringUtils.isNotBlank(mailTo)) {
-            String template = purpose == InvitationPurpose.PASSWORD_RESET ? TEMPLATE_RESET : TEMPLATE_INVITE;
             accepted = sendIn(sendFor, () -> routed(() -> messageService.requireMailRoute(scope)),
-                    () -> messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), template, variables, scope)));
+                    () -> messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), TEMPLATE_INVITE, variables, scope)));
         }
-        // Invitations only. A password reset is started from the login screen by typing an email,
-        // so the address is known and SMS adds nothing but cost. Same tier as the mail above.
-        if (!pinned && purpose != InvitationPurpose.PASSWORD_RESET && StringUtils.isNotBlank(account.getMobile())) {
+        // Same tier as the mail above.
+        if (StringUtils.isNotBlank(account.getMobile())) {
             accepted |= sendIn(sendFor, () -> routed(() -> messageService.requireSmsRoute(account.getMobile())),
                     () -> messageService.sendSms(SendSmsDTO.ofTemplate(account.getMobile(), TEMPLATE_INVITE, variables, scope)));
         }
@@ -681,8 +597,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
 
     /**
      * Send in the tenant named — the send is filed under it and counted against its quota — or, with
-     * none, in the caller's own context: the public reset of someone in several companies, filed under
-     * the platform. Answers whether the channel can carry it, asked in the same tenant before the send.
+     * none, in the caller's own context. Answers whether the channel can carry it, asked in the same tenant before the send.
      * A send message-starter rejects outright (an address on file that does not parse) is logged at
      * ERROR and answered false; whether the invitation then stands is the caller's decision.
      */
@@ -759,15 +674,16 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                 || invitation.getStatus() != InvitationStatus.PENDING) {
             throw new BusinessException("This link has already been used or is no longer valid.");
         }
+        // Expiry is read off expiresAt wherever it matters. Nothing is written here: the refusal
+        // rolls the transaction back, and a status written in it with it.
         if (invitation.getExpiresAt() != null && invitation.getExpiresAt().isBefore(LocalDateTime.now())) {
-            invitation.setStatus(InvitationStatus.EXPIRED);
-            this.updateOne(invitation);
             throw new BusinessException("This link has expired. Please request a new one.");
         }
         UserAccount account = accountService.getById(invitation.getUserId())
                 .orElseThrow(() -> new BusinessException("Account not found."));
-        // A forgot-password link proves the mailbox it was sent to, and only while that mailbox is
-        // still the account's: an address changed since leaves it worth nothing. An administrator's
+        // A mailed link — from the forgot-password endpoint this module no longer has; one sent before
+        // it went is good until it expires — proves the mailbox it was sent to, and only while that
+        // mailbox is still the account's: an address changed since leaves it worth nothing. An administrator's
         // link was handed over, not sent, and stands for the administrator: it holds while the account
         // could have been given one now. Either is worth nothing once the account is frozen or closed,
         // or signs in with codes only.

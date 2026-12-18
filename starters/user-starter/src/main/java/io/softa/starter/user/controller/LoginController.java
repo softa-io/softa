@@ -356,14 +356,6 @@ public class LoginController {
         return e;
     }
 
-    @Operation(summary = "Mail a password-reset link for the account with this email in the named tenant")
-    @PostMapping("/forgetPassword")
-    @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<Void> forgotPassword(@RequestBody @Valid ForgotPasswordDTO forgotPasswordDTO) {
-        loginService.forgetPassword(forgotPasswordDTO.getTenantCode(), forgotPasswordDTO.getEmail());
-        return ApiResponse.success();
-    }
-
     @Operation(summary = "Reset the password of one tenant's account with a verification code")
     @PostMapping("/resetPasswordByCode")
     @SwitchUser(SystemUser.REGISTERED_USER)

@@ -34,12 +34,15 @@ class ContactSyncTest {
     private static final Long ACCOUNT = 100L;
 
     private final MessageService messageService = mock(MessageService.class);
+    private final io.softa.starter.user.service.UserInvitationService invitationService =
+            mock(io.softa.starter.user.service.UserInvitationService.class);
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
     private final UserAccount account = new UserAccount();
 
     ContactSyncTest() {
         AccountServiceTestSupport.quiet(accountService);
         ReflectionTestUtils.setField(accountService, "messageService", messageService);
+        ReflectionTestUtils.setField(accountService, "invitationService", invitationService);
         account.setId(ACCOUNT);
         account.setTenantId(1L);
         account.setEmail("old@acme.com");
@@ -62,6 +65,25 @@ class ContactSyncTest {
             assertThat(account.getEmail()).isEqualTo("new@acme.com");
         }
         verifyNoInteractions(messageService);
+    }
+
+    @Test
+    void theLinksStillOut_dieWithTheContactTheyWereSentTo() {
+        // Mailed to old@acme.com; with the email cleared and no mobile a code reaches, the same link
+        // would let its holder set a password and join.
+        account.setStatus(AccountStatus.INVITED);
+        accountService.syncInviteContacts(ACCOUNT, new InviteContacts(true, null, false, null));
+
+        assertThat(account.getEmail()).isNull();
+        verify(invitationService).revokeOutstandingLinks(ACCOUNT);
+    }
+
+    @Test
+    void aSaveThatMovesNeither_revokesNothing() {
+        account.setStatus(AccountStatus.INVITED);
+        accountService.syncInviteContacts(ACCOUNT, new InviteContacts(true, "OLD@acme.com", true, "+65 9111 1111"));
+
+        verifyNoInteractions(invitationService);
     }
 
     @Test

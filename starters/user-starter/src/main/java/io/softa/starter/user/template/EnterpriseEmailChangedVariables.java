@@ -17,7 +17,7 @@ public record EnterpriseEmailChangedVariables(
         String companyName,
         @Schema(title = "New email (masked)", example = "a***@example.com")
         String newEmail,
-        @Schema(title = "Time", description = "When the change was made, in the company's time zone",
-                example = "2026-11-18 14:30")
+        @Schema(title = "Time", description = "When the change was made, in the company's time zone, with its offset",
+                example = "2026-11-18 14:30 (GMT+8)")
         String time) {
 }

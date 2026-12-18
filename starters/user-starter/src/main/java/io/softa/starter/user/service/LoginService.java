@@ -77,9 +77,6 @@ public interface LoginService {
      */
     void resetPasswordByCode(String tenantCode, String identifier, String code, String newPassword);
 
-    /** Mail a reset link for the account registered with this email in the tenant the code names. */
-    void forgetPassword(String tenantCode, String email);
-
     /** Set a new password with a reset link. */
     void resetPassword(String token, String newPassword);
 

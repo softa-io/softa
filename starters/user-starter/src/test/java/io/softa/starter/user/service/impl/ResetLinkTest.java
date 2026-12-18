@@ -13,7 +13,6 @@ import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.TenantInfoService;
 import io.softa.framework.web.session.SessionRevokeReason;
-import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinEntry;
@@ -56,9 +55,8 @@ class ResetLinkTest {
     private final MessageService messageService = mock(MessageService.class);
     private final TenantInfoService tenants = mock(TenantInfoService.class);
     private final JoinProofGuard proofGuard = mock(JoinProofGuard.class);
-    private final VerificationCodeGuard codeGuard = mock(VerificationCodeGuard.class);
     private final UserInvitationServiceImpl service = spy(new UserInvitationServiceImpl(accountService,
-            messageService, tenants, proofGuard, codeGuard, siteAt("https://app.example.test")));
+            messageService, tenants, proofGuard, siteAt("https://app.example.test")));
     private final SystemConfig previousConfig = SystemConfig.env;
     private final UserAccount account = new UserAccount();
     private final UserInvitation invitation = new UserInvitation();
@@ -111,46 +109,6 @@ class ResetLinkTest {
 
     private PasswordChangeNotices notices() {
         return (PasswordChangeNotices) ReflectionTestUtils.getField(service, "passwordNotices");
-    }
-
-    // ── asking for the link ──────────────────────────────────────────
-
-    @Test
-    void theLinkIsMailed_forTheAccountWithThatEmailInThatTenant_andSaysWhatToSignInWith() {
-        service.forgotPassword("ACME", "ada@acme.com");
-
-        org.mockito.ArgumentCaptor<SendMailDTO> mail = org.mockito.ArgumentCaptor.forClass(SendMailDTO.class);
-        verify(messageService).sendMail(mail.capture());
-        assertThat(mail.getValue().getTemplateVariables())
-                .containsEntry("tenantCode", "ACME").containsEntry("username", "E0042");
-        // Counted against the address before anyone is looked up.
-        verify(codeGuard).beforeSend("ada@acme.com");
-    }
-
-    @Test
-    void nothingIsMailed_andNothingIsSaid_whenThereIsNothingToReset() {
-        when(accountService.findRegisteredInTenant(any(), any())).thenReturn(Optional.empty());
-        service.forgotPassword("ACME", "nobody@acme.com");
-
-        // An unknown tenant code names nobody — it must not fall through to "any tenant".
-        when(accountService.findRegisteredInTenant(any(), any())).thenReturn(Optional.of(account));
-        when(tenants.findTenantIdByCode("NOSUCH")).thenReturn(null);
-        service.forgotPassword("NOSUCH", "ada@acme.com");
-        verify(accountService, never()).findRegisteredInTenant(null, "ada@acme.com");
-
-        account.setStatus(AccountStatus.FROZEN);
-        service.forgotPassword("ACME", "ada@acme.com");
-
-        account.setStatus(AccountStatus.ACTIVE);
-        when(administrators().codeOnly(account)).thenReturn(true);
-        service.forgotPassword("ACME", "ada@acme.com");
-
-        // No user name, nothing to sign in with: a password set by the link could never be used.
-        when(administrators().codeOnly(account)).thenReturn(false);
-        account.setUsername(null);
-        service.forgotPassword("ACME", "ada@acme.com");
-
-        verify(messageService, never()).sendMail(any(SendMailDTO.class));
     }
 
     // ── using the link ───────────────────────────────────────────────
@@ -289,11 +247,13 @@ class ResetLinkTest {
     }
 
     @Test
-    void anExpiredLink_isMarkedSo_andRefused() {
+    void anExpiredLink_isRefused_andNothingIsWritten() {
         invitation.setExpiresAt(LocalDateTime.now().minusMinutes(1));
 
         assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).hasMessageContaining("expired");
-        assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.EXPIRED);
+        // The refusal rolls the transaction back: expiry is read off expiresAt, not stored.
+        assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.PENDING);
+        verify(credentials(), never()).setPassword(any(), any());
     }
 
     // ── joining ──────────────────────────────────────────────────────

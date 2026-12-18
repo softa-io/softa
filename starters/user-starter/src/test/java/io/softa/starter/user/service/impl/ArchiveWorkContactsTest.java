@@ -1,6 +1,5 @@
 package io.softa.starter.user.service.impl;
 
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -171,10 +170,10 @@ class ArchiveWorkContactsTest {
 
     /** Now in {@code zone} as a notice prints it, read before and after so a minute rollover cannot flake. */
     private static List<String> nowIn(ZoneId zone, Runnable between) {
-        DateTimeFormatter minute = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-        String before = LocalDateTime.now(zone).format(minute);
+        DateTimeFormatter minute = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm '('O')'", java.util.Locale.ENGLISH);
+        String before = java.time.ZonedDateTime.now(zone).format(minute);
         between.run();
-        return List.of(before, LocalDateTime.now(zone).format(minute));
+        return List.of(before, java.time.ZonedDateTime.now(zone).format(minute));
     }
 
     @Test
@@ -191,6 +190,8 @@ class ArchiveWorkContactsTest {
         List<String> expected = nowIn(kiritimati, () -> printed[0] = accountService.noticeTimeOf(account));
 
         assertThat(expected).contains(printed[0]);
+        // With the offset of that clock, so a reader elsewhere knows which 14:30 it was.
+        assertThat(printed[0]).endsWith(" (GMT+14)");
     }
 
     @Test
