@@ -195,17 +195,20 @@ public class ModelController<K extends Serializable> {
      * What the caller may do with each record: the sensitive field sets hidden or read-only on it, and
      * the actions available on it — so a form can show the sections and buttons that will work.
      *
-     * @param modelName      model name
-     * @param getByIdsParams the record ids; other parameters are ignored
+     * @param modelName model name
+     * @param params    the record ids, and optionally the custom permissions to answer for on each
      * @return one entry per id
      */
     @PostMapping(value = "/getRecordAccess")
-    @Operation(description = "The caller's access to each record: hidden / read-only sensitive sets and available actions.")
+    @Operation(description = "The caller's access to each record: hidden / read-only sensitive sets, available actions,"
+            + " and which of the custom permissions asked about the caller may use on it.")
     public ApiResponse<List<RecordAccess>> getRecordAccess(@PathVariable String modelName,
-                                                           @RequestBody GetByIdsParams getByIdsParams) {
-        List<K> ids = IdUtils.formatIds(modelName, getByIdsParams.getIds());
+                                                           @RequestBody RecordAccessParams params) {
+        List<K> ids = IdUtils.formatIds(modelName, params.getIds());
         this.validateIds(ids);
-        return ApiResponse.success(permissionService.getRecordAccess(modelName, ids));
+        return ApiResponse.success(params.getPermissions() == null || params.getPermissions().isEmpty()
+                ? permissionService.getRecordAccess(modelName, ids)
+                : permissionService.getRecordAccess(modelName, ids, params.getPermissions()));
     }
 
     /**

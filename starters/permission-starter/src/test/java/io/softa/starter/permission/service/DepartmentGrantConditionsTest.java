@@ -21,6 +21,7 @@ import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.context.ContextUtils;
 import io.softa.framework.base.context.EmpInfo;
 import io.softa.framework.base.enums.Operator;
+import io.softa.framework.base.exception.PermissionException;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.RecordAccess;
@@ -42,6 +43,7 @@ import io.softa.starter.permission.spi.ScopeRule;
 import io.softa.starter.permission.spi.ScopeType;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -184,6 +186,49 @@ class DepartmentGrantConditionsTest {
         List<RecordAccess> access = ContextHolder.callWith(ctx, () -> service.getRecordAccess(TICKET, List.of(1L)));
 
         assertThat(access.getFirst().actions()).doesNotContain(AccessType.UPDATE);
+    }
+
+    @Test
+    @DisplayName("a custom permission stays within the grant on a model the role views past it")
+    @SuppressWarnings("unchecked")
+    void aCustomPermissionTakesNoExemption() {
+        String view = "permission.ticket.view";
+        String cancel = "permission.ticket.cancel";
+        RoleGrant grant = role(Set.of("1/10"), Set.of(), Set.of(TICKET));
+        grant.setPermissions(new HashSet<>(Set.of(view, cancel)));
+        PermissionInfo pi = new PermissionInfo();
+        pi.setRoleGrants(List.of(grant));
+        pi.setPermissions(Set.of(view, cancel));
+        PermissionSnapshotProvider provider = mock(PermissionSnapshotProvider.class);
+        when(provider.get(anyLong(), anyLong())).thenReturn(pi);
+        EndpointIndex index = mock(EndpointIndex.class);
+        when(index.modelActionPermissions(TICKET, "view")).thenReturn(Set.of(view));
+        ScopeApplicabilityResolver applicability = mock(ScopeApplicabilityResolver.class);
+        when(applicability.applicableFor(TICKET)).thenReturn(Set.of(ScopeType.ALL));
+        ScopeRuleCompiler compiler = mock(ScopeRuleCompiler.class);
+        ModelService<Long> modelService = (ModelService<Long>) mock(ModelService.class);
+        // The ticket sits outside the granted department: any filter naming the department misses it.
+        when(modelService.getIds(eq(TICKET), any(Filters.class))).thenAnswer(inv ->
+                inv.getArgument(1).toString().contains("\"1/10\"") ? List.of() : List.of(1L));
+        when(modelService.count(eq(TICKET), any(Filters.class))).thenAnswer(inv ->
+                inv.getArgument(1).toString().contains("\"1/10\"") ? 0L : 1L);
+        PermissionServiceImpl service = new PermissionServiceImpl(provider, compiler, null, modelService,
+                applicability, () -> index);
+        Context ctx = new Context();
+        ctx.setTenantId(1L);
+        ctx.setUserId(2L);
+
+        ContextHolder.callWith(ctx, () -> {
+            assertThat(service.getRecordAccess(TICKET, List.of(1L), List.of(cancel)))
+                    .as("viewed past the grant, but not offered the cancel")
+                    .singleElement().satisfies(a -> assertThat(a.permissions()).isEmpty());
+            assertThat(service.holdsOn(TICKET, List.of(1L), Set.of(cancel))).isFalse();
+            assertThatThrownBy(() -> service.checkIdsAccessHeldBy(TICKET, List.of(1L), AccessType.READ,
+                    Set.of(cancel))).isInstanceOf(PermissionException.class);
+            assertThat(service.appendScopeAccessFiltersHeldBy(TICKET, new Filters(), AccessType.READ,
+                    Set.of(cancel)).toString()).contains("\"1/10\"");
+            return null;
+        });
     }
 
     @Test
