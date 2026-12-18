@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import lombok.extern.slf4j.Slf4j;
 
+import io.softa.framework.base.context.ContextUtils;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
@@ -195,8 +196,12 @@ public class UserRoleRelServiceImpl extends EntityServiceImpl<UserRoleRel, Long>
                     .filter(r -> role.getId().equals(r.getRoleId()))
                     .map(UserRoleRel::getId)
                     .toList();
-            long toRemove = count(RoleHolders.inForce(new Filters().in(UserRoleRel::getId, ofRole)));
-            long currentHolders = count(RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, role.getId())));
+            // Counted as the system: how many hold the role does not depend on which accounts the caller
+            // may read, and a condition on the account's status is narrowed to those.
+            long toRemove = ContextUtils.withoutPermissionChecks(
+                    () -> count(RoleHolders.inForce(new Filters().in(UserRoleRel::getId, ofRole))));
+            long currentHolders = ContextUtils.withoutPermissionChecks(
+                    () -> count(RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, role.getId()))));
             if (toRemove > 0 && currentHolders - toRemove <= 0) {
                 throw new BusinessException(
                         "Cannot revoke the last holder of system role '" + role.getName()

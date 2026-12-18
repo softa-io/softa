@@ -24,6 +24,7 @@ import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.message.MessageScope;
 import io.softa.framework.base.utils.Assert;
+import io.softa.framework.base.utils.PhoneUtils;
 import io.softa.framework.base.utils.SFunction;
 import io.softa.framework.orm.annotation.CrossTenant;
 import io.softa.framework.orm.annotation.SkipPermissionCheck;
@@ -552,51 +553,86 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             throw new BusinessException(CONSULTANT_REOPENS_BY_GRANT);
         }
         AccountStatus closedWith = account.getClosedStatus();
-        boolean toInvite = closedWith == null || closedWith == AccountStatus.PENDING
-                || closedWith == AccountStatus.INVITED;
+        boolean toInvite = closedWith == null || CONTACTS_EDITABLE.contains(closedWith);
+        // Awaiting an invitation, the contacts are the employee record's, as for a re-hire: HR may have
+        // corrected it since. A joined account's are its holder's, and come back as they left.
+        String email = this.takenBack(account, toInvite
+                ? StringUtils.defaultIfBlank(this.archiveWorkContacts(accountId).email(), account.getClosedEmail())
+                : account.getClosedEmail(), "email");
+        String mobile = this.takenBack(account, toInvite
+                ? StringUtils.defaultIfBlank(this.archivePersonalMobile(accountId), account.getClosedMobile())
+                : account.getClosedMobile(), "mobile");
+        if (!toInvite && email == null && mobile == null && !this.signsInWithPassword(account)) {
+            // Nothing a code could go to and no password: Active, it would be an account nobody can enter and
+            // nothing says so. Pending, HR sees it wants a contact and an invitation.
+            log.warn("Account {} comes back awaiting an invitation: neither its email nor its mobile could be"
+                    + " given back, and it has no password", account.getId());
+            toInvite = true;
+        }
         AccountStatus reopened = toInvite ? AccountStatus.PENDING : closedWith;
         if (toInvite) {
             // Joined or not, they accept an invitation to come in: nothing signs them in before it.
             account.setActivationTime(null);
             credentialService.clearPassword(account.getId());
         }
-        String email = this.takenBack(account, account.getClosedEmail(), "email");
-        String mobile = this.takenBack(account, account.getClosedMobile(), "mobile");
-        if (email != null) {
-            account.setEmail(email);
-            account.setClosedEmail(null);
-        }
-        if (mobile != null) {
-            account.setMobile(mobile);
-            account.setClosedMobile(null);
-        }
-        account.setStatus(reopened);
+        account.setEmail(email);
+        account.setMobile(mobile);
+        // Given back or not, what it closed with is done with: left on an open account, a later close
+        // that had no email of its own would keep this one, and a later undoing would restore it.
+        account.setClosedEmail(null);
+        account.setClosedMobile(null);
         account.setClosedStatus(null);
-        // Written before it is logged: the log keeps its own transaction, and would go on saying the
-        // account came back after a refused write had left it closed.
+        account.setStatus(reopened);
         this.updateOne(account, false);
-        if (email != null) {
-            UserSecurityLog restored = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
-                    SecurityLogSource.SYSTEM, account);
-            restored.setNewValue(ContactMasking.email(email));
-            restored.setReason(REINSTATED);
-            securityLog.record(restored);
-        }
-        // A status change, whatever it returns to: back to Frozen is the freeze standing, not a new one.
-        UserSecurityLog back = securityLog.entry(SecurityAction.STATUS_CHANGED, SecurityLogSource.SYSTEM, account);
-        back.setOldValue(AccountStatus.DEACTIVATED.name());
-        back.setNewValue(reopened.name());
-        back.setReason(REINSTATED);
-        securityLog.record(back);
+        // Logged once the caller's transaction commits: the log keeps its own transaction, and would go on
+        // saying the account came back after the undoing it is part of was rolled back.
+        String restoredEmail = email;
+        boolean passwordGone = toInvite;
+        AfterCommit.run("security log of a reinstated account", () -> {
+            if (restoredEmail != null) {
+                UserSecurityLog restored = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
+                        SecurityLogSource.SYSTEM, account);
+                restored.setNewValue(ContactMasking.email(restoredEmail));
+                restored.setReason(REINSTATED);
+                securityLog.record(restored);
+            }
+            // A status change, whatever it returns to: back to Frozen is the freeze standing, not a new one.
+            UserSecurityLog back = securityLog.entry(SecurityAction.STATUS_CHANGED, SecurityLogSource.SYSTEM, account);
+            back.setOldValue(AccountStatus.DEACTIVATED.name());
+            back.setNewValue(reopened.name());
+            back.setReason(passwordGone ? REINSTATED_TO_INVITE : REINSTATED);
+            securityLog.record(back);
+        });
         log.info("Account {} reinstated as {}.", account.getId(), reopened);
         return true;
     }
 
-    /** The contact the account closed with, or null when it had none or another account of the tenant has it now. */
+    /** Why the security log says an account came back with no password, to be invited. */
+    static final String REINSTATED_TO_INVITE = "Reinstated, to be invited";
+
+    /** Whether the account can be entered with a password: it has a user name and one is set. */
+    private boolean signsInWithPassword(UserAccount account) {
+        return StringUtils.isNotBlank(account.getUsername()) && credentialService.hasPassword(account.getId());
+    }
+
+    /**
+     * The contact to give back, or null: when there is none, when another account of the tenant has it now,
+     * or when it is a mobile the account could not be saved with — one stored before numbers were held to
+     * E.164, which the write would refuse, and the whole undoing with it.
+     */
     private String takenBack(UserAccount account, String contact, String kind) {
         String wanted = workContact(contact);
         if (wanted == null) {
             return null;
+        }
+        if ("mobile".equals(kind)) {
+            String canonical = PhoneUtils.canonical(wanted);
+            if (!PhoneUtils.isE164(canonical) || !PhoneUtils.hasDigitsOfItsCountry(canonical)) {
+                log.warn("Account {} reopened without its mobile: it is not a number a code can be sent to",
+                        account.getId());
+                return null;
+            }
+            wanted = canonical;
         }
         if (this.contactHolderInTenant(account.getTenantId(), wanted, account.getId()).isPresent()) {
             log.warn("Account {} reopened without its {}: another account took it", account.getId(), kind);

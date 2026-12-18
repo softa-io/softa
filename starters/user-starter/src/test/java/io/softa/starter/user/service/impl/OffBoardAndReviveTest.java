@@ -303,8 +303,69 @@ class OffBoardAndReviveTest {
 
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         assertThat(account.getMobile()).isNull();
-        assertThat(account.getClosedMobile()).isEqualTo(MOBILE);
         assertThat(account.getEmail()).isEqualTo(EMAIL);
+        // Not kept for another time: a later close without a mobile would otherwise restore this one.
+        assertThat(account.getClosedMobile()).isNull();
+    }
+
+    @Test
+    void undone_aMobileNoCodeCanBeSentTo_isLeftBehind_ratherThanRefusingTheWrite() {
+        UserAccount account = closedWith(AccountStatus.ACTIVE);
+        account.setClosedMobile("13800138000");
+
+        assertThat(accountService.reinstate(ACCOUNT)).isTrue();
+
+        assertThat(account.getMobile()).isNull();
+        assertThat(account.getEmail()).isEqualTo(EMAIL);
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void undone_aJoinedAccountNothingReaches_awaitsAnInvitation_unlessItSignsInWithAPassword() {
+        UserAccount account = closedWith(AccountStatus.ACTIVE);
+        accounts.add(200L, ACME, AccountStatus.ACTIVE, other -> {
+            other.setMobile(MOBILE);
+            other.setEmail(EMAIL);
+        });
+
+        assertThat(accountService.reinstate(ACCOUNT)).isTrue();
+
+        // Active with no contact and no password, nobody could enter it and nothing would say so.
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
+        assertThat(account.getActivationTime()).isNull();
+
+        account.setStatus(AccountStatus.DEACTIVATED);
+        account.setClosedStatus(AccountStatus.ACTIVE);
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(true);
+
+        accountService.reinstate(ACCOUNT);
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void undone_anAccountAwaitingAnInvitation_takesTheContactsOnTheEmployeeRecord() {
+        UserAccount account = closedWith(AccountStatus.PENDING);
+        doReturn(new WorkContacts("alice.w@acme.com", null)).when(accountService).archiveWorkContacts(ACCOUNT);
+        doReturn("+6591234567").when(accountService).archivePersonalMobile(ACCOUNT);
+
+        accountService.reinstate(ACCOUNT);
+
+        assertThat(account.getEmail()).isEqualTo("alice.w@acme.com");
+        assertThat(account.getMobile()).isEqualTo("+6591234567");
+    }
+
+    @Test
+    void undone_aJoinedAccount_keepsItsOwnContacts_whateverTheEmployeeRecordSays() {
+        UserAccount account = closedWith(AccountStatus.ACTIVE);
+        doReturn(new WorkContacts("alice.w@acme.com", null)).when(accountService).archiveWorkContacts(ACCOUNT);
+        doReturn("+6591234567").when(accountService).archivePersonalMobile(ACCOUNT);
+
+        accountService.reinstate(ACCOUNT);
+
+        // They are what its holder signs in with.
+        assertThat(account.getEmail()).isEqualTo(EMAIL);
+        assertThat(account.getMobile()).isEqualTo(MOBILE);
     }
 
     @Test

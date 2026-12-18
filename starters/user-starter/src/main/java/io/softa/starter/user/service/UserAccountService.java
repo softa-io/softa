@@ -115,12 +115,18 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * <p>For a termination withdrawn or moved ahead — not a re-hire, which {@link #rehire} and
      * {@link #reviveAccount} reopen for an invitation to be accepted. The status goes back to the one
      * the account closed with, and the email and the mobile come back, each unless another account of
-     * the tenant took it meanwhile. The password and the roles never left. Sessions stay ended: the
-     * holder signs in again.
+     * the tenant took it meanwhile or it is a mobile no code can be sent to. The password and the roles
+     * never left. Sessions stay ended: the holder signs in again. What it closed with is then cleared,
+     * given back or not.
      *
-     * <p>Two come back as {@code PENDING}, for HR to invite: an account that was only invited, whose
-     * link closing revoked, and one closed before its status was kept, which may have been frozen or
-     * never joined: it must not open by itself.
+     * <p>Three come back as {@code PENDING}, with no password, for HR to invite — and with the contacts
+     * on the employee record, as for a re-hire, falling back on the ones it closed with: an account that
+     * was not joined yet (an invited one's link was revoked by closing); one closed before its status
+     * was kept, which may have been frozen or never joined, and must not open by itself; and a joined
+     * one left with neither email nor mobile nor a password to sign in with, which nobody could enter.
+     *
+     * <p>A contact another account takes between the check and the write fails the write on the
+     * tenant's unique index, and the caller's transaction with it: undone again, it comes back without.
      *
      * @param accountId the account to reopen; null, or one that is not closed, is left alone
      * @return whether it was closed and is reopened

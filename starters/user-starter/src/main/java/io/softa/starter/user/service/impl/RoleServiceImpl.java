@@ -17,6 +17,7 @@ import io.softa.framework.orm.service.impl.EntityServiceImpl;
 import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.event.RoleNavigationChangedEvent;
+import io.softa.starter.user.service.RoleHolders;
 import io.softa.starter.user.service.RoleService;
 
 /**
@@ -142,14 +143,22 @@ public class RoleServiceImpl extends EntityServiceImpl<Role, Long> implements Ro
      * already withholds Delete until every assignment is revoked; this holds the API to the same rule.
      * Counted as the system — whether a role is held does not depend on which assignments the caller
      * may read.
+     *
+     * <p>A closed account keeps its roles and holds none ({@link RoleHolders}): it does not keep a role
+     * from being deleted, and what it kept of the role goes with it.
      */
     private void guardNoMembers(List<Long> ids) {
         if (ids == null || ids.isEmpty()) return;
-        long held = ContextUtils.withoutPermissionChecks(
-                () -> modelService.count(USER_ROLE_REL, new Filters().in("roleId", ids)));
-        if (held > 0) {
-            throw new BusinessException("Revoke all role assignments before deleting.");
-        }
+        ContextUtils.withoutPermissionChecks(() -> {
+            Filters ofRoles = new Filters().in("roleId", ids);
+            if (modelService.count(USER_ROLE_REL, RoleHolders.inForce(ofRoles)) > 0) {
+                throw new BusinessException("Revoke all role assignments before deleting.");
+            }
+            if (modelService.count(USER_ROLE_REL, new Filters().in("roleId", ids)) > 0) {
+                modelService.deleteByFilters(USER_ROLE_REL, new Filters().in("roleId", ids));
+            }
+            return null;
+        });
     }
 
     /**

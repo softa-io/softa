@@ -51,8 +51,9 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
     void setPassword(UserAccount account, String rawPassword);
 
     /**
-     * Remove the account's password, lock and failure count: the account is closed, reopened for a
-     * re-hire, or handed back to be joined again. It signs in with a verification code until a new
+     * Remove the account's password, lock and failure count: the account is reopened for a re-hire,
+     * handed back to be joined again, or is a consultant's being closed. An employee's account keeps
+     * its password while closed, for a termination undone. It signs in with a verification code until a new
      * password is set.
      */
     void clearPassword(Long accountId);

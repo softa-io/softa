@@ -60,7 +60,7 @@ A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `closedStatus` (the status it closed with, given back when the termination is undone), `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time Kept out of export and import: an invitation is found by its token hash, so a row written from a file would be a password link nobody sent. |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
@@ -224,9 +224,32 @@ app is not invited, or is frozen.
   closed before `closedStatus` was kept, which may have been frozen or never joined. A re-hire
   (`rehire` / `reviveAccount`) clears the password and the roles instead. A consultant's account
   closes with neither: authorizing the consultant again reopens it with no step that would clear them.
+  `reinstate` never fails for a contact it cannot give back — taken by another account, or a mobile no
+  code can be sent to: the account comes back without it, and what it closed with is cleared either way.
+  A joined account left with neither contact and no password comes back `PENDING` as well, since nobody
+  could enter it. An account awaiting an invitation takes the contacts on its employee record, as a
+  re-hire does. `closedStatus`, `closedEmail` and `closedMobile` are written by off-boarding only: the
+  account endpoints drop them from a write. An application that opens another way to write `UserAccount`
+  rows (an import, a flow) must keep them out of it, as it must `status`.
+
+  **Transition.** `closedStatus` is a new column. Where the scanner-scope includes
+  `io.softa.starter.user.entity` it applies itself at boot. An environment with an empty scanner-scope
+  needs the column and its catalog row before the new jar starts — without them a close stores no
+  status, silently, and every termination undone afterwards brings the account back `PENDING` with its
+  password cleared:
+
+  ```sql
+  ALTER TABLE user_account ADD COLUMN closed_status VARCHAR(64);
+  -- plus the sys_field row of UserAccount.closedStatus, copied from an environment the scanner manages
+  ```
+
+  Accounts closed before the upgrade have no `closedStatus` and no roles or password left: undone, they
+  come back `PENDING`, and the application gives them whatever role everyone starts with.
 - **The roles of a closed account make it nobody's holder.** Who is an administrator, an approver, or
   the last holder of a role someone must hold is read through `RoleHolders.inForce`, which leaves
-  closed accounts out. The role pages list them, as they list a frozen account's. A dynamic role is
+  closed accounts out — and so must an application's own reads of `UserRoleRel` that ask who holds a
+  role. The role pages list them, as they list a frozen account's; a role held by closed accounts only
+  can be deleted, and their memberships go with it. A dynamic role is
   the exception: the sync takes it off a closed account as off a frozen one, and gives it back on the
   next sync after the account reopens. Closing the last administrator is not refused, only logged
   (WARN): the application ending the employment is the one to ask for a successor first.
@@ -260,7 +283,7 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   `UserAccount`, so the role wizard, a bulk grant, a dynamic role rule, an import and the account
   form are all covered). An account no code reached before the edit is not held to it — the rule
   refuses making things worse, and an application lists the accounts already in that state itself.
-  Closing an account is not that: off-boarding moves both aside and takes the roles with them.
+  Closing an account is not that: off-boarding moves both aside, and nobody signs in to a closed account.
 - **Only an administrator moves an administrator's codes.** Update Login Contacts (`resetWorkContacts`) and
   Unbind & Re-invite on an account holding Tenant Admin are refused unless the caller holds Tenant
   Admin too, or is the platform's super-administrator — whatever the caller's permissions say
