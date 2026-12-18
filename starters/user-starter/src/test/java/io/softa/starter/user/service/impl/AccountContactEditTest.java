@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.starter.user.entity.UserAccount;
@@ -14,6 +15,8 @@ import io.softa.starter.user.enums.AccountStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -32,6 +35,11 @@ class AccountContactEditTest {
 
     private final UserAccountServiceImpl accountService = spy(new UserAccountServiceImpl());
     private final AccountRows accounts = AccountRows.behind(accountService);
+    private final AdministratorAccounts administrators = mock(AdministratorAccounts.class);
+
+    AccountContactEditTest() {
+        ReflectionTestUtils.setField(accountService, "administrators", administrators);
+    }
 
     private UserAccount given(AccountStatus status, String email, String mobile) {
         return accounts.add(ACCOUNT, 1L, status, account -> {
@@ -115,6 +123,20 @@ class AccountContactEditTest {
     void aRowNotTouchingContacts_isWrittenWithoutLookingAnythingUp() {
         assertThat(edit(patch("preferredName", "Ann"))).isTrue();
         verify(accountService, never()).getById(any());
+    }
+
+    @Test
+    void anAdministratorsAccountNobodyHasJoinedYet_takesTheEditOnlyFromAnAdministrator() {
+        // The invitation goes wherever these point.
+        UserAccount account = given(AccountStatus.INVITED, "admin@acme.com", null);
+        doThrow(new BusinessException(
+                "Only a tenant administrator can change the mobile or email of a tenant administrator's account."))
+                .when(administrators).requireAdministratorFor(account, "change the mobile or email of");
+
+        assertThatThrownBy(() -> edit(patch("email", "hr@acme.com")))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Only a tenant administrator");
+        // Saved with its contacts as they are, it is anybody's who may edit the form.
+        assertThat(edit(patch("email", "Admin@acme.com", "preferredName", "Ann"))).isTrue();
     }
 
     @Test

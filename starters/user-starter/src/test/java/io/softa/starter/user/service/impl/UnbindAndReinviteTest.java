@@ -179,6 +179,28 @@ class UnbindAndReinviteTest {
     }
 
     @Test
+    void itSaysWhetherTheInvitationCouldBeSent() {
+        given(AccountStatus.ACTIVE);
+
+        assertThat(invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR)).isTrue();
+    }
+
+    @Test
+    void whenNothingCanCarryTheInvitation_theAccountIsStillUnbound_andTheCallerIsTold() {
+        // No email on the record, and a mobile in a country no text reaches: the wrong person is out
+        // either way, and the link is there to copy.
+        UserAccount account = given(AccountStatus.ACTIVE);
+        when(accountService.archiveWorkContacts(ACCOUNT)).thenReturn(new WorkContacts(null, null));
+        doThrow(new BusinessException("No SMS provider configured for region CN"))
+                .when(messageService).requireSmsRoute(any());
+
+        assertThat(invitationService.unbindAndReinvite(ACCOUNT, "Wrong hire", OPERATOR)).isFalse();
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+        verify(invitationService).createOne(any(UserInvitation.class));
+    }
+
+    @Test
     void theAccountIsHandedBack_writtenWithTheOverloadThatKeepsNulls() {
         // The trap: updateOne(entity) drops null keys, so the detach would silently not happen.
         UserAccount account = given(AccountStatus.ACTIVE);

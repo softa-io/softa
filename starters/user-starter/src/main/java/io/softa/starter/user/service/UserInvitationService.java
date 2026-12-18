@@ -185,8 +185,11 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
      * @param reason required, at most 500 characters. Mandatory because this is the one operation
      *               that takes an account from its holder while the account keeps its authority, and
      *               "who did this and why" is the only thing a later review has to go on
+     * @return whether the new invitation could be sent. False when the record's mobile is in a
+     *         country no text reaches and there is no email: the account is unbound and its link is
+     *         issued all the same, for the caller to copy and pass on
      */
-    void unbindAndReinvite(Long userId, String reason, Long operatedBy);
+    boolean unbindAndReinvite(Long userId, String reason, Long operatedBy);
 
     /**
      * Self-service forgot-password: mail a PASSWORD_RESET link for the account registered with this

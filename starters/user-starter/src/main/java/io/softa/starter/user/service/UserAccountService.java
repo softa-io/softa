@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 
 import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.orm.service.EntityService;
+import io.softa.starter.user.dto.InviteContacts;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
@@ -20,7 +21,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     /**
      * Put a new mobile on one account. For a joined account whose holder changed the number, or
      * whose number HR reset — an account nobody has joined yet takes its mobile from the employee
-     * record ({@link #syncInviteMobile}).
+     * record ({@link #syncInviteContacts}).
      *
      * <p>The account alone: the application's own copy of a number — the personal phone on an
      * employee record, say — is not written and nobody is told. A consultant's account is the one
@@ -34,7 +35,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     /**
      * Put a new email on one account. On the same terms as {@link #changeMobile}: for a joined
      * account whose holder changed the address, or whose address HR reset — an account nobody has
-     * joined yet takes its email from the employee record ({@link #syncInviteEmail}).
+     * joined yet takes its email from the employee record ({@link #syncInviteContacts}).
      */
     void changeEmail(Long accountId, String email);
 
@@ -181,28 +182,30 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     String noticeTimeOf(UserAccount account);
 
     /**
-     * Why the employee record's new Work Email cannot go on this account, or null when it can: the
-     * account is not joined yet ({@link #syncInviteEmail}) and another account of the same tenant
-     * holds the address. The same address in another tenant is another account, and no obstacle.
-     * Asked before the employee record is saved, so the record and the account cannot disagree.
+     * Why the employee record's new Work Email or personal mobile cannot go on this account, or null
+     * when they can — asked before the employee record is saved, so the record and the account
+     * cannot disagree. Only an account nobody has joined takes them ({@link #syncInviteContacts}),
+     * and only a value that differs from the account's counts. Two grounds:
+     * <ul>
+     *   <li>another account of the same tenant holds the email (the same address in another tenant
+     *       is another account, and no obstacle);</li>
+     *   <li>the account is a tenant administrator's and the caller is not one
+     *       ({@code AdministratorAccounts.requireAdministratorFor}): whoever may edit the record
+     *       would otherwise put their own address on it and receive the administrator's
+     *       invitation.</li>
+     * </ul>
      */
-    String inviteEmailRefusal(Long accountId, String email);
+    String inviteContactsRefusal(Long accountId, InviteContacts contacts);
 
     /**
-     * The employee record's Work Email changed: before the account is joined (Pending / Invited)
-     * its email — where the invitation goes — follows the record; after that the email is its
-     * holder's to change, or HR's to reset ({@link #resetWorkContacts}), and this does nothing.
-     * Refused with {@code EMAIL_TAKEN} on the grounds of {@link #inviteEmailRefusal}.
+     * The employee record's Work Email or personal mobile changed: before the account is joined
+     * (Pending / Invited) its email and mobile — where the invitation goes — follow the record;
+     * after that they are its holder's to change, or HR's to reset ({@link #resetWorkContacts}),
+     * and this does nothing. Both go in one write, so a save that clears one and fills in the other
+     * never leaves the account, for a moment, with neither. Refused on the grounds of
+     * {@link #inviteContactsRefusal}, with {@code EMAIL_TAKEN} for a held email.
      */
-    void syncInviteEmail(Long accountId, String email);
-
-    /**
-     * The employee record's personal mobile changed: before the account is joined (Pending /
-     * Invited) its mobile — where the invitation goes — follows the record; after that the mobile
-     * is its holder's to change, or HR's to reset ({@link #resetWorkContacts}), and this does
-     * nothing.
-     */
-    void syncInviteMobile(Long accountId, String mobile);
+    void syncInviteContacts(Long accountId, InviteContacts contacts);
 
     /**
      * The employee record's number or name changed: the account's user name and the name shown for

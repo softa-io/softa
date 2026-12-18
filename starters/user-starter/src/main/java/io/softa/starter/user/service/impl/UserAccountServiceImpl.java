@@ -37,6 +37,7 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
+import io.softa.starter.user.dto.InviteContacts;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
@@ -670,50 +671,76 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     @SkipPermissionCheck
     @CrossTenant
     @Override
-    public String inviteEmailRefusal(Long accountId, String email) {
-        String wanted = workContact(email);
+    public String inviteContactsRefusal(Long accountId, InviteContacts contacts) {
         UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
-        // Only an account nobody has joined takes the record's email (syncInviteEmail), so only there
-        // is there anything to refuse.
-        if (wanted == null || account == null || !CONTACTS_EDITABLE.contains(account.getStatus())) {
+        InviteContactChange change = InviteContactChange.of(account, contacts);
+        if (!change.any()) {
             return null;
         }
-        // This tenant only: the same address in another tenant is another account.
-        return this.contactHolderInTenant(account.getTenantId(), wanted, accountId).isPresent() ? EMAIL_USED : null;
-    }
-
-    @SkipPermissionCheck
-    @CrossTenant
-    @Override
-    @Transactional
-    public void syncInviteEmail(Long accountId, String email) {
-        UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
-        String wanted = workContact(email);
-        if (account == null || !CONTACTS_EDITABLE.contains(account.getStatus())
-                || Objects.equals(StringUtils.lowerCase(wanted), StringUtils.lowerCase(account.getEmail()))) {
-            return;
-        }
-        String refusal = this.inviteEmailRefusal(accountId, wanted);
+        String refusal = administrators.administratorRefusal(account, CHANGE_CONTACTS);
         if (refusal != null) {
-            throw AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN, refusal);
+            return refusal;
         }
-        account.setEmail(wanted);
-        this.updateOne(account, false);
+        // This tenant only: the same address in another tenant is another account.
+        return change.emailChanges() && change.email() != null
+                && this.contactHolderInTenant(account.getTenantId(), change.email(), accountId).isPresent()
+                ? EMAIL_USED : null;
     }
 
     @SkipPermissionCheck
     @CrossTenant
     @Override
     @Transactional
-    public void syncInviteMobile(Long accountId, String mobile) {
+    public void syncInviteContacts(Long accountId, InviteContacts contacts) {
         UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
-        String wanted = workContact(mobile);
-        if (account == null || !CONTACTS_EDITABLE.contains(account.getStatus())
-                || Objects.equals(LoginIdentifiers.normalize(wanted), LoginIdentifiers.normalize(account.getMobile()))) {
+        InviteContactChange change = InviteContactChange.of(account, contacts);
+        if (!change.any()) {
             return;
         }
-        account.setMobile(wanted);
+        String refusal = this.inviteContactsRefusal(accountId, contacts);
+        if (refusal != null) {
+            throw EMAIL_USED.equals(refusal)
+                    ? AccountErrorCodes.refusal(AccountErrorCodes.EMAIL_TAKEN, refusal)
+                    : new BusinessException(refusal);
+        }
+        if (change.emailChanges()) {
+            account.setEmail(change.email());
+        }
+        if (change.mobileChanges()) {
+            account.setMobile(change.mobile());
+        }
+        // One write for both: an administrator's account must keep a contact (TenantAdminContactValidator),
+        // and a save that clears the email and fills in the mobile has one throughout.
         this.updateOne(account, false);
+    }
+
+    /** Finishes "Only a tenant administrator can …" for a move of where the invitation goes. */
+    private static final String CHANGE_CONTACTS = "change the mobile or email of";
+
+    /**
+     * What an employee record's save would change on the account that follows it: nothing on an
+     * account somebody has joined, and nothing for a value the account already has.
+     */
+    private record InviteContactChange(boolean emailChanges, String email, boolean mobileChanges, String mobile) {
+
+        static InviteContactChange of(UserAccount account, InviteContacts contacts) {
+            if (account == null || contacts == null || !CONTACTS_EDITABLE.contains(account.getStatus())) {
+                return new InviteContactChange(false, null, false, null);
+            }
+            String email = workContact(contacts.email());
+            String mobile = workContact(contacts.mobile());
+            return new InviteContactChange(
+                    contacts.emailSent() && !Objects.equals(StringUtils.lowerCase(email),
+                            StringUtils.lowerCase(account.getEmail())),
+                    email,
+                    contacts.mobileSent() && !Objects.equals(LoginIdentifiers.normalize(mobile),
+                            LoginIdentifiers.normalize(account.getMobile())),
+                    mobile);
+        }
+
+        boolean any() {
+            return emailChanges || mobileChanges;
+        }
     }
 
     @SkipPermissionCheck
@@ -1098,6 +1125,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
                 || row.containsKey(MOBILE_FIELD) && !sameContact(account.getMobile(), (String) row.get(MOBILE_FIELD));
         if (changed && !CONTACTS_EDITABLE.contains(account.getStatus())) {
             throw new BusinessException(RESET_INSTEAD);
+        }
+        // Not joined yet: the invitation goes wherever these point, so on an administrator's account
+        // they are an administrator's to move.
+        if (changed) {
+            administrators.requireAdministratorFor(account, CHANGE_CONTACTS);
         }
     }
 

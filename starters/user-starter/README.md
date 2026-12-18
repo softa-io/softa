@@ -245,8 +245,14 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   (`AdministratorAccounts.requireAdministratorFor`). Both take the new mobile and email from the
   employee record, which HR edits; without this, HR writes their own number there, resets the
   administrator, and signs in as them with a code.
-- An application that clears an account's email from its own records (`syncInviteEmail`, before the
+- **The same before the account is joined.** While an account holding Tenant Admin is Pending or
+  Invited, its mobile and email are where the invitation goes, so moving them (the employee record
+  through `syncInviteContacts`, or the account form), sending the invitation (`invite`) and copying
+  its link (`invitationLink`) are an administrator's too. Otherwise HR puts their own address on the
+  record, invites, and joins as the administrator. A scheduled send has no user behind it and passes.
+- An application that clears an account's email from its own records (`syncInviteContacts`, before the
   account is joined) meets the second rule too: the write is refused with the validator's sentence.
+  The email and the mobile go in one write, so clearing one while filling in the other is not.
 
 Every account of the platform tenant, and a consultant's, signs in with a verification code only
 (`AdministratorAccounts.codeOnly`): no reset link is copied for it, and forgot-password does
@@ -307,7 +313,7 @@ to lists, plus:
 | `freezeAccount` / `unfreezeAccount` / `unfreezeAccounts` | Suspend an account (not the password lockout, which is automatic) |
 | `rehire` | Reopen a closed (`DEACTIVATED`) account on its own row: Pending again, with the contacts on its employee record (else the ones it closed with), no roles and no password |
 | `resetWorkContacts` | Update Login Contacts: a joined account's mobile and email become the personal mobile and the Work Email on its employee record — that account alone; the same person's account in another tenant is another account. A value the record lacks leaves the account's; refused when neither would change (`CONTACTS_UNCHANGED`) or another account of the tenant has the number or the address. Every device of the account is signed out; the old number and the old email are told, one notice each (`user.reset-user` about the mobile, `user.enterprise-email-changed` about the email), and each value reset is a `ResetUser` row in the security log |
-| `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do |
+| `unbindAndReinvite` | An account the wrong person joined: sign them out, put the account back to Invited with the mobile and email on its employee record, and invite again. On a Tenant Admin's account, an administrator's to do. Answers whether the invitation could be sent: `false` when the record has no email and its mobile is in a country no text reaches — the account is unbound all the same, and `invitationLink` gives the link to pass on |
 | `logout`, `getMyAccount`, `changeMyPassword` | The caller's own account. Its name is not the holder's to change: the application that keeps the person's record writes it (`syncNames`) |
 
 `GET /me/userInfo` returns the session's `UserInfo`, which sign-in also returns. Besides the
@@ -669,8 +675,9 @@ Inject the service interfaces:
   comes into existence: Pending, no password, nobody contacted; always a new row), `newAccountRefusal(username, email, mobile)` (the
   same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
   `offBoard(accountId)` (closes the account: password, roles and sessions gone, email and mobile
-  moved to `closedEmail` / `closedMobile`), `syncInviteEmail` / `syncInviteMobile` (the employee
-  record's contacts onto an account nobody has joined yet), `syncNames(accountId, username, fullName)` (its number and
+  moved to `closedEmail` / `closedMobile`), `syncInviteContacts` (the employee record's Work Email and
+  personal mobile onto an account nobody has joined yet, in one write; `inviteContactsRefusal` asks
+  ahead why it would be refused), `syncNames(accountId, username, fullName)` (its number and
   name onto the account's user name and name), `changeMobile` / `changeEmail`.
 - `UserInvitationService` — `invitationLink(accountId, issuedBy)` / `resetPasswordLink(accountId, issuedBy)`
   (a link to hand over, with what the message carrying it says; see *REST API*).
@@ -689,8 +696,8 @@ Inject the service interfaces:
 An account's own mobile and email are the account's. A change its holder makes
 (`/me/{contact}/confirm`) or HR's Update Login Contacts writes the account and nothing else — no event is
 published for the application to copy the value onto its records. The other direction is the
-application's to call, and only until the account is joined: `syncInviteEmail` and
-`syncInviteMobile` carry what HR wrote on the employee record onto an account nobody has joined yet,
+application's to call, and only until the account is joined: `syncInviteContacts` carries
+what HR wrote on the employee record onto an account nobody has joined yet,
 where the invitation goes. After that a change on the record reaches the account only through Reset
 User.
 

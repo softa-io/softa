@@ -173,6 +173,35 @@ class InvitationDeliveryTest {
         verify(service).createOne(any(UserInvitation.class));
     }
 
+    // ── an administrator's invitation is an administrator's to send ──
+
+    @Test
+    void anAdministratorsAccount_isInvitedOnlyByAnAdministrator_andARefusalSendsNothing() {
+        doThrow(new BusinessException("Only a tenant administrator can invite a tenant administrator's account."))
+                .when(administrators).requireAdministratorFor(account, "invite");
+
+        assertThatThrownBy(this::invite).hasMessageContaining("Only a tenant administrator");
+
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
+        verify(service, never()).createOne(any(UserInvitation.class));
+        verifyNoInteractions(messageService);
+    }
+
+    @Test
+    void anAdministratorsLink_isCopiedOnlyByAnAdministrator() {
+        // Whoever holds the link receives the code prompt: HR, having put their own address on the
+        // record, would join as the administrator.
+        account.setStatus(AccountStatus.INVITED);
+        doThrow(new BusinessException(
+                "Only a tenant administrator can copy the invitation link of a tenant administrator's account."))
+                .when(administrators).requireAdministratorFor(account, "copy the invitation link of");
+
+        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
+                .hasMessageContaining("Only a tenant administrator");
+
+        verify(service, never()).createOne(any(UserInvitation.class));
+    }
+
     // ── a link copied to pass on ─────────────────────────────────────
 
     @Test

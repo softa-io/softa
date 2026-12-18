@@ -174,6 +174,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
             throw new BusinessException(
                     "There's no email or mobile to send the invitation to. Copy the invitation link instead.");
         }
+        // An administrator's invitation is an administrator's to send. The scheduled send has no user
+        // behind it and passes.
+        administrators.requireAdministratorFor(account, "invite");
         // Create→invite is decoupled: creating a user contacts nobody — this explicit Invite does,
         // and it is what advances PENDING → INVITED.
         if (applyInviteTransition(account)) {
@@ -190,7 +193,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @CrossTenant
     @Override
     @Transactional
-    public void unbindAndReinvite(Long userId, String reason, Long operatedBy) {
+    public boolean unbindAndReinvite(Long userId, String reason, Long operatedBy) {
         Assert.notNull(userId, "userId is required");
         Assert.notBlank(reason, "A reason is required to unbind this account.");
         Assert.isTrue(reason.trim().length() <= MAX_REASON_LENGTH,
@@ -247,13 +250,17 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // an email the record no longer has), which the default overload drops.
         accountService.updateOne(account, false);
 
-        // ④ Fresh token, every outstanding one revoked inside issue().
-        issue(account, InvitationPurpose.REINVITE, operatedBy, reason.trim());
+        // ④ Fresh token, every outstanding one revoked inside issue(). Not refused when nothing could
+        // carry it — the wrong person is out either way, and the link can still be copied and passed
+        // on — but the caller is told, so nobody waits for a message that was never sent.
+        boolean sent = issue(account, InvitationPurpose.REINVITE, operatedBy, reason.trim());
         UserSecurityLog row = securityLog.entry(SecurityAction.UNBIND_AND_REINVITE,
                 SecurityLogSource.USER_ACCOUNTS, account);
         row.setReason(reason.trim());
         securityLog.record(row);
-        log.warn("Account {} handed back and re-invited by {}. Reason: {}", userId, operatedBy, reason.trim());
+        log.warn("Account {} handed back and re-invited by {}{}. Reason: {}", userId, operatedBy,
+                sent ? "" : " (the invitation could not be sent)", reason.trim());
+        return sent;
     }
 
     /**
@@ -383,17 +390,17 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * context, so its reset rows carry a null {@code tenant_id} (they are looked up cross-tenant by token,
      * so a null only affects the authed 明细 scoping — a super-admin still sees them; a tenant-admin does not).
      */
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy) {
-        this.issue(account, purpose, invitedBy, null);
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy) {
+        return this.issue(account, purpose, invitedBy, null);
     }
 
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason) {
-        this.issue(account, purpose, invitedBy, reason, null);
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason) {
+        return this.issue(account, purpose, invitedBy, reason, null);
     }
 
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                       String deliverTo) {
-        this.issue(account, purpose, invitedBy, reason, deliverTo, false);
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
+                          String deliverTo) {
+        return this.issue(account, purpose, invitedBy, reason, deliverTo, false);
     }
 
     /**
@@ -403,11 +410,12 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *                  there alone.
      * @param requireDelivery refuse the whole invitation — rolling back the token and the status
      *                  change with it — when no channel could take the message
+     * @return whether a channel could take the message ({@link #deliver})
      */
-    private void issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
-                       String deliverTo, boolean requireDelivery) {
+    private boolean issue(UserAccount account, InvitationPurpose purpose, Long invitedBy, String reason,
+                          String deliverTo, boolean requireDelivery) {
         String link = this.newLink(account, purpose, invitedBy, reason, deliverTo, true).link();
-        this.deliver(account, purpose, link, deliverTo, requireDelivery);
+        return this.deliver(account, purpose, link, deliverTo, requireDelivery);
     }
 
     @SkipPermissionCheck
@@ -421,6 +429,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (account.getStatus() != AccountStatus.PENDING && account.getStatus() != AccountStatus.INVITED) {
             throw new BusinessException("Only a pending or invited account's link can be copied.");
         }
+        // Whoever holds the link is the one who joins: an administrator's is an administrator's to copy.
+        administrators.requireAdministratorFor(account, "copy the invitation link of");
         boolean byPassword = this.joinsByPassword(account);
         String refusal = byPassword ? this.passwordJoinRefusal(account) : null;
         if (refusal != null) {
@@ -601,8 +611,11 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     /**
      * Send the link. The send record joins this transaction, so the message only goes out once the
      * invitation has committed.
+     *
+     * @return whether a channel could take the message; false means the link was issued and nobody
+     *         was sent it
      */
-    private void deliver(UserAccount account, InvitationPurpose purpose, String link, String deliverTo,
+    private boolean deliver(UserAccount account, InvitationPurpose purpose, String link, String deliverTo,
                          boolean requireDelivery) {
         boolean pinned = deliverTo != null;
         // Deliver to EVERY channel the account has, not just the email: an employee reachable
@@ -663,6 +676,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         // is not wired locally. ⚠️ The link carries a one-time credential token — lower this to debug or
         // remove it before production so the token is not leaked into prod logs.
         log.debug("Invitation link ({}) for {}: {}", purpose, mailTo, link);
+        return accepted;
     }
 
     /**

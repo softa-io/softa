@@ -33,7 +33,8 @@ import org.apache.commons.lang3.StringUtils;
  *       issued for it, and its invitation always asks for a code;</li>
  *   <li>it always has somewhere to send a code ({@link TenantAdminContactValidator}), which is also
  *       how a forgotten password is reset;</li>
- *   <li>only another administrator may move where its codes go ({@link #requireAdministratorFor}).</li>
+ *   <li>only another administrator may move where its codes go, or send it an invitation — before
+ *       it is joined as much as after ({@link #requireAdministratorFor}).</li>
  * </ul>
  *
  * <p>An account of the platform tenant, and a consultant's, signs in with a verification code only
@@ -85,28 +86,40 @@ public class AdministratorAccounts {
 
     /**
      * Refuses an operation that hands a tenant administrator's account to whoever answers a new
-     * number — resetting the mobile it signs in with, unbinding it for a new invitation — unless
-     * the caller is a tenant administrator too, or the platform's super-administrator.
+     * number or address — resetting the mobile it signs in with, unbinding it for a new invitation,
+     * and, while nobody has joined it, moving its mobile or email, inviting it or copying its
+     * invitation link — unless the caller is a tenant administrator too, or the platform's
+     * super-administrator.
      *
-     * <p>The permission to invite is not enough for these. Both take the new mobile from the
-     * employee record, which HR edits: without this, somebody who may edit that record and reset
-     * accounts writes their own number there, resets the administrator's account, and signs in to
-     * it with a verification code.
+     * <p>The permission to invite or to edit employee records is not enough for these. They take
+     * the mobile and the email from the employee record, which HR edits: without this, somebody who
+     * may edit that record writes their own number or address there, resets or invites the
+     * administrator's account, and enters it with a verification code sent to themselves.
      *
      * <p>A call with no user behind it (a job) is not that person and passes.
      *
      * @param action what is being refused, to finish "Only a tenant administrator can …"
      */
     public void requireAdministratorFor(UserAccount target, String action) {
+        String refusal = this.administratorRefusal(target, action);
+        if (refusal != null) {
+            throw new BusinessException(refusal);
+        }
+    }
+
+    /**
+     * What {@link #requireAdministratorFor} would refuse with, or null when the caller may go on —
+     * for a caller that has to know before it writes anything.
+     */
+    public String administratorRefusal(UserAccount target, String action) {
         if (target == null || !this.isTenantAdmin(target.getId())) {
-            return;
+            return null;
         }
         Long callerId = ContextHolder.existContext() ? ContextHolder.getContext().getUserId() : null;
         if (callerId == null || this.holds(callerId, RoleConstant.CODE_TENANT_ADMIN, RoleConstant.CODE_SUPER_ADMIN)) {
-            return;
+            return null;
         }
-        throw new BusinessException("Only a tenant administrator can " + action
-                + " a tenant administrator's account.");
+        return "Only a tenant administrator can " + action + " a tenant administrator's account.";
     }
 
     /** Whether the account is one of the platform tenant's. */

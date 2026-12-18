@@ -894,18 +894,20 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     @Operation(summary = "An account the wrong person joined: sign them out, take the mobile and "
-            + "email from the employee record and invite again — invalidates any link still out")
+            + "email from the employee record and invite again — invalidates any link still out. Returns "
+            + "whether the invitation could be sent; when not, copy the invitation link and pass it on")
     @PostMapping("/unbindAndReinvite")
-    public ApiResponse<Void> unbindAndReinvite(@RequestParam @NotNull Long id,
+    public ApiResponse<Boolean> unbindAndReinvite(@RequestParam @NotNull Long id,
             @RequestBody @Valid UnbindAndReinviteDTO dto) {
         // Not validateNotSelf-guarded like Freeze / Unfreeze: unbinding your OWN account signs you
         // out of it, which is a foot-gun rather than a privilege escalation — and an admin who
         // themselves joined the wrong account is exactly who needs this.
         Long currentUserId = ContextHolder.getContext() == null ? null
                 : ContextHolder.getContext().getUserId();
-        onOwnRosterAccount(id, () -> invitationService.unbindAndReinvite(
+        boolean[] sent = new boolean[1];
+        onOwnRosterAccount(id, () -> sent[0] = invitationService.unbindAndReinvite(
                 id, dto.getReason(), currentUserId));
-        return ApiResponse.success();
+        return ApiResponse.success(sent[0]);
     }
 
     @Operation(summary = "Revoke the outstanding invitation — invalidates the link and returns "
