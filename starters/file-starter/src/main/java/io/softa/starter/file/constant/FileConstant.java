@@ -44,6 +44,8 @@ public interface FileConstant {
     String IMPORT_SUCCESS_TEXT_COLOR = "1E7B34";
     String IMPORT_FAILED_TEXT_COLOR = "B42318";
     String IMPORT_FAILED_REASON_FILL = "FDECEC";
+    String IMPORT_WARNING_TEXT_COLOR = "B54708";
+    String IMPORT_WARNING_REASON_FILL = "FEF6E7";
 
     // ── Import result file ──
 
@@ -55,4 +57,6 @@ public interface FileConstant {
     String RESULT = "Result";
     String RESULT_SUCCESS = "Success";
     String RESULT_FAILED = "Failed";
+    /** A row that was imported, with something the import's after-pass could not finish for it. */
+    String RESULT_WARNING = "Imported with warning";
 }

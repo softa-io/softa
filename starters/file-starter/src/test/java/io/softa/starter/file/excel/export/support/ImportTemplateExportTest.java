@@ -31,6 +31,9 @@ import io.softa.starter.file.dto.ImportFieldDTO;
 import io.softa.starter.file.dto.ImportTemplateDTO;
 import io.softa.starter.file.entity.ImportTemplate;
 import io.softa.starter.file.enums.ImportRule;
+import io.softa.starter.file.excel.imports.ImportRowProcessor;
+import io.softa.starter.file.excel.imports.ImportRowProcessors;
+import io.softa.starter.file.excel.imports.ImportSettings;
 import io.softa.starter.file.excel.imports.ImportTemplateWorkbook;
 import io.softa.starter.file.service.ImportService;
 import io.softa.starter.file.service.ImportTemplateService;
@@ -379,6 +382,55 @@ class ImportTemplateExportTest {
                 .thenAnswer(call -> shape("Position", column("code", "Position Code", true)));
 
         assertThat(wired().listFor("Position")).extracting(ExportableImportTemplate::getId).containsExactly(33L, 32L);
+    }
+
+    /** An export in an application whose processor fixes the settings of Position imports. */
+    private ImportTemplateExport wiredWithFixed(ImportRule rule, String... uniqueKeys) {
+        ImportRowProcessor processor = new ImportRowProcessor() {
+            @Override
+            public String modelName() {
+                return "Position";
+            }
+
+            @Override
+            public ImportSettings settingsFor(String modelName) {
+                return new ImportSettings(rule, List.of(uniqueKeys));
+            }
+
+            @Override
+            public void process(String modelName, List<Map<String, Object>> rows, Map<String, Object> env,
+                                boolean validateOnly) {
+            }
+        };
+        ImportTemplateExport export = wired();
+        ReflectionTestUtils.setField(export, "importRowProcessors", new ImportRowProcessors(List.of(processor)));
+        return export;
+    }
+
+    @Test
+    void theListingJudgesATemplateByTheRuleItsImportRunsUnder() {
+        grants(true, true);
+        ImportTemplate template = template("Position", ImportRule.CREATE_OR_UPDATE, "code");
+        template.setId(41L);
+        when(importTemplateService.searchList(any(FlexQuery.class))).thenReturn(List.of(template));
+        when(importService.getImportTemplateDTO(any(), any()))
+                .thenAnswer(call -> shape("Position", column("code", "Position Code", true)));
+
+        assertThat(wiredWithFixed(ImportRule.ONLY_CREATE).listFor("Position")).isEmpty();
+    }
+
+    @Test
+    void anExportIsRefusedByTheRuleItsImportRunsUnder() {
+        grants(true, true);
+        when(importTemplateService.getById(21L))
+                .thenReturn(Optional.of(template("Position", ImportRule.CREATE_OR_UPDATE, "code")));
+        when(importService.getImportTemplateDTO(any(), any()))
+                .thenReturn(shape("Position", column("code", "Position Code", true)));
+
+        assertThatThrownBy(() -> wiredWithFixed(ImportRule.ONLY_CREATE).export("Position", 21L, new FlexQuery()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("only creates records");
+        verify(exportDataFetcher, never()).fetchRows(anyString(), any(), any());
     }
 
     @Test

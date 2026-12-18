@@ -222,6 +222,8 @@ class EndpointIndexStandardDerivationTest {
             assertThat(idx.lookup("/import/validateImport", "POST")).containsExactly("employee.import");
             assertThat(idx.lookup("/ImportTemplate/listByModel", "POST")).containsExactly("employee.import");
             assertThat(idx.lookup("/ImportTemplate/getTemplateFile", "GET")).containsExactly("employee.import");
+            // The import dialog asks it which rule and key the model's import is held to.
+            assertThat(idx.lookup("/ImportTemplate/getImportSettings", "POST")).containsExactly("employee.import");
             assertThat(idx.lookup("/ImportHistory/myImportHistory", "POST")).containsExactly("employee.import");
             // Regression guard: the old phantom per-model endpoint must NOT register.
             assertThat(idx.lookup("/Employee/importList", "POST")).isEmpty();

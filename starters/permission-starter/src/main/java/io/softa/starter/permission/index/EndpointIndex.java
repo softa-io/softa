@@ -141,6 +141,7 @@ public class EndpointIndex implements StartupSnapshot {
                     "POST /import/dynamicImport", "POST /import/importByTemplate",
                     "POST /import/validateImport",
                     "POST /ImportTemplate/listByModel", "GET /ImportTemplate/getTemplateFile",
+                    "POST /ImportTemplate/getImportSettings",
                     "POST /ImportHistory/myImportHistory")),
             // getCopyableFields backs the copy dialog, so it rides on the copy perm.
             Map.entry("copy",   List.of("POST copy",

@@ -20,6 +20,10 @@
     "translation": "失败"
   },
   {
+    "original": "Imported with warning",
+    "translation": "已导入（有提示）"
+  },
+  {
     "original": "The field `{0}` is required",
     "translation": "字段`{0}`是必填字段"
   },
@@ -42,6 +46,22 @@
   {
     "original": "The datetime field `{0}` is incorrect: `{1}`",
     "translation": "日期时间字段`{0}`格式不正确：`{1}`"
+  },
+  {
+    "original": "The import needs a column for each required field: {0}.",
+    "translation": "导入需要为每个必填字段提供一列：{0}。"
+  },
+  {
+    "original": "You may not write {0}, which the import requires.",
+    "translation": "你没有权限写入 {0}，而导入要求必须提供。"
+  },
+  {
+    "original": "The import needs a column for each field of its key: {0}.",
+    "translation": "导入需要为唯一键的每个字段提供一列：{0}。"
+  },
+  {
+    "original": "You may not write {0}, which is part of the key the import matches on.",
+    "translation": "你没有权限写入 {0}，而它是导入唯一键的一部分。"
   },
   {
     "original": "{0} cannot be exported.",
