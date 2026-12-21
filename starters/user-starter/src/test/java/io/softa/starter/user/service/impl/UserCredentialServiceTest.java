@@ -224,22 +224,25 @@ class UserCredentialServiceTest {
     // ── counting and locking ─────────────────────────────────────────
 
     @Test
-    void wrongPasswords_areCountedPerAccount_andTheTenthLocks() {
+    void attempts_areCountedPerAccount_andALockWritesOnlyTheLock() {
         UserCredential credential = stored(PasswordUtils.hash(PASSWORD), null);
         when(cacheService.increment(eq("login:pwd-failures:account:" + ACCOUNT), anyLong())).thenReturn(9L, 10L);
 
-        assertThat(service.recordPasswordFailure(credential)).isEqualTo(9);
+        assertThat(service.countPasswordAttempt(credential)).isEqualTo(9);
+        assertThat(service.countPasswordAttempt(credential)).isEqualTo(UserCredentialService.FAILURES_BEFORE_LOCK);
+        // Counting alone locks nothing: the caller locks once the password turned out wrong.
         verifyNoInteractions(modelService);
         assertThat(service.isPasswordLocked(credential)).isFalse();
 
-        assertThat(service.recordPasswordFailure(credential)).isEqualTo(UserCredentialService.FAILURES_BEFORE_LOCK);
+        service.lockPassword(credential, UserCredentialService.FAILURES_BEFORE_LOCK);
 
         ArgumentCaptor<Map<String, Object>> written = fields();
         verify(modelService).updateOne(eq("UserCredential"), written.capture());
         // The lock alone: never the hash that was read with the row.
         assertThat(written.getValue()).containsOnlyKeys("id", "passwordLockedUntil");
         assertThat(service.isPasswordLocked(credential)).isTrue();
-        verify(cacheService).clear("login:pwd-failures:account:" + ACCOUNT);
+        // The counter runs out by itself: cleared here, it would give fresh places to attempts already in flight.
+        verify(cacheService, never()).clear("login:pwd-failures:account:" + ACCOUNT);
     }
 
     @Test
@@ -269,7 +272,9 @@ class UserCredentialServiceTest {
         when(cacheService.increment(anyString(), anyLong())).thenReturn(10L);
         doAnswer(inv -> null).when(cacheService).save(anyString(), any(), anyInt());
 
-        assertThat(service.recordUnknownFailure("ACME01\nE0042")).isEqualTo(10);
+        assertThat(service.countUnknownAttempt("ACME01\nE0042")).isEqualTo(10);
+        verify(cacheService, never()).save(anyString(), any(), anyInt());
+        service.lockUnknown("ACME01\nE0042");
 
         ArgumentCaptor<String> lockKey = ArgumentCaptor.forClass(String.class);
         verify(cacheService).save(lockKey.capture(), eq("1"), eq(UserCredentialService.LOCK_MINUTES * 60));
@@ -279,5 +284,6 @@ class UserCredentialServiceTest {
         assertThat(service.isUnknownLocked("ACME01\nE0042")).isTrue();
         assertThat(service.isUnknownLocked("ACME01\nE0043")).isFalse();
         assertThat(service.isUnknownLocked(" ")).isFalse();
+        verify(cacheService, never()).clear(anyString());
     }
 }

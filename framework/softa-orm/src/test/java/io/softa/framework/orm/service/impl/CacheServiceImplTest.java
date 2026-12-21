@@ -92,6 +92,15 @@ class CacheServiceImplTest {
     }
 
     @Test
+    void decrementRunsTheAtomicScriptOnThePrefixedKey_andIsNullForACounterThatIsGone() {
+        when(stringRedisTemplate.execute(ArgumentMatchers.<RedisScript<Long>>any(),
+                eq(List.of(ROOT_KEY + ":login:attempts:42")))).thenReturn(1L);
+
+        assertEquals(1L, cacheService.decrement("login:attempts:42"));
+        assertEquals(null, cacheService.decrement("login:attempts:gone"));
+    }
+
+    @Test
     void replaceIfPresentRunsTheAtomicScript_andSaysWhetherTheKeyWasThere() {
         when(stringRedisTemplate.execute(ArgumentMatchers.<RedisScript<Long>>any(),
                 eq(List.of(ROOT_KEY + ":session:live")), eq("proven"))).thenReturn(1L);

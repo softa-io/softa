@@ -105,6 +105,15 @@ public interface CacheService {
     Long increment(String key, long expiredSeconds);
 
     /**
+     * Take one back from a counter {@link #increment} keeps, leaving its expiration as it was.
+     * A counter that is gone stays gone: it is not brought back below zero without an expiration.
+     *
+     * @param key cache key
+     * @return the count after the decrement, or null when there was no counter
+     */
+    Long decrement(String key);
+
+    /**
      * Clear cache by key.
      *
      * @param key cache key

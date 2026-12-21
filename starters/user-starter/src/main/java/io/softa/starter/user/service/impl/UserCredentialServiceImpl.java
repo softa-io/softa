@@ -193,29 +193,31 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
     }
 
     @Override
+    public long countPasswordAttempt(UserCredential credential) {
+        if (credential == null || credential.getAccountId() == null) {
+            return 0;
+        }
+        Long attempts = cacheService.increment(failureKey(credential.getAccountId()), LOCK_MINUTES * 60L);
+        return attempts == null ? 0 : attempts;
+    }
+
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public long recordPasswordFailure(UserCredential credential) {
-        if (credential == null || credential.getId() == null || credential.getAccountId() == null) {
-            return 0;
-        }
-        Long failures = cacheService.increment(failureKey(credential.getAccountId()), LOCK_MINUTES * 60L);
-        if (failures == null) {
-            return 0;
-        }
-        if (failures < FAILURES_BEFORE_LOCK) {
-            return failures;
+    public void lockPassword(UserCredential credential, long failures) {
+        if (credential == null || credential.getId() == null) {
+            return;
         }
         LocalDateTime lockedUntil = LocalDateTime.now().plusMinutes(LOCK_MINUTES);
         credential.setPasswordLockedUntil(lockedUntil);
         // The lock alone: a row read before its password changed elsewhere must not write the old
         // hash back with it.
         this.updateLock(credential.getId(), lockedUntil);
-        // Counter cleared with the lock, so the next window starts fresh when it expires — otherwise
-        // one wrong password after unlocking would immediately re-lock.
-        this.clearPasswordFailures(credential.getAccountId());
+        // The counter is left to run out rather than cleared with the lock. It runs LOCK_MINUTES from the run's
+        // first attempt, the lock as long from its last, so it is gone by the time the lock ends and the next
+        // window starts fresh all the same. Cleared here, it would hand fresh places to attempts that read the
+        // row before the lock was written.
         log.warn("Password login locked for {} minutes after {} consecutive failures (account {}).",
                 LOCK_MINUTES, failures, credential.getAccountId());
-        return failures;
     }
 
     @Override
@@ -253,25 +255,25 @@ public class UserCredentialServiceImpl extends EntityServiceImpl<UserCredential,
      *    sub-millisecond, below what the network jitter of an anonymous form exposes.
      */
     @Override
-    public long recordUnknownFailure(String loginKey) {
+    public long countUnknownAttempt(String loginKey) {
         if (StringUtils.isBlank(loginKey)) {
             return 0;
         }
         // Same window as the real counter, so the two branches age identically.
-        String digest = unknownDigest(loginKey);
-        Long failures = cacheService.increment(unknownFailureKey(digest), LOCK_MINUTES * 60L);
-        if (failures == null) {
-            return 0;
+        Long attempts = cacheService.increment(unknownFailureKey(unknownDigest(loginKey)), LOCK_MINUTES * 60L);
+        return attempts == null ? 0 : attempts;
+    }
+
+    @Override
+    public void lockUnknown(String loginKey) {
+        if (StringUtils.isBlank(loginKey)) {
+            return;
         }
-        if (failures >= FAILURES_BEFORE_LOCK) {
-            // Mirror recordPasswordFailure exactly: a lock that runs LOCK_MINUTES from THIS failure,
-            // and a counter reset so the next window starts fresh. Letting the counter stand in for
-            // the lock does not work — its TTL runs from the first failure, the real lock from the
-            // tenth, and between those two expiries the branches give different answers.
-            cacheService.save(unknownLockKey(digest), "1", LOCK_MINUTES * 60);
-            cacheService.clear(unknownFailureKey(digest));
-        }
-        return failures;
+        // Mirror lockPassword exactly: a lock that runs LOCK_MINUTES from THIS failure, and the counter left to
+        // run out. Letting the counter stand in for the lock does not work — its TTL runs from the first
+        // failure, the real lock from the tenth, and between those two expiries the branches give different
+        // answers.
+        cacheService.save(unknownLockKey(unknownDigest(loginKey)), "1", LOCK_MINUTES * 60);
     }
 
     @Override

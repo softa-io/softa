@@ -528,13 +528,13 @@ class MyCredentialServiceTest {
 
     @Test
     void aWrongPassword_countsTowardTheSameLockAsSigningIn() {
-        when(credentialService.recordPasswordFailure(credential)).thenReturn(2L);
+        when(credentialService.countPasswordAttempt(credential)).thenReturn(2L);
 
         assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong", null)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT));
-        verify(credentialService).recordPasswordFailure(credential);
+        verify(credentialService).countPasswordAttempt(credential);
 
-        when(credentialService.recordPasswordFailure(credential)).thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
+        when(credentialService.countPasswordAttempt(credential)).thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
         assertThatThrownBy(() -> signedIn(() -> service.verifyCurrent(Contact.MOBILE, "password", null, "wrong", null)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED));
         verify(history).record(LoginEvent.LOCKED, ACCOUNT, ACME, null, null, null);
