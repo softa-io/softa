@@ -1,11 +1,14 @@
 package io.softa.starter.file.support;
 
 import java.io.Serializable;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockMultipartFile;
@@ -13,6 +16,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.exception.PermissionException;
 import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.domain.SubQueries;
+import io.softa.framework.orm.enums.FieldType;
+import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.FileService;
 import io.softa.framework.orm.service.ModelService;
@@ -132,5 +138,100 @@ class ImportExportSwitchTest {
                 .isInstanceOf(PermissionException.class)
                 .hasMessageContaining("cannot be exported");
         verifyNoInteractions(modelService);
+    }
+
+    /** Employee reaches Department (on) and through it, or directly, the model turned off. */
+    private void relations() {
+        relation(ON, "id", FieldType.LONG, null);
+        relation(ON, "deptId", FieldType.MANY_TO_ONE, "Department");
+        relation("Department", "ownerId", FieldType.MANY_TO_ONE, OFF);
+        relation(ON, "credentialId", FieldType.MANY_TO_ONE, OFF);
+        MetaField credentials = relation(ON, "credentials", FieldType.ONE_TO_MANY, OFF);
+        MetaField lines = relation(ON, "lines", FieldType.ONE_TO_MANY, "Department");
+        relation(ON, "name", FieldType.STRING, null);
+        relation("Department", "name", FieldType.STRING, null);
+        relation(OFF, "password", FieldType.STRING, null);
+        modelManager.when(() -> ModelManager.isImportExportEnabled("Department")).thenReturn(true);
+        modelManager.when(() -> ModelManager.getModelFieldsWithType(ON, FieldType.ONE_TO_MANY))
+                .thenReturn(Set.of(credentials, lines));
+    }
+
+    private MetaField relation(String model, String name, FieldType type, String related) {
+        MetaField field = new MetaField();
+        ReflectionTestUtils.setField(field, "fieldName", name);
+        ReflectionTestUtils.setField(field, "fieldType", type);
+        ReflectionTestUtils.setField(field, "relatedModel", related);
+        modelManager.when(() -> ModelManager.existField(model, name)).thenReturn(true);
+        modelManager.when(() -> ModelManager.getModelField(model, name)).thenReturn(field);
+        return field;
+    }
+
+    @Test
+    void aFieldThatReachesAModelTurnedOffIsRefused() {
+        relations();
+        for (String field : List.of("credentialId.password", "deptId.ownerId.password", "credentials")) {
+            assertThatThrownBy(() -> ImportExportSwitch.assertFieldsExportable(ON, List.of("name", field)))
+                    .as(field).isInstanceOf(PermissionException.class).hasMessageContaining(OFF);
+        }
+        // Its display name alone is what the page shows; an unknown path is left to the read to report.
+        ImportExportSwitch.assertFieldsExportable(ON, List.of("name", "deptId.name", "credentialId", "lines", "gone.x"));
+        ImportExportSwitch.assertFieldsExportable(ON, null);
+    }
+
+    @Test
+    void anExportFieldThatReachesAModelTurnedOffIsRefusedBeforeAnyRowIsRead() {
+        relations();
+        ExportDataFetcher fetcher = new ExportDataFetcher();
+        ModelService<?> modelService = mock(ModelService.class);
+        ReflectionTestUtils.setField(fetcher, "permissionService", permissionService);
+        ReflectionTestUtils.setField(fetcher, "modelService", modelService);
+        FlexQuery query = new FlexQuery();
+        query.setFields(List.of("name", "credentialId.password"));
+
+        assertThatThrownBy(() -> fetcher.fetchRows(ON, null, query))
+                .isInstanceOf(PermissionException.class)
+                .hasMessageContaining("cannot be exported");
+        verifyNoInteractions(modelService);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDocumentLeavesOutASubTableTurnedOff() {
+        relations();
+        ModelService<Serializable> modelService = mock(ModelService.class);
+        // Stop once the read is made: what it asked for is what is under test.
+        when(modelService.getById(anyString(), any(), any(), any(SubQueries.class), any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> document("<p>{{ name }}</p>", modelService).generateDocument(1L, 5L))
+                .hasMessageContaining("does not exist");
+        ArgumentCaptor<SubQueries> read = ArgumentCaptor.forClass(SubQueries.class);
+        verify(modelService).getById(anyString(), any(), any(), read.capture(), any());
+        assertThat(read.getValue().contains("lines")).isTrue();
+        assertThat(read.getValue().contains("credentials")).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDocumentNamingAFieldOfAModelTurnedOffIsRefused() {
+        relations();
+        ModelService<Serializable> modelService = mock(ModelService.class);
+
+        assertThatThrownBy(() -> document("<p>{{ credentialId.password }}</p>", modelService).generateDocument(1L, 5L))
+                .isInstanceOf(PermissionException.class)
+                .hasMessageContaining("cannot be exported");
+        verifyNoInteractions(modelService);
+    }
+
+    private static DocumentTemplateServiceImpl document(String html, ModelService<Serializable> modelService) {
+        DocumentTemplateServiceImpl service = Mockito.spy(new DocumentTemplateServiceImpl());
+        DocumentTemplate template = new DocumentTemplate();
+        template.setId(1L);
+        template.setModelName(ON);
+        template.setFileName("letter");
+        template.setTemplateType(DocumentTemplateType.RICH_TEXT);
+        template.setHtmlTemplate(html);
+        doReturn(Optional.of(template)).when(service).getById(1L);
+        ReflectionTestUtils.setField(service, "modelService", modelService);
+        return service;
     }
 }

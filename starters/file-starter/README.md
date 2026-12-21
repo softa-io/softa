@@ -66,7 +66,14 @@ asks, the platform administrator included, before any permission is asked (`Impo
 endpoints name the model in a parameter, so a model whose own endpoints are refused would otherwise still
 be reachable here. An export reads an `encrypted` field decrypted, and unmasked — `@DataMask` is on for
 the API reads, not for a file — and an import writes through `ModelService`, past the rules a model's own
-controller holds. So softa turns it off for:
+controller holds.
+
+The same holds for a model reached through the exported one: a field path that crosses it
+(`deptId.code`), a one-to-many or many-to-many field onto it, or a pivot that reads it refuses the file. A
+generated document refuses such a variable too, but leaves out a one-to-many sub-table it would only have
+loaded along. A to-one field on its own still shows the related row's display name.
+
+So softa turns it off for:
 
 - every model that stores a credential in an encrypted field: the four mail server models and
   `SmsProviderConfig` (message-starter), `AiModel` (ai-starter), `DesignAppEnv` (studio-starter);
