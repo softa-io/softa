@@ -433,8 +433,10 @@ every other session of the account; the device making the change stays signed in
   (`user.login-mobile-changed`), an email change by SMS to the account's mobile when texts reach it
   (`user.login-email-changed`, which therefore needs an SMS template beside its mail one). They are
   platform messages, recorded on the security log row (`LoginMobileChanged` / `LoginEmailChanged`)
-  with how each send went. Only the signed-in account is told at its other contact; the same
-  person's accounts in other tenants that follow the change are not told again.
+  with how each send went. A first mobile or email added is told the same way: there is no old value
+  to tell, so only the other contact hears, with the old value left empty. Only the signed-in
+  account is told at its other contact; the same person's accounts in other tenants that follow the
+  change are not told again.
 
 They act on the caller only and carry no business permission: the application lists `/me/**` under
 `permission.authenticated-bypass-patterns`, as `uiContext` already needs.

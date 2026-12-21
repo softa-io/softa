@@ -777,7 +777,7 @@ class MyCredentialServiceTest {
     }
 
     @Test
-    void anAccountWithNoMobileYet_addsOne_provedByACodeToItsEmail() {
+    void anAccountWithNoMobileYet_addsOne_provedByACodeToItsEmail_andItsEmailIsTold() {
         account.setMobile(null);
 
         String ticket = signedIn(() -> service.verifyCurrent(Contact.MOBILE, "code", "123456", null, Contact.EMAIL));
@@ -787,10 +787,48 @@ class MyCredentialServiceTest {
         verify(codeGuard).verify(EMAIL, "123456");
         assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_NONE);
         assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
-        // Nothing was replaced: nobody to tell, and no other tenant holds "the old value".
-        assertThat(notices()).isEmpty();
+        // Nothing was replaced: no old number to tell, and no other tenant holds "the old value". A
+        // way in was added all the same, so the account's email hears of it.
+        assertThat(notices()).extracting(Sent::to).containsExactly(EMAIL);
+        Sent notice = notices().getFirst();
+        assertThat(notice.template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_MOBILE_CHANGED);
+        assertThat(notice.scope()).isEqualTo(MessageScope.PLATFORM);
+        assertThat(notice.variables()).containsEntry("oldMobile", "").containsEntry("newMobile", "+65 98765432");
         verify(accountService, never()).listJoinedElsewhere(any(), any());
-        assertThat(logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT).getOldValue()).isNull();
+        UserSecurityLog row = logged(SecurityAction.LOGIN_MOBILE_CHANGED, ACCOUNT);
+        assertThat(row.getOldValue()).isNull();
+        assertThat(row.getReminderChannels()).isEqualTo("email");
+        assertThat(row.getReminderResult()).isEqualTo("email:sent");
+    }
+
+    @Test
+    void anAccountWithNoEmailYet_addsOne_provedByItsPassword_andItsMobileIsTold() {
+        account.setEmail(null);
+
+        String ticket = proved(Contact.EMAIL, "password");
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.EMAIL, ticket, NEW_EMAIL));
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+
+        // Proved with the password alone: the phone took no part, and hears that an address was added.
+        assertThat(notices()).extracting(Sent::to).containsExactly(MOBILE);
+        Sent notice = notices().getFirst();
+        assertThat(notice.template()).isEqualTo(MyCredentialServiceImpl.TEMPLATE_LOGIN_EMAIL_CHANGED);
+        assertThat(notice.variables()).containsEntry("oldEmail", "").containsEntry("newEmail", NEW_EMAIL);
+        assertThat(logged(SecurityAction.LOGIN_EMAIL_CHANGED, ACCOUNT).getReminderChannels()).isEqualTo("sms");
+    }
+
+    @Test
+    void anAddedEmail_isNotTexted_toAMobileNoTextReaches() {
+        account.setEmail(null);
+        when(messages.canSendSms(MOBILE)).thenReturn(false);
+
+        String ticket = proved(Contact.EMAIL, "password");
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.EMAIL, ticket, NEW_EMAIL));
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+
+        assertThat(account.getEmail()).isEqualTo(NEW_EMAIL);
+        assertThat(notices()).isEmpty();
+        assertThat(logged(SecurityAction.LOGIN_EMAIL_CHANGED, ACCOUNT).getReminderChannels()).isNull();
     }
 
     @Test
