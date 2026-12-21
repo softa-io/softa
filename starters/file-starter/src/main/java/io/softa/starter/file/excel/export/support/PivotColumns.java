@@ -25,6 +25,7 @@ import io.softa.framework.orm.domain.Page;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
+import io.softa.starter.file.support.ImportExportSwitch;
 import io.softa.starter.file.vo.PivotSpec;
 
 /**
@@ -51,6 +52,9 @@ public class PivotColumns {
     @Autowired
     private ModelService<?> modelService;
 
+    @Autowired
+    private ExportDataFetcher exportDataFetcher;
+
     /** One pivot column: a key, its label, and the group it belongs to (null when ungrouped). */
     public record Column(String keyId, String label, String group) {
     }
@@ -66,7 +70,7 @@ public class PivotColumns {
      */
     public void append(String modelName, PivotSpec spec, List<Map<String, Object>> rows,
                        List<String> headers, List<List<Object>> table) {
-        validate(modelName, spec);
+        assertMayExport(modelName, spec);
         List<Column> columns = columns(spec);
         if (columns.isEmpty()) {
             return;
@@ -91,6 +95,23 @@ public class PivotColumns {
             for (Column column : columns) {
                 table.get(i).add(cell(byKey.get(column.keyId()), rowGroup, column.group(), emptyText));
             }
+        }
+    }
+
+    /**
+     * Refuse the pivot unless each model it reads may go into a file, as the exported model must: the
+     * pivot names its models itself, so the export's own check never saw them. The source fills the
+     * cells, so it is asked as an export is ({@link ExportDataFetcher#assertMayExport}). The key model and
+     * the model the row's group points at only name and place the columns, read as the list view reads
+     * them, so they are refused only when they turned the file module off ({@link ImportExportSwitch}).
+     */
+    public void assertMayExport(String modelName, PivotSpec spec) {
+        validate(modelName, spec);
+        exportDataFetcher.assertMayExport(spec.getSource());
+        ImportExportSwitch.assertExportable(spec.getKeyModel());
+        if (StringUtils.isNotBlank(spec.getRowGroupField())) {
+            ImportExportSwitch.assertExportable(
+                    ModelManager.getModelField(modelName, spec.getRowGroupField()).getRelatedModel());
         }
     }
 

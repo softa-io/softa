@@ -95,6 +95,8 @@ public class ExportByDynamic implements ExportStrategy {
     /** {@link #extractDataTableFromDB} plus the pivot's columns — the rows are kept for their ids. */
     List<List<Object>> extractDataTableWithPivot(String modelName, FlexQuery flexQuery, PivotSpec pivot,
                                                  List<String> headers) {
+        // Before the rows are read: a refused pivot refuses the whole sheet.
+        pivotColumns.assertMayExport(modelName, pivot);
         List<String> exportedFields = List.copyOf(flexQuery.getFields());
         List<Map<String, Object>> rows = exportDataFetcher.fetchRows(modelName, null, flexQuery);
         exportedFields.forEach(fieldName -> headers.add(ExportColumnHeaders.of(modelName, fieldName)));
