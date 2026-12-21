@@ -135,9 +135,12 @@ class CodeLoginTest {
         atGlobex.setStatus(AccountStatus.FROZEN);
         String token = world.service.authenticateByCode(MOBILE, "123456").authToken();
 
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.selectTenant(token, 200L)).getErrorCode())
-                .isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
+        BusinessException refused = catchThrowableOfType(BusinessException.class,
+                () -> world.service.selectTenant(token, 200L));
+        assertThat(refused.getErrorCode()).isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
+        // Said as frozen, not as deactivated: the administrator can lift it.
+        assertThat(refused).hasMessage(
+                "Login denied: this account is frozen. Please contact your organization administrator.");
     }
 
     @Test
