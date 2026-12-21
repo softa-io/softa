@@ -24,6 +24,7 @@ import io.softa.framework.base.context.UserInfo;
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.base.message.MessageScope;
 import io.softa.framework.base.utils.Assert;
+import io.softa.framework.base.utils.PhoneUtils;
 import io.softa.framework.base.utils.SFunction;
 import io.softa.framework.orm.annotation.CrossTenant;
 import io.softa.framework.orm.annotation.SkipPermissionCheck;
@@ -38,11 +39,13 @@ import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.message.service.MessageService;
 import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
+import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.dto.InviteContacts;
 import io.softa.starter.user.dto.UserAccountDTO;
 import io.softa.starter.user.dto.WorkContacts;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserSecurityLog;
+import io.softa.starter.user.entity.UserRoleRel;
 import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginEvent;
 import io.softa.starter.user.enums.SecurityAction;
@@ -54,6 +57,7 @@ import io.softa.starter.user.util.LoginIdentifiers;
 import io.softa.starter.user.template.ResetUserVariables;
 import io.softa.starter.user.template.EnterpriseEmailChangedVariables;
 import io.softa.starter.user.service.UserCredentialService;
+import io.softa.starter.user.service.RoleHolders;
 
 /**
  * UserAccount Model Service Implementation
@@ -378,6 +382,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
     static final String CONSULTANT_HERE = "A consultant for this organization already uses this contact, so it "
             + "cannot be given to an employee's account here. Ask the platform administrator.";
 
+    static final String CONSULTANT_REOPENS_BY_GRANT = "This is a consultant's account, managed by the platform. "
+            + "It is reopened by authorizing the consultant again.";
+
     /** What HR is told wherever an enterprise email is refused because somebody else uses it. */
     public static final String EMAIL_USED = "This work email is already used by another user.";
 
@@ -445,8 +452,29 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             // updateOne(entity, false): closing clears the email and the mobile, nulls the default
             // overload drops.
             this.updateOne(account, false);
+            this.warnIfNobodyAdministers(account);
         }
     }
+
+    /**
+     * Say so when the account just closed was the last to hold an administrator role. Not refused: the person
+     * has left, and leaving their access open is worse. Whoever ends the employment is the one to ask for a
+     * successor first; until there is one, only the platform can appoint an administrator.
+     */
+    private void warnIfNobodyAdministers(UserAccount closed) {
+        roleRelService.searchList(new Filters().eq(UserRoleRel::getUserId, closed.getId())
+                        .in("roleId.code", ADMIN_ROLE_CODES)).stream()
+                .map(UserRoleRel::getRoleId).distinct()
+                .filter(roleId -> !roleRelService.exist(
+                        RoleHolders.inForce(new Filters().eq(UserRoleRel::getRoleId, roleId))))
+                .forEach(roleId -> log.warn("Account {} of tenant {} was off-boarded as the last holder of administrator"
+                        + " role {}: nobody there can administer until another is appointed",
+                        closed.getId(), closed.getTenantId(), roleId));
+    }
+
+    /** The roles somebody must always hold — see {@link RoleConstant#requiresAtLeastOneHolder}. */
+    private static final List<String> ADMIN_ROLE_CODES =
+            List.of(RoleConstant.CODE_SUPER_ADMIN, RoleConstant.CODE_TENANT_ADMIN);
 
     /**
      * What off-boarding must do, on an already-loaded account.
@@ -461,14 +489,23 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             return false;   // idempotent: an HR workflow may legitimately fire twice
         }
         AccountStatus previous = account.getStatus();
-        // ① The password goes, and its lock and failure count with it. Nobody signs in to a closed
-        // account, and a re-hire REVIVES the row: a password left here would be the leaver's old
-        // one waiting for whoever is taken back on, and a lock left standing would greet them as a
-        // refused sign-in with nothing in the UI to explain it.
-        credentialService.clearPassword(account.getId());
-        // ② Clear role grants. A closed account holding live grants is a standing hole by
-        // itself, and since a re-hire REVIVES this row, anything left here is silently inherited.
-        clearRoleGrants(account);
+        if (account.getConsultantId() != null) {
+            // ① A consultant's account closes with neither password nor roles: authorizing the
+            // consultant again reopens the row as it stands, with no step that would clear them.
+            credentialService.clearPassword(account.getId());
+            clearRoleGrants(account);
+        } else {
+            // ① The password and the roles stay, as on a frozen account: nobody signs in to a closed
+            // one and it grants nothing, and undoing the termination gives them back (reinstate). A
+            // re-hire REVIVES the row for an invitation to be accepted, and clears both there. The
+            // lock and the failure count go: left standing, they would greet whoever comes back as a
+            // refused sign-in with nothing in the UI to explain it.
+            credentialService.clearPasswordLock(account.getId());
+            credentialService.clearPasswordFailures(account.getId());
+        }
+        // ② What undoing it returns the account to, written with the close: the security log also says
+        // it, but is allowed to fail without failing the close.
+        account.setClosedStatus(previous);
         // ③ Links not yet used die with the account.
         invitationService.revokeOutstandingLinks(account.getId());
         // ④ The email and the mobile are moved aside. Each names one account of the tenant, by a
@@ -496,6 +533,112 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         this.logStatusChange(account, previous, AccountStatus.DEACTIVATED, SecurityLogSource.SYSTEM, null);
         sessionService.revokeAccount(account.getId(), SessionRevokeReason.ORG_UNAVAILABLE);
         return true;
+    }
+
+    /** Why the security log says an account came back. */
+    static final String REINSTATED = "Reinstated";
+
+    // @SkipPermissionCheck for offBoard's reason: it is reached from HR undoing a termination, by
+    // whoever may edit or cancel it, and nothing on the user models.
+    @SkipPermissionCheck
+    @Override
+    @CrossTenant
+    @Transactional
+    public boolean reinstate(Long accountId) {
+        UserAccount account = accountId == null ? null : this.getById(accountId).orElse(null);
+        if (account == null || account.getStatus() != AccountStatus.DEACTIVATED) {
+            return false;
+        }
+        if (account.getConsultantId() != null) {
+            throw new BusinessException(CONSULTANT_REOPENS_BY_GRANT);
+        }
+        AccountStatus closedWith = account.getClosedStatus();
+        boolean toInvite = closedWith == null || CONTACTS_EDITABLE.contains(closedWith);
+        // Awaiting an invitation, the contacts are the employee record's, as for a re-hire: HR may have
+        // corrected it since. A joined account's are its holder's, and come back as they left.
+        String email = this.takenBack(account, toInvite
+                ? StringUtils.defaultIfBlank(this.archiveWorkContacts(accountId).email(), account.getClosedEmail())
+                : account.getClosedEmail(), "email");
+        String mobile = this.takenBack(account, toInvite
+                ? StringUtils.defaultIfBlank(this.archivePersonalMobile(accountId), account.getClosedMobile())
+                : account.getClosedMobile(), "mobile");
+        if (!toInvite && email == null && mobile == null && !this.signsInWithPassword(account)) {
+            // Nothing a code could go to and no password: Active, it would be an account nobody can enter and
+            // nothing says so. Pending, HR sees it wants a contact and an invitation.
+            log.warn("Account {} comes back awaiting an invitation: neither its email nor its mobile could be"
+                    + " given back, and it has no password", account.getId());
+            toInvite = true;
+        }
+        AccountStatus reopened = toInvite ? AccountStatus.PENDING : closedWith;
+        if (toInvite) {
+            // Joined or not, they accept an invitation to come in: nothing signs them in before it.
+            account.setActivationTime(null);
+            credentialService.clearPassword(account.getId());
+        }
+        account.setEmail(email);
+        account.setMobile(mobile);
+        // Given back or not, what it closed with is done with: left on an open account, a later close
+        // that had no email of its own would keep this one, and a later undoing would restore it.
+        account.setClosedEmail(null);
+        account.setClosedMobile(null);
+        account.setClosedStatus(null);
+        account.setStatus(reopened);
+        this.updateOne(account, false);
+        // Logged once the caller's transaction commits: the log keeps its own transaction, and would go on
+        // saying the account came back after the undoing it is part of was rolled back.
+        String restoredEmail = email;
+        boolean passwordGone = toInvite;
+        AfterCommit.run("security log of a reinstated account", () -> {
+            if (restoredEmail != null) {
+                UserSecurityLog restored = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
+                        SecurityLogSource.SYSTEM, account);
+                restored.setNewValue(ContactMasking.email(restoredEmail));
+                restored.setReason(REINSTATED);
+                securityLog.record(restored);
+            }
+            // A status change, whatever it returns to: back to Frozen is the freeze standing, not a new one.
+            UserSecurityLog back = securityLog.entry(SecurityAction.STATUS_CHANGED, SecurityLogSource.SYSTEM, account);
+            back.setOldValue(AccountStatus.DEACTIVATED.name());
+            back.setNewValue(reopened.name());
+            back.setReason(passwordGone ? REINSTATED_TO_INVITE : REINSTATED);
+            securityLog.record(back);
+        });
+        log.info("Account {} reinstated as {}.", account.getId(), reopened);
+        return true;
+    }
+
+    /** Why the security log says an account came back with no password, to be invited. */
+    static final String REINSTATED_TO_INVITE = "Reinstated, to be invited";
+
+    /** Whether the account can be entered with a password: it has a user name and one is set. */
+    private boolean signsInWithPassword(UserAccount account) {
+        return StringUtils.isNotBlank(account.getUsername()) && credentialService.hasPassword(account.getId());
+    }
+
+    /**
+     * The contact to give back, or null: when there is none, when another account of the tenant has it now,
+     * or when it is a mobile the account could not be saved with — one stored before numbers were held to
+     * E.164, which the write would refuse, and the whole undoing with it.
+     */
+    private String takenBack(UserAccount account, String contact, String kind) {
+        String wanted = workContact(contact);
+        if (wanted == null) {
+            return null;
+        }
+        if ("mobile".equals(kind)) {
+            String canonical = PhoneUtils.canonical(wanted);
+            if (!PhoneUtils.isE164(canonical) || !PhoneUtils.hasDigitsOfItsCountry(canonical)) {
+                log.warn("Account {} reopened without its mobile: it is not a number a code can be sent to",
+                        account.getId());
+                return null;
+            }
+            wanted = canonical;
+        }
+        if (this.contactHolderInTenant(account.getTenantId(), wanted, account.getId()).isPresent()) {
+            log.warn("Account {} reopened without its {}: another account took it", account.getId(), kind);
+            return null;
+        }
+        return wanted;
     }
 
     @Override
@@ -1201,8 +1344,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         Long tenantId = account.getTenantId();
         Assert.notNull(tenantId, "An account must belong to a tenant to be reopened.");
         if (account.getConsultantId() != null) {
-            throw new BusinessException("This is a consultant's account, managed by the platform. "
-                    + "It is reopened by authorizing the consultant again.");
+            throw new BusinessException(CONSULTANT_REOPENS_BY_GRANT);
         }
         String name = StringUtils.defaultIfBlank(StringUtils.trimToNull(username), account.getUsername());
         String refusal = this.accountRefusal(tenantId, account.getId(), name, email, mobile);
@@ -1210,8 +1352,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
             throw new BusinessException(refusal);
         }
         reviveWith(account, name, email, mobile, fullName);
-        // Nothing of the previous stint signs anyone in: the password was cleared when the account
-        // closed, and is cleared again here for an account closed before that was so.
+        // Nothing of the previous stint signs anyone in: closing kept the password, for a termination
+        // undone.
         credentialService.clearPassword(account.getId());
         // Whatever session still names the account is ended: nobody is in it until they join.
         sessionService.revokeAccount(account.getId(), SessionRevokeReason.ORG_UNAVAILABLE);
@@ -1237,6 +1379,7 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         account.setClosedEmail(null);
         account.setMobile(workContact(mobile));
         account.setClosedMobile(null);
+        account.setClosedStatus(null);
         account.setStatus(AccountStatus.PENDING);
         account.setActivationTime(null);
         // Where this stint starts: what was sent before it, the earlier one's invitations, says nothing

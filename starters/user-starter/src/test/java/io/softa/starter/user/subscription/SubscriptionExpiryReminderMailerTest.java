@@ -44,13 +44,14 @@ class SubscriptionExpiryReminderMailerTest {
     private static final long ADMIN_ROLE_ID = 55L;
 
     private MessageService messageService;
+    private UserRoleRelService userRoleRelService;
     private UserAccountService accountService;
     private SubscriptionExpiryReminderMailer mailer;
 
     @BeforeEach
     void setUp() {
         RoleService roleService = mock(RoleService.class);
-        UserRoleRelService userRoleRelService = mock(UserRoleRelService.class);
+        userRoleRelService = mock(UserRoleRelService.class);
         accountService = mock(UserAccountService.class);
         messageService = mock(MessageService.class);
 
@@ -121,6 +122,16 @@ class SubscriptionExpiryReminderMailerTest {
     }
 
     // ─── what the template gets, and who it goes to ───
+
+    @Test
+    @DisplayName("an administrator who left keeps the role and is not mailed")
+    void aClosedAdministratorIsNotMailed() {
+        mailer.remindAdmins(message(false, null));
+
+        ArgumentCaptor<Filters> holders = ArgumentCaptor.forClass(Filters.class);
+        verify(userRoleRelService).getDistinctFieldValue(any(), holders.capture());
+        assertThat(holders.getValue().toString()).contains("userId.status", "Deactivated");
+    }
 
     @Test
     @DisplayName("the resume date is passed through for the notice to name it")

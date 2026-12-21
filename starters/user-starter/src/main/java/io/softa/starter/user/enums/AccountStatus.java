@@ -35,11 +35,12 @@ public enum AccountStatus {
     LOCKED("Locked"),
     FROZEN("Frozen"),
     /**
-     * Off-boarded: its holder has left the tenant, so the account is closed — no password,
-     * no roles, no sessions, its email and mobile moved aside. NOT terminal: re-hiring reopens
-     * this row (see {@code UserAccountService.rehire} / {@code reviveAccount}) rather than
-     * making a second account beside it, so the records that point at the account still do.
-     * The row is reset to a fresh {@code PENDING}.
+     * Off-boarded: its holder has left the tenant, so the account is closed — nobody signs in to
+     * it, its sessions are ended, its email and mobile moved aside. NOT terminal: undoing the
+     * termination reopens this row as it was ({@code UserAccountService.reinstate}), and re-hiring
+     * reopens it reset to a fresh {@code PENDING}, with no password and no roles
+     * ({@code rehire} / {@code reviveAccount}), rather than making a second account beside it, so
+     * the records that point at the account still do.
      */
     DEACTIVATED("Deactivated"),
     ;

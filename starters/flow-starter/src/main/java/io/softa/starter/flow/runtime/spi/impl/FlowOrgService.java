@@ -30,7 +30,9 @@ import io.softa.starter.flow.runtime.spi.OrganizationService;
  *
  * <p>Approvers are login accounts, found as the organization names them, whatever their status: an
  * employee takes part through the account on {@code Employee.userId}, and one without an account is
- * nobody. A role holder is an account, and approves even without an employee profile. Supervisors,
+ * nobody. A role holder is an account, and approves even without an employee profile — but not a
+ * closed one ({@link #CLOSED_ACCOUNT_STATUS}): it keeps its roles for a termination undone, and holds
+ * none for anything else. Supervisors,
  * department leaders and HRBPs are stored as employee ids and translated to their accounts: the
  * supervisor at the level asked, the department's own leader or HRBP — nobody when that one is not
  * set or has no account, never someone further up. A department's or a position's people are its
@@ -105,6 +107,12 @@ public class FlowOrgService implements OrganizationService {
      * is neither. Finding approvers never reads it. Not applied when the application has no account model.
      */
     private static final List<String> ACTIVE_ACCOUNT_STATUSES = List.of("Active");
+    /**
+     * The status of an account whose membership is over (user-starter's). It keeps its roles, so a
+     * termination undone gives them back, and they make it nobody's approver meanwhile. Frozen,
+     * locked or not yet joined accounts are approvers like any other: their membership is not over.
+     */
+    private static final String CLOSED_ACCOUNT_STATUS = "Deactivated";
 
     /** Maximum depth of the walk down to sub-departments (guards against cycles). */
     private static final int MAX_DEPT_DEPTH = 10;
@@ -152,7 +160,12 @@ public class FlowOrgService implements OrganizationService {
         if (inForce.isEmpty()) {
             return List.of();
         }
-        FlexQuery query = new FlexQuery(Filters.of(ROLE_ID_FIELD, Operator.IN, inForce));
+        Filters holders = Filters.of(ROLE_ID_FIELD, Operator.IN, inForce);
+        if (ModelManager.existModel(ACCOUNT_MODEL)) {
+            holders = Filters.and(holders, Filters.of(ROLE_USER_ID_FIELD + "." + ACCOUNT_STATUS_FIELD,
+                    Operator.NOT_EQUAL, CLOSED_ACCOUNT_STATUS));
+        }
+        FlexQuery query = new FlexQuery(holders);
         query.setFields(List.of(ROLE_USER_ID_FIELD));
         List<Long> accountIds = read(() -> modelService.searchList(ROLE_MODEL, query)).stream()
                 .map(row -> toLong(row.get(ROLE_USER_ID_FIELD)))

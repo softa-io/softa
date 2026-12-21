@@ -84,20 +84,23 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
     String newAccountRefusal(String username, String email, String mobile);
 
     /**
-     * Off-board an account: close it and strip what must not outlive it.
+     * Off-board an account: close it, and let go of what others may need.
      *
      * <p>These happen together because leaving any one of them out is a real defect:
      *
      * <ol>
-     *   <li><b>status → DEACTIVATED</b> — nobody signs in to it;</li>
-     *   <li><b>the password cleared</b>, and its lock with it — a re-hire REVIVES this same row,
-     *       and must not find the leaver's password waiting;</li>
-     *   <li><b>role grants cleared</b> — for the same reason: grants left behind would be silently
-     *       inherited by whoever is taken back on;</li>
+     *   <li><b>status → DEACTIVATED</b> — nobody signs in to it. What the status was is kept with it
+     *       ({@code closedStatus});</li>
      *   <li><b>the email and the mobile moved aside</b> ({@code closedEmail}, {@code closedMobile})
      *       — each names one account of the tenant, and the mailbox or the number goes to the next
      *       hire. The copies are what the account list shows for a closed account.</li>
      * </ol>
+     *
+     * <p>The password and the roles stay, as on a frozen account: closed, it can be entered with
+     * neither and grants nothing, and undoing the termination ({@link #reinstate}) gives them back.
+     * A re-hire, which reopens this same row, clears both. A consultant's account is the exception:
+     * authorizing the consultant again reopens it without clearing anything, so it closes with
+     * neither.
      *
      * <p>Sessions end and devices stop receiving notifications. Idempotent: off-boarding an
      * already-closed account changes nothing.
@@ -105,6 +108,32 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      * @param accountId the account to close
      */
     void offBoard(Long accountId);
+
+    /**
+     * Undo an off-boarding: the account is its holder's again, as it was.
+     *
+     * <p>For a termination withdrawn or moved ahead — not a re-hire, which {@link #rehire} and
+     * {@link #reviveAccount} reopen for an invitation to be accepted. The status goes back to the one
+     * the account closed with, and the email and the mobile come back, each unless another account of
+     * the tenant took it meanwhile or it is a mobile no code can be sent to. The password and the roles
+     * never left. Sessions stay ended: the holder signs in again. What it closed with is then cleared,
+     * given back or not.
+     *
+     * <p>Three come back as {@code PENDING}, with no password, for HR to invite — and with the contacts
+     * on the employee record, as for a re-hire, falling back on the ones it closed with: an account that
+     * was not joined yet (an invited one's link was revoked by closing); one closed before its status
+     * was kept, which may have been frozen or never joined, and must not open by itself; and a joined
+     * one left with neither email nor mobile nor a password to sign in with, which nobody could enter.
+     *
+     * <p>A contact another account takes between the check and the write fails the write on the
+     * tenant's unique index, and the caller's transaction with it: undone again, it comes back without.
+     *
+     * @param accountId the account to reopen; null, or one that is not closed, is left alone
+     * @return whether it was closed and is reopened
+     * @throws io.softa.framework.base.exception.BusinessException for a consultant's account, which
+     *         authorizing the consultant again reopens
+     */
+    boolean reinstate(Long accountId);
 
     /**
      * Re-hire: reopen a closed account as {@code PENDING}, with the contacts on its employee record
@@ -115,7 +144,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      */
     void rehire(Long accountId);
 
-    
+
     /**
      * Another account in the CURRENT company holding this work contact, if any.
      *
