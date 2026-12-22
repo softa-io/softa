@@ -11,6 +11,7 @@ import io.softa.framework.base.utils.LambdaUtils;
 import io.softa.framework.orm.annotation.Field;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.entity.AuditableModel;
+import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.starter.flow.enums.ApprovalStatus;
 
@@ -46,8 +47,12 @@ public abstract class ApprovalModel extends AuditableModel {
     @Field(defaultValue = "Draft", copyable = false)
     protected ApprovalStatus approvalStatus;
 
-    /** The user who submitted the record last: its latest approval's initiator. */
-    @Field(label = "Submitter", copyable = false)
+    /**
+     * The account that submitted the record last: its latest approval's initiator. A user, not an employee — an
+     * administrator without an employee record submits too — so it references user-starter's account, by name: this
+     * module does not depend on that one.
+     */
+    @Field(label = "Submitter", fieldType = FieldType.MANY_TO_ONE, relatedModelName = "UserAccount", copyable = false)
     protected Long submitterId;
 
     /** When the record was submitted last. */
