@@ -118,7 +118,7 @@ class ImportHandlersTest {
                 new ImportFieldDTO());
 
         ValidationException failure = assertThrows(ValidationException.class, () -> handler.handleValue("Mars"));
-        assertEquals("Nationality has no option \"Mars\". Enter one of its listed options.", failure.getMessage());
+        assertEquals("Nationality has no option \"Mars\". Choose one from this column's dropdown in the import template.", failure.getMessage());
     }
 
     @Test

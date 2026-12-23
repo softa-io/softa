@@ -34,7 +34,9 @@ final class OptionRefusal {
         List<String> labels = OptionManager.getMetaOptionItems(optionSetCode).stream()
                 .map(MetaOptionItem::getLabel).filter(StringUtils::isNotBlank).distinct().toList();
         if (labels.isEmpty() || labels.size() > MAX_LISTED) {
-            return new ValidationException("{0} has no option \"{1}\". Enter one of its listed options.", column, value);
+            // The apostrophe is doubled for MessageFormat, which the message is put through.
+            return new ValidationException(
+                    "{0} has no option \"{1}\". Choose one from this column''s dropdown in the import template.", column, value);
         }
         return new ValidationException(message, column, either(labels), value);
     }

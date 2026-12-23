@@ -72,8 +72,8 @@
     "translation": "{0}必须是 HH:mm 格式的时间，如 09:30，文件里是“{1}”。"
   },
   {
-    "original": "{0} has no option \"{1}\". Enter one of its listed options.",
-    "translation": "{0}没有选项“{1}”，请填写可选项之一。"
+    "original": "{0} has no option \"{1}\". Choose one from this column''s dropdown in the import template.",
+    "translation": "{0}没有选项“{1}”，请从导入模板该列的下拉框里选。"
   },
   {
     "original": "{0} or {1}",
