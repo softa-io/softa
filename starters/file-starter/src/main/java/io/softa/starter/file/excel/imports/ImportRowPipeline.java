@@ -255,12 +255,10 @@ public class ImportRowPipeline {
         // check, so that only sees first occurrences; after the lookup resolution, because a unique
         // key can be a foreign key that step is what produces. Runs for every rule — any of them can
         // be handed the same row twice.
-        uniqueConstraintValidator.markInFileDuplicates(importTemplateDTO.getUniqueConstraints(),
-                importDataDTO.getRows(), skipException);
+        uniqueConstraintValidator.markInFileDuplicates(importTemplateDTO, importDataDTO, skipException);
         // Pre-check unique constraints against the database for ONLY_CREATE rule
         if (ImportRule.ONLY_CREATE.equals(importTemplateDTO.getImportRule()) && !processorWrites) {
-            uniqueConstraintValidator.validate(importTemplateDTO.getModelName(),
-                    importTemplateDTO.getUniqueConstraints(), importDataDTO.getRows(), skipException);
+            uniqueConstraintValidator.validate(importTemplateDTO, importDataDTO, skipException);
         }
         // Required columns left blank under ignoreEmpty fail only the rows that create a record. After
         // the lookups and the duplicate marking, so the key it matches on is the resolved one and a

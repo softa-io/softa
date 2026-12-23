@@ -7,8 +7,18 @@ import java.util.Map;
 
 import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.constant.FileConstant;
+import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.service.ModelService;
+import io.softa.starter.file.dto.ImportDataDTO;
+import io.softa.starter.file.dto.ImportFieldDTO;
+import io.softa.starter.file.dto.ImportTemplateDTO;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -32,7 +42,7 @@ class UniqueConstraintValidatorInFileTest {
                 row("code", "ADR002", "line1", "other"),
                 row("code", "ADR001", "line1", "second"));
 
-        validator.markInFileDuplicates(List.of("code"), rows, true);
+        mark(List.of("code"), rows, true);
 
         assertThat(rows.get(0)).as("the first occurrence takes effect")
                 .doesNotContainKey(FileConstant.FAILED_REASON);
@@ -40,7 +50,7 @@ class UniqueConstraintValidatorInFileTest {
                 .doesNotContainKey(FileConstant.FAILED_REASON);
         assertThat(rows.get(2).get(FileConstant.FAILED_REASON).toString())
                 .as("and the operator is told why the row did not land")
-                .contains("An earlier row in this file already has code=ADR001");
+                .isEqualTo("Row 2 already has ADR001 in this file; only the first one is imported.");
     }
 
     @Test
@@ -52,7 +62,7 @@ class UniqueConstraintValidatorInFileTest {
                 row("code", "", "line1", "new two"),
                 row("code", null, "line1", "new three"));
 
-        validator.markInFileDuplicates(List.of("code"), rows, true);
+        mark(List.of("code"), rows, true);
 
         assertThat(rows).allSatisfy(row ->
                 assertThat(row).doesNotContainKey(FileConstant.FAILED_REASON));
@@ -66,7 +76,7 @@ class UniqueConstraintValidatorInFileTest {
         broken.put(FileConstant.FAILED_REASON, "Employee not found: E9");
         List<Map<String, Object>> rows = rows(broken, row("code", "ADR001", "line1", "good"));
 
-        validator.markInFileDuplicates(List.of("code"), rows, true);
+        mark(List.of("code"), rows, true);
 
         assertThat(rows.get(1)).as("the surviving row keeps the key")
                 .doesNotContainKey(FileConstant.FAILED_REASON);
@@ -80,7 +90,7 @@ class UniqueConstraintValidatorInFileTest {
                 row("employeeId", 2L, "type", "HOME"),
                 row("employeeId", 1L, "type", "HOME"));
 
-        validator.markInFileDuplicates(List.of("employeeId", "type"), rows, true);
+        mark(List.of("employeeId", "type"), rows, true);
 
         assertThat(rows.get(0)).doesNotContainKey(FileConstant.FAILED_REASON);
         assertThat(rows.get(1)).doesNotContainKey(FileConstant.FAILED_REASON);
@@ -93,7 +103,7 @@ class UniqueConstraintValidatorInFileTest {
         // Nothing identifies a record, so nothing can be said to repeat.
         List<Map<String, Object>> rows = rows(row("code", "ADR001"), row("code", "ADR001"));
 
-        validator.markInFileDuplicates(List.of(), rows, true);
+        mark(List.of(), rows, true);
 
         assertThat(rows).allSatisfy(row ->
                 assertThat(row).doesNotContainKey(FileConstant.FAILED_REASON));
@@ -105,9 +115,70 @@ class UniqueConstraintValidatorInFileTest {
         // saying whether one bad row costs the batch.
         List<Map<String, Object>> rows = rows(row("code", "ADR001"), row("code", "ADR001"));
 
-        assertThatThrownBy(() -> validator.markInFileDuplicates(List.of("code"), rows, false))
+        assertThatThrownBy(() -> mark(List.of("code"), rows, false))
                 .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("code=ADR001");
+                .hasMessage("Row 2 already has ADR001 in this file; only the first one is imported.");
+    }
+
+    @Test
+    void theReasonQuotesWhatTheCellsHoldNotTheResolvedKey() {
+        // By now the employee is an id and the option a code; the reader has neither in their file.
+        ImportTemplateDTO template = template(List.of("employeeId", "attendanceDate", "checkInType"),
+                "employeeId.code", "checkInType", "attendanceDate", "checkInTime");
+        ImportDataDTO data = new ImportDataDTO();
+        data.setRows(rows(
+                row("employeeId", 8L, "attendanceDate", "2026-12-18", "checkInType", "CheckIn"),
+                row("employeeId", 9L, "attendanceDate", "2026-12-18", "checkInType", "CheckIn"),
+                row("employeeId", 9L, "attendanceDate", "2026-12-18", "checkInType", "CheckIn")));
+        data.setOriginalRows(rows(
+                row("employeeId.code", "E8", "attendanceDate", "2026-12-18", "checkInType", "Check In"),
+                row("employeeId.code", "E9", "attendanceDate", "2026-12-18", "checkInType", "Check In"),
+                row("employeeId.code", " E9 ", "attendanceDate", "2026/12/18", "checkInType", "Check In")));
+
+        validator.markInFileDuplicates(template, data, true);
+
+        assertThat(data.getRows().get(2).get(FileConstant.FAILED_REASON))
+                .isEqualTo("Row 3 already has E9 / 2026/12/18 / Check In in this file; only the first one is imported.");
+    }
+
+    @Test
+    void aStoredDuplicateIsQuotedTheSameWay() {
+        ModelService<?> modelService = mock(ModelService.class);
+        when(modelService.searchList(anyString(), any(FlexQuery.class)))
+                .thenReturn(List.of(row("employeeId", 9L, "type", "HOME")));
+        ReflectionTestUtils.setField(validator, "modelService", modelService);
+        ImportTemplateDTO template = template(List.of("employeeId", "type"), "employeeId.code");
+        template.setModelName("Address");
+        ImportDataDTO data = new ImportDataDTO();
+        data.setRows(rows(row("employeeId", 9L, "type", "HOME"), row("employeeId", 8L, "type", "HOME")));
+        data.setOriginalRows(rows(row("employeeId.code", "E9"), row("employeeId.code", "E8")));
+
+        validator.validate(template, data, true);
+
+        assertThat(data.getRows().get(0).get(FileConstant.FAILED_REASON))
+                .as("a value no cell gives, a template default, shows as itself")
+                .isEqualTo("A record with E9 / HOME already exists.");
+        assertThat(data.getRows().get(1)).doesNotContainKey(FileConstant.FAILED_REASON);
+    }
+
+    /** The rows as read are the rows as given: what these cases ask is which row wins. */
+    private void mark(List<String> uniqueConstraints, List<Map<String, Object>> rows, boolean skipException) {
+        ImportDataDTO data = new ImportDataDTO();
+        data.setRows(rows);
+        data.setOriginalRows(rows);
+        validator.markInFileDuplicates(template(uniqueConstraints, uniqueConstraints.toArray(String[]::new)), data,
+                skipException);
+    }
+
+    private static ImportTemplateDTO template(List<String> uniqueConstraints, String... columns) {
+        ImportTemplateDTO template = new ImportTemplateDTO();
+        template.setUniqueConstraints(uniqueConstraints);
+        for (String column : columns) {
+            ImportFieldDTO field = new ImportFieldDTO();
+            field.setFieldName(column);
+            template.addImportField(field);
+        }
+        return template;
     }
 
     private static Map<String, Object> row(Object... keyValues) {

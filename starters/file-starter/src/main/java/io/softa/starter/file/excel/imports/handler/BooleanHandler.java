@@ -3,7 +3,6 @@ package io.softa.starter.file.excel.imports.handler;
 import org.apache.commons.lang3.StringUtils;
 
 import io.softa.framework.base.constant.BaseConstant;
-import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.MetaOptionItem;
 import io.softa.framework.orm.meta.OptionManager;
@@ -44,9 +43,7 @@ public class BooleanHandler extends BaseImportHandler {
             // never worked — every exported Yes/No column failed to come back in.
             String optionItemCode = itemCodeByLabelIgnoreCase(optionSetCode, raw);
             if (optionItemCode == null) {
-                throw new ValidationException(
-                        "The Boolean field `{0}` is incorrect `{1}`. Use `true` / `false`, or the "
-                                + "labels `Yes` / `No`.", label, raw);
+                throw OptionRefusal.ofOne(label, optionSetCode, raw);
             }
             return Boolean.valueOf(optionItemCode);
         } else {

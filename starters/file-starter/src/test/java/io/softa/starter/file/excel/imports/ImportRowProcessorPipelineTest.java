@@ -135,7 +135,7 @@ class ImportRowProcessorPipelineTest {
         // The in-file duplicate pass ran on the fixed key, not on the wizard's.
         assertThat(data.getFailedRows()).hasSize(1);
         assertThat(String.valueOf(data.getFailedRows().getFirst().get(FileConstant.FAILED_REASON)))
-                .contains("code=A1");
+                .contains("already has A1 in this file");
     }
 
     @Test

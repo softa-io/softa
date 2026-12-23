@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import org.apache.commons.lang3.StringUtils;
 
-import io.softa.framework.base.exception.ValidationException;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.OptionManager;
 import io.softa.starter.file.dto.ImportFieldDTO;
@@ -51,8 +50,7 @@ public class MultiOptionHandler extends BaseImportHandler {
                     // Treat the option string as label
                     String optionItemCode = OptionManager.getItemCodeByLabel(optionSetCode, optionStr);
                     if (optionItemCode == null) {
-                        throw new ValidationException("The multi-option field `{0}` does not exist item `{1}`",
-                                label, optionStr);
+                        throw OptionRefusal.ofSeveral(label, optionSetCode, optionStr);
                     }
                     codeList.add(optionItemCode);
                 }
