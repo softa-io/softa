@@ -265,7 +265,7 @@ class ResetLinkTest {
             account.setStatus(AccountStatus.INVITED);
             account.setActivationTime(null);
 
-            service.confirmJoin(LINK, null);
+            assertThat(service.confirmJoin(LINK, null)).as(purpose.name()).isTrue();
 
             assertThat(account.getStatus()).as(purpose.name()).isEqualTo(AccountStatus.ACTIVE);
             assertThat(account.getActivationTime()).isNotNull();
@@ -300,9 +300,66 @@ class ResetLinkTest {
         invitation.setPurpose(InvitationPurpose.INVITE);
         invitation.setStatus(InvitationStatus.ACCEPTED);
 
-        service.confirmJoin(LINK, null);
+        // Answered, and as not having joined: the call that did has the session.
+        assertThat(service.confirmJoin(LINK, null)).isFalse();
 
         verify(accountService, never()).updateOne(any(UserAccount.class));
+    }
+
+    // ── a copied link, once the account may no longer be joined from one ─────
+
+    /** Copied while the account was an ordinary one — allowed — and held by whoever copied it. */
+    private void copiedWhileOrdinary() {
+        invitation.setPurpose(InvitationPurpose.INVITE);
+        invitation.setStatus(InvitationStatus.PENDING);
+        invitation.setSentAt(null);
+        account.setStatus(AccountStatus.INVITED);
+        account.setActivationTime(null);
+        account.setEmail("ada@acme.com");
+    }
+
+    @Test
+    void aLinkCopiedBeforeTheAccountWasMadeTenantAdmin_noLongerJoins() {
+        copiedWhileOrdinary();
+        when(administrators().isTenantAdmin(ACCOUNT)).thenReturn(true);
+
+        JoinEntry entry = service.inspectJoinToken(LINK);
+        assertThat(entry.usable()).isFalse();
+        assertThat(entry.reason()).isEqualTo(JoinEntry.Reason.COPIED_LINK_REFUSED);
+        // Nothing of the account is shown to whoever holds it.
+        assertThat(entry.employeeName()).isNull();
+        assertThat(entry.maskedEmail()).isNull();
+
+        assertThatThrownBy(() -> service.confirmJoin(LINK, null)).isInstanceOf(BusinessException.class);
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+        assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.PENDING);
+        assertThat(service.resolveJoinAccount(LINK)).isEmpty();
+    }
+
+    @Test
+    void aCopiedLinkOfAnAccountThatSignsInByCodeOnly_noLongerJoins() {
+        copiedWhileOrdinary();
+        when(administrators().codeOnly(account)).thenReturn(true);
+
+        assertThat(service.inspectJoinToken(LINK).reason()).isEqualTo(JoinEntry.Reason.COPIED_LINK_REFUSED);
+    }
+
+    @Test
+    void aLinkSentToATenantAdminsOwnMobileOrEmail_joins() {
+        copiedWhileOrdinary();
+        invitation.setSentAt(LocalDateTime.now());
+        when(administrators().isTenantAdmin(ACCOUNT)).thenReturn(true);
+
+        assertThat(service.inspectJoinToken(LINK).usable()).isTrue();
+        assertThat(service.confirmJoin(LINK, null)).isTrue();
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+    }
+
+    @Test
+    void aCopiedLinkOfAnOrdinaryAccount_joins() {
+        copiedWhileOrdinary();
+
+        assertThat(service.inspectJoinToken(LINK).usable()).isTrue();
     }
 
     // ── joining by setting a password ────────────────────────────────

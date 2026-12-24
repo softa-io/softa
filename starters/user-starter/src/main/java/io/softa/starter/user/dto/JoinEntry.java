@@ -3,7 +3,7 @@ package io.softa.starter.user.dto;
 /**
  * What the /join landing page may show for a token, and why.
  *
- * <p>The landing check asks five things IN ORDER and lands the first four on the same "link expired"
+ * <p>The landing check asks its questions IN ORDER and lands every refusal on the same "link expired"
  * screen. Collapsing them into one boolean would be enough for the UI but not for support: the
  * reason is what tells HR whether to re-send, to re-invite, or to tell the person they already
  * joined. So the reason travels even though the screen is shared.
@@ -26,7 +26,7 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
                         String maskedEmail, String maskedMobile, boolean rebind, boolean setsPassword,
                         String tenantCode, String username) {
 
-    /** Why a link cannot be used. The first four all render as "this link has expired". */
+    /** Why a link cannot be used. Every one but {@link #NONE} renders as "this link has expired". */
     public enum Reason {
         /** Token unknown, or superseded by a re-send / revoke. */
         LINK_INVALID,
@@ -41,6 +41,12 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
          * for a password — or it is one that may not join by password (an administrator's).
          */
         NO_SIGN_IN,
+        /**
+         * The link was copied by an administrator rather than sent to the account's own mobile or email, and
+         * the account is one whose link may not be copied: a tenant administrator's, the platform's, a
+         * consultant's. Sending the invitation gives it a link that joins.
+         */
+        COPIED_LINK_REFUSED,
         /** Usable. */
         NONE
     }

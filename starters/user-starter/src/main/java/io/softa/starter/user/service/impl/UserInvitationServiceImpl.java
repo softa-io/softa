@@ -734,12 +734,13 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @CrossTenant
     @Override
     @Transactional
-    public void confirmJoin(String rawToken, String newPassword) {
+    public boolean confirmJoin(String rawToken, String newPassword) {
         JoinEntry entry = this.inspectJoinToken(rawToken);
         if (!entry.usable()) {
-            // A second press of Join, or a retry after a response that was lost: the work is done.
+            // A second press of Join, or a retry after a response that was lost: the work is done, and not by
+            // this call.
             if (entry.reason() == JoinEntry.Reason.ALREADY_JOINED || this.accepted(rawToken)) {
-                return;
+                return false;
             }
             throw new BusinessException("This link is no longer valid. Please contact your organization administrator.");
         }
@@ -763,6 +764,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         this.updateOne(invitation);
         log.info("Account {} joined tenant {} via invitation {}{}.", account.getId(), account.getTenantId(),
                 invitation.getId(), entry.setsPassword() ? ", setting a password" : "");
+        return true;
     }
 
     @SkipPermissionCheck
@@ -780,7 +782,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     }
 
     /**
-     * The /join entry check — five conditions, in this order.
+     * The /join entry check — seven conditions, in this order.
      *
      * <p><b>The order is the requirement, not an implementation detail.</b> A token that was
      * superseded by a re-send is "invalid" even if the account is also already active; reporting
@@ -788,7 +790,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      * the newest link". Checking cheapest-and-most-specific first also keeps a stranger holding a
      * leaked token from learning anything about the account behind it.
      *
-     * <p>The first four all render as "this link has expired" on screen; the reason travels anyway
+     * <p>Every refusal renders as "this link has expired" on screen; the reason travels anyway
      * because it is what support needs to decide between re-send, re-invite, and "you already
      * joined".
      */
@@ -841,7 +843,16 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                     invited.getPreferredName(), rebind,
                     StringUtils.trimToNull(this.tenantCodeOf(invited.getTenantId())), invited.getUsername());
         }
-        // ⑤ usable — showing the account's CURRENT contacts, not what the invitation was sent to: HR may have
+        // ⑥ a copied link, for an account whose link may not be copied. Copying is refused for these accounts
+        // (invitationLink), but only as they stand when it is asked: a link copied while the account was an
+        // ordinary one stays in the copier's hands after it is made an administrator. The link alone joins, so
+        // it is asked again here. A link sent to the account's own mobile or email is its holder's, and joins. Such
+        // an account with no contact at all was already answered above: it may not join by password either.
+        if (invitation.getSentAt() == null
+                && (administrators.isTenantAdmin(invited.getId()) || administrators.codeOnly(invited))) {
+            return JoinEntry.rejected(JoinEntry.Reason.COPIED_LINK_REFUSED);
+        }
+        // ⑦ usable — showing the account's CURRENT contacts, not what the invitation was sent to: HR may have
         // corrected the record since, and these are what the account signs in with
         return JoinEntry.usable(
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(invited.getTenantId()),

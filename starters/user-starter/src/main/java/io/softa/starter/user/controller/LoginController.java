@@ -151,8 +151,9 @@ public class LoginController {
     /**
      * The /join landing check — may this token proceed, and if not, why.
      *
-     * <p>Public by necessity: whoever opened the link has no session yet. It reveals only masked
-     * contacts and the company name, so a leaked token yields recognition, not usable details.
+     * <p>Public by necessity: whoever opened the link has no session yet. A usable link shows the invitee's
+     * name, the organization, its Org ID and the Employee ID, and the contacts masked; a link that cannot be
+     * used shows nothing but that.
      */
     @Operation(summary = "Check an invitation link and return what the join page should show")
     @PostMapping("/joinEntry")

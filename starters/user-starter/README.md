@@ -313,8 +313,12 @@ its holder is invited into it.
 administrator can also copy the link (`/UserAccount/invitationLink`) and hand it over; a pending
 account then becomes Invited, as sending would make it. **The link is all it takes to join** — no
 code is asked for — so it is worth the account: it is copied for no tenant administrator's account and
-for none that signs in with codes only. The page shows whose account it is, with the login mobile and
-email masked, and Join Now makes it Active.
+for none that signs in with codes only. That is asked again when the link is opened: one copied while
+the account was an ordinary one no longer joins once it is made a tenant administrator
+(`JoinEntry.Reason.COPIED_LINK_REFUSED`), while a link sent to the account's own mobile or email still
+does. The page shows whose account it is, with the login mobile and email masked, and Join Now makes it
+Active. A link joins once and opens one session: a confirm repeated, or sent twice at the same moment, is
+answered `signInRequired` with no session.
 
 What the link does not do is prove that mobile or email: they are what an administrator entered. The
 session a join opens (`LoginMethod.INVITATION_LINK`) is one of that account alone, and switching to an

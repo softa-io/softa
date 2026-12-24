@@ -28,8 +28,10 @@ import io.softa.starter.user.service.MyCredentialService.Contact;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -57,6 +59,8 @@ class JoinAndResetLoginTest {
         world.tenant(GLOBEX, "GLOBEX");
         atAcme = world.account(100L, ACME, "E0042", MOBILE, "ada@acme.com");
         atGlobex = world.account(200L, GLOBEX, "G7", MOBILE, "ada@globex.com");
+        // The link is accepted by the call under test, unless a test says another got there first.
+        when(world.invitationService.confirmJoin(any(), any())).thenReturn(true);
     }
 
     @AfterEach
@@ -117,6 +121,44 @@ class JoinAndResetLoginTest {
 
         assertThat(world.service.confirmJoin(LINK, null).signInRequired()).isTrue();
         verify(world.history, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void aLinkAcceptedBetweenTheReadAndTheConfirm_opensNoSecondSession() {
+        // Another holder of the same link confirmed in between: the account was still read as joining.
+        atAcme.setStatus(AccountStatus.INVITED);
+        when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
+        when(world.invitationService.confirmJoin(LINK, null)).thenReturn(false);
+
+        AuthenticationResult result = world.service.confirmJoin(LINK, null);
+
+        assertThat(result.signInRequired()).isTrue();
+        assertThat(result.userInfo()).isNull();
+        verify(world.history, never()).record(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void ofTwoConfirmsAtTheSameMoment_theSecondIsAnsweredAsARepeat_withoutTouchingTheLink() {
+        when(world.cacheService.increment(startsWith("login:join-claim:"), anyLong())).thenReturn(2L);
+
+        assertThat(world.service.confirmJoin(LINK, null).signInRequired()).isTrue();
+
+        verify(world.invitationService, never()).resolveJoinAccount(any());
+        verify(world.invitationService, never()).confirmJoin(any(), any());
+        // The first one's place stands: this one gives nothing back.
+        verify(world.cacheService, never()).clear(startsWith("login:join-claim:"));
+    }
+
+    @Test
+    void aConfirmThatFails_givesItsPlaceBack_soTheLinkCanBeTriedAgain() {
+        when(world.cacheService.increment(startsWith("login:join-claim:"), anyLong())).thenReturn(1L);
+        when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
+        doThrow(new BusinessException("Set a password to join.")).when(world.invitationService).confirmJoin(LINK, null);
+
+        assertThat(catchThrowableOfType(BusinessException.class, () -> world.service.confirmJoin(LINK, null)))
+                .hasMessage("Set a password to join.");
+
+        verify(world.cacheService).clear(startsWith("login:join-claim:"));
     }
 
     @Test

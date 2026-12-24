@@ -61,8 +61,10 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
      * <p>Repeating the call after it succeeded does nothing and does not fail.
      *
      * @param newPassword the password to set; only when the link sets one
+     * @return whether this call is the one that joined: false for a call repeated after the link was accepted,
+     *         by this caller or by another holding the same link
      */
-    void confirmJoin(String rawToken, String newPassword);
+    boolean confirmJoin(String rawToken, String newPassword);
 
     /**
      * Issue (or re-issue) an INVITE token for a user and email the set-password link. Any prior

@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.softa.framework.base.security.HashUtils;
 import io.softa.framework.base.config.SystemConfig;
 import io.softa.framework.base.constant.RedisConstant;
 import io.softa.framework.base.context.ContextUtils;
@@ -111,6 +112,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     private static final int PREAUTH_TOKEN_BYTES = 32;
     private static final int PREAUTH_TTL_SECONDS = 600;
+
+    /** One confirm of an invitation link at a time; see {@link #confirmJoin}. */
+    private static final String JOIN_CLAIM_PREFIX = "login:join-claim:";
+
+    /** Longer than a confirm takes, and short enough that a claim left by a crash does not hold the link long. */
+    private static final long JOIN_CLAIM_SECONDS = 30;
 
     @Autowired
     private CacheService cacheService;
@@ -802,6 +809,25 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     @Override
     public AuthenticationResult confirmJoin(String rawToken, String newPassword) {
+        // One confirm of a link at a time: the link joins once and opens one session. The count is atomic, so of
+        // two sent at the same moment one takes the first place and the other is answered as a repeat is. Given
+        // back when this one fails, so that a password the rules refuse does not hold the link for the time it lasts.
+        String claim = StringUtils.isBlank(rawToken) ? null : JOIN_CLAIM_PREFIX + HashUtils.sha256Hex(rawToken);
+        Long place = claim == null ? null : cacheService.increment(claim, JOIN_CLAIM_SECONDS);
+        if (place != null && place > 1) {
+            return AuthenticationResult.requireSignIn();
+        }
+        try {
+            return this.confirmJoinOnce(rawToken, newPassword);
+        } catch (RuntimeException e) {
+            if (claim != null) {
+                cacheService.clear(claim);
+            }
+            throw e;
+        }
+    }
+
+    private AuthenticationResult confirmJoinOnce(String rawToken, String newPassword) {
         // Read before the confirm, which closes the link.
         Optional<UserAccount> joining = invitationService.resolveJoinAccount(rawToken);
         boolean byPassword = joining.isPresent() && invitationService.inspectJoinToken(rawToken).setsPassword();
@@ -809,9 +835,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             // Before the link is spent: a password the rules refuse must not cost the person their link.
             PasswordPolicy.validate(newPassword);
         }
-        invitationService.confirmJoin(rawToken, newPassword);
-        if (joining.isEmpty()) {
-            // A confirm repeated after it succeeded: a spent link opens nothing, so the client signs in.
+        boolean joinedNow = invitationService.confirmJoin(rawToken, newPassword);
+        if (joining.isEmpty() || !joinedNow) {
+            // A confirm repeated after it succeeded — or one the link was accepted under, between the read above
+            // and the confirm: a spent link opens nothing, so the client signs in.
             return AuthenticationResult.requireSignIn();
         }
         UserAccount account = joining.get();
