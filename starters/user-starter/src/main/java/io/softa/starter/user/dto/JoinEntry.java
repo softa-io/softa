@@ -8,29 +8,23 @@ package io.softa.starter.user.dto;
  * reason is what tells HR whether to re-send, to re-invite, or to tell the person they already
  * joined. So the reason travels even though the screen is shared.
  *
- * @param usable       whether the person may proceed to identity verification
+ * @param usable       whether the person may join
  * @param reason       why not, when {@code usable} is false
- * @param companyName  the inviting company, for the verification screen
+ * @param companyName  the inviting company
  * @param employeeName the invitee's name, shown on the confirm-join screen so they can spot a
  *                     mis-addressed invitation before accepting it
- * @param maskedEmail  masked work email, or null when the invitation had none
- * @param maskedMobile masked work mobile, or null when the invitation had none
- * @param rebind       whether this is an Unbind &amp; Re-invite link: the account already exists, so
- *                     the flow is verify → set the login password → done, with no confirm-join step
- * @param mobileReachable whether a code can be texted to the invitation's mobile now: false when it
- *                     has none, or its country has no SMS route — the page then offers no "text me a
- *                     code", since the number is masked there and the person could not tell why
- *                     nothing arrives
- * @param setsPassword the account has no email and no mobile a code can be texted to: there is
- *                     nothing to verify, so the link alone joins, and the page asks for a password —
- *                     the one way such an account signs in — instead of a code
- * @param tenantCode   the Org ID that password signs in with; only with {@code setsPassword}
- * @param username     the Employee ID it signs in with; only with {@code setsPassword}
+ * @param maskedEmail  the account's login email, masked; null when it has none
+ * @param maskedMobile the account's login mobile, masked ("+65 912****567"); null when it has none, or
+ *                     none a code can be texted to — it is not one the account can sign in with
+ * @param rebind       whether this is an Unbind &amp; Re-invite link
+ * @param setsPassword the account has no email and no mobile a code can be texted to: the page asks for
+ *                     a password — the one way such an account signs in — before joining
+ * @param tenantCode   the Org ID, with {@code username} what a password signs in with
+ * @param username     the Employee ID; null when the account has none
  */
 public record JoinEntry(boolean usable, Reason reason, String companyName, String employeeName,
-                        String maskedEmail, String maskedMobile, String dialCode, String countryName,
-                        boolean rebind, boolean mobileReachable, boolean setsPassword, String tenantCode,
-                        String username) {
+                        String maskedEmail, String maskedMobile, boolean rebind, boolean setsPassword,
+                        String tenantCode, String username) {
 
     /** Why a link cannot be used. The first four all render as "this link has expired". */
     public enum Reason {
@@ -52,27 +46,20 @@ public record JoinEntry(boolean usable, Reason reason, String companyName, Strin
     }
 
     public static JoinEntry rejected(Reason reason) {
-        return new JoinEntry(false, reason, null, null, null, null, null, null, false, false, false, null, null);
+        return new JoinEntry(false, reason, null, null, null, null, false, false, null, null);
     }
 
-    /**
-     * @param maskedMobile "+65 912****567" — the dial code, then the masked national number
-     * @param dialCode     the mobile's country dial code, "+65"
-     * @param countryName  that country's name, for the page to show beside it
-     * @param rebind       an Unbind &amp; Re-invite link
-     * @param mobileReachable whether a code can be texted to that mobile now
-     */
-    public static JoinEntry usable(String companyName, String employeeName,
-            String maskedEmail, String maskedMobile, String dialCode, String countryName, boolean rebind,
-            boolean mobileReachable) {
-        return new JoinEntry(true, Reason.NONE, companyName, employeeName, maskedEmail, maskedMobile,
-                dialCode, countryName, rebind, mobileReachable, false, null, null);
+    /** Usable as it is: the account signs in with a code to one of these contacts from then on. */
+    public static JoinEntry usable(String companyName, String employeeName, String maskedEmail, String maskedMobile,
+            boolean rebind, String tenantCode, String username) {
+        return new JoinEntry(true, Reason.NONE, companyName, employeeName, maskedEmail, maskedMobile, rebind,
+                false, tenantCode, username);
     }
 
     /** Usable, by setting a password: the account has no contact a code can reach. */
     public static JoinEntry byPassword(String companyName, String employeeName, boolean rebind,
             String tenantCode, String username) {
-        return new JoinEntry(true, Reason.NONE, companyName, employeeName, null, null, null, null, rebind,
-                false, true, tenantCode, username);
+        return new JoinEntry(true, Reason.NONE, companyName, employeeName, null, null, rebind,
+                true, tenantCode, username);
     }
 }

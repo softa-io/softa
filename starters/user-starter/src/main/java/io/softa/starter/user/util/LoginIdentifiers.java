@@ -25,8 +25,7 @@ import io.softa.framework.base.utils.PhoneUtils;
  * equivalent is {@link #collapseMobile}: {@code +65 9123-4567} and {@code +6591234567} are one
  * number. {@code UserAccount.email} keeps the case it was typed in and is compared case aside;
  * {@code UserAccount.mobile} is stored collapsed, so the equality queries on that column find one
- * number however it was typed. This lives in {@code util} because the invitation's
- * {@code JoinContacts} in {@code dto} must apply the identical rule, not a copy.
+ * number however it was typed.
  */
 public final class LoginIdentifiers {
 

@@ -383,32 +383,32 @@ class MyCredentialServiceTest {
     }
 
     @Test
-    void anAccountJustJoinedByCode_isHandedATicket_thatSetsItsFirstPassword_withNoSecondCode() {
+    void anAccountJustJoined_isHandedATicket_thatSetsItsFirstPassword_withNoCode_andTellsNobody() {
         when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
         when(administrators.ownPasswordAllowed(account, false)).thenReturn(true);
 
         // Asked by the join itself, which is signed in to nothing yet.
-        String ticket = service.passwordTicketAfterJoin(ACCOUNT, Contact.MOBILE);
+        String ticket = service.passwordTicketAfterJoin(ACCOUNT);
         signedIn(() -> service.changePassword(ticket, "N3w-password"));
 
         verify(codeGuard, never()).verify(anyString(), anyString());
         verify(credentialService).setPassword(account, "N3w-password");
-        // The join's code went to the mobile: the notice goes to the other contact, as after any code.
-        verify(passwordNotices).afterCommit(eq(account), any(UserSecurityLog.class), eq(Contact.MOBILE));
+        // Part of joining: on the security log, and no "your password was changed" message.
+        verify(securityLog).record(any(UserSecurityLog.class));
+        verify(passwordNotices, never()).afterCommit(any(), any(), any());
     }
 
     @Test
     void aJoinedAccountThatHasAPassword_orMayHoldNone_isHandedNoTicket() {
         // It has one already: it is changed the usual way, with a code.
-        assertThat(service.passwordTicketAfterJoin(ACCOUNT, Contact.MOBILE)).isNull();
+        assertThat(service.passwordTicketAfterJoin(ACCOUNT)).isNull();
 
         // A consultant's or a platform account's, or one with no user name.
         when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
         when(administrators.ownPasswordAllowed(account, false)).thenReturn(false);
-        assertThat(service.passwordTicketAfterJoin(ACCOUNT, Contact.EMAIL)).isNull();
+        assertThat(service.passwordTicketAfterJoin(ACCOUNT)).isNull();
 
-        assertThat(service.passwordTicketAfterJoin(null, Contact.EMAIL)).isNull();
-        assertThat(service.passwordTicketAfterJoin(ACCOUNT, null)).isNull();
+        assertThat(service.passwordTicketAfterJoin(null)).isNull();
     }
 
     @Test

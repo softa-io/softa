@@ -161,48 +161,26 @@ public class LoginController {
         return ApiResponse.success(invitationService.inspectJoinToken(dto.getToken()));
     }
 
-    /**
-     * Send a verification code to the channel the invitation names, without the caller ever seeing
-     * the address. The join page only has masked contacts, so it cannot use the plaintext
-     * send-code endpoints — and it must not, or a leaked link would become an address oracle.
-     */
-    @Operation(summary = "Send a verification code to the invitation's own email or mobile")
-    @PostMapping("/sendJoinCode")
-    @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<Void> sendJoinCode(@RequestBody @Valid JoinCodeRequestDTO dto) {
-        loginService.sendJoinCode(dto.getToken(), dto.getChannel());
-        return ApiResponse.success();
-    }
-
-    @Operation(summary = "Verify the join code: the invitation's own mobile or email is in the caller's hands")
-    @PostMapping("/verifyJoinCode")
-    @SwitchUser(SystemUser.REGISTERED_USER)
-    public ApiResponse<JoinVerification> verifyJoinCode(@RequestBody @Valid VerifyJoinCodeDTO dto) {
-        return ApiResponse.success(
-                loginService.verifyJoinCode(dto.getToken(), dto.getChannel(), dto.getVerificationCode()));
-    }
-
     @Operation(summary = "Accept the invitation: activate the account and sign in to it")
     @PostMapping("/confirmJoin")
     @SwitchUser(SystemUser.REGISTERED_USER)
     public ApiResponse<AuthenticationResult> confirmJoin(@RequestBody @Valid ConfirmJoinDTO dto,
             HttpServletResponse response) {
         return this.issueOrAskForCompany(this.offeringPassword(
-                loginService.confirmJoin(dto.getToken(), dto.getProof(), dto.getNewPassword())), response);
+                loginService.confirmJoin(dto.getToken(), dto.getNewPassword())), response);
     }
 
     /**
-     * After a join proven with a code, the result carries a ticket that lets the last screen set a
-     * first password: the code a password asks for is the one the join has just checked. Not after
-     * a join by password, a confirm repeated after it succeeded, or for an account that may hold none.
+     * After a join that set no password, the result carries a ticket that lets the last screen set the
+     * first one. Not after a join by password, a confirm repeated after it succeeded, or for an account
+     * that may hold none.
      */
     private AuthenticationResult offeringPassword(AuthenticationResult joined) {
         AuthenticationResult.JoinPrefill prefill = joined.prefill();
         if (joined.userInfo() == null || prefill == null || prefill.value() == null) {
             return joined;
         }
-        String ticket = myCredentialService.passwordTicketAfterJoin(joined.userInfo().getUserId(),
-                MyCredentialService.Contact.of(prefill.channel()));
+        String ticket = myCredentialService.passwordTicketAfterJoin(joined.userInfo().getUserId());
         return ticket == null ? joined : joined.withPrefill(prefill.withPasswordTicket(ticket));
     }
 

@@ -29,7 +29,7 @@ a different scheduler omits it, the consumer stays dormant via `@ConditionalOnCl
 ships in `data-system/SysCron.UserMaintenance.json`, which the app lists under `platform` in its
 `seed-manifest.yml`; an unlisted file never loads, and the job never runs.
 Auto-configured by `io.softa.starter.user.UserAutoConfiguration` (component-scans the
-module — no enabling flag). Sessions require Redis. Login and join codes, invitation
+module — no enabling flag). Sessions require Redis. Login codes, invitation
 links, account-change notices and subscription reminders are sent through
 message-starter's `MessageService`; a send it rejects (an address that does not parse) is logged at
 ERROR and never fails the change that triggered it — except the codes of the self-service password
@@ -123,7 +123,7 @@ app is not invited, or is frozen.
     template) goes to the account's mobile and email except the one whose code proved the change —
     whoever took that code has just shown they hold it; the other contact is where a change by
     somebody else gets noticed. Proved by the current password or by an administrator's link, it goes
-    to both; joining by password, to neither (there is nowhere to send it). The security log row
+    to both; a password set while joining, or on the last screen of a join, to neither. The security log row
     records the channels and how each send went (`PasswordChangeNotices`). The time an account
     notice prints (`noticeTimeOf`: this one, `user.reset-user`, `user.enterprise-email-changed`) is
     to the minute on the clock of the legal entity on the employee record, with that zone's offset —
@@ -273,8 +273,8 @@ account of the tenant — a verification code, or a password its holder set — 
 both in the holder's own hands (`AdministratorAccounts`). Decided by the role held when asked.
 
 - **Its password is never set through a link somebody else holds.** `resetPasswordLink` is refused for
-  it, and so is joining by password: whoever copied the link could set the password and sign in as
-  the administrator. A forgotten password is reset with a code or a link to the account's own mobile
+  it, and its invitation link is sent to its own mobile or email, never copied (`invitationLink`):
+  whoever copied either link could sign in as the administrator. A forgotten password is reset with a code or a link to the account's own mobile
   or email, as for anyone.
 - **The role needs somewhere a code can reach.** Granting Tenant Admin is refused unless the account
   has an email, or a mobile number a code can be texted to (`SmsCodeRoute.reaches`: a number in a
@@ -292,15 +292,15 @@ both in the holder's own hands (`AdministratorAccounts`). Decided by the role he
   administrator, and signs in as them with a code.
 - **The same before the account is joined.** While an account holding Tenant Admin is Pending or
   Invited, its mobile and email are where the invitation goes, so moving them (the employee record
-  through `syncInviteContacts`, or the account form), sending the invitation (`invite`) and copying
-  its link (`invitationLink`) are an administrator's too. Otherwise HR puts their own address on the
+  through `syncInviteContacts`, or the account form) and sending the invitation (`invite`) are an
+  administrator's too. Otherwise HR puts their own address on the
   record, invites, and joins as the administrator. A scheduled send has no user behind it and passes.
 - An application that clears an account's email from its own records (`syncInviteContacts`, before the
   account is joined) meets the second rule too: the write is refused with the validator's sentence.
   The email and the mobile go in one write, so clearing one while filling in the other is not.
 
 Every account of the platform tenant, and a consultant's, signs in with a verification code only
-(`AdministratorAccounts.codeOnly`): no reset link is copied for it, and a reset by code does
+(`AdministratorAccounts.codeOnly`): no invitation or reset link is copied for it, and a reset by code does
 not list it. The platform's first super-administrator keeps the password the bootstrap sets, for
 the day mail and SMS are what is broken.
 
@@ -311,13 +311,22 @@ its holder is invited into it.
 
 **Joining.** An invitation goes out by mail to the account's email and by SMS to its mobile. An
 administrator can also copy the link (`/UserAccount/invitationLink`) and hand it over; a pending
-account then becomes Invited, as sending would make it. The join page asks for a code sent to the
-account's own mobile or email — the link alone lands in a mailbox and is not enough. An account
-with no email and no mobile a code can be texted to (`SmsCodeRoute`) has nothing to send a code to:
-its link alone joins, by setting a password, and the copied link answers `setsPassword: true` with the
-Org ID and Employee ID that password signs in with, for the administrator to pass on with it. Such a
-join is refused for an account that may not sign in with a password (a tenant administrator's, one
-that signs in with codes only) or has no Employee ID: the administrator adds a contact first.
+account then becomes Invited, as sending would make it. **The link is all it takes to join** — no
+code is asked for — so it is worth the account: it is copied for no tenant administrator's account and
+for none that signs in with codes only. The page shows whose account it is, with the login mobile and
+email masked, and Join Now makes it Active.
+
+What the link does not do is prove that mobile or email: they are what an administrator entered. The
+session a join opens (`LoginMethod.INVITATION_LINK`) is one of that account alone, and switching to an
+account in another tenant asks for a code first, as after a password. Otherwise anybody who may create
+an account could enter somebody else's number on it, open the link themselves, and walk into that
+person's other tenants.
+
+An account with no email and no mobile a code can be texted to (`SmsCodeRoute`) has no code to sign in
+with: it joins by setting a password, and the copied link answers `setsPassword: true` with the Org ID
+and Employee ID that password signs in with, for the administrator to pass on with it. Such a join is
+refused for a tenant administrator's account, one that signs in with codes only, and one with no
+Employee ID: the administrator adds a contact first.
 
 `LoginController` (`/login/*`) — a sign-in proves something and enters **one account**. The answer
 (`AuthenticationResult`) is either resolved — the session is issued — or pending: several accounts
@@ -333,7 +342,7 @@ to choose from, with a single-use sign-in token.
 | `myTenants` / `switchTenant` | The same choice from inside a session, among the accounts its proven mobile or email opens. A session that has proven neither (password, third party) answers `SWITCH_NEEDS_VERIFICATION` |
 | `sendSwitchCode` / `verifySwitchCode` | Prove the signed-in account's own mobile or email with a code; the session may then switch for as long as it lasts |
 | `leaveTenant` | Drop this tenant's session and return to the list of accounts, **still authenticated** — what the client calls on a 414 instead of signing the person out |
-| `joinEntry` / `sendJoinCode` / `verifyJoinCode` / `confirmJoin` | The `/join` flow: an invitee proves the invitation's own mobile or email and the account becomes Active, with no session until the last step and no password asked for. The proof names the address the code went to (as a digest): if HR corrected the account's mobile or email after the code was passed, `confirmJoin` refuses and the page is reloaded to verify the address on file now — otherwise whoever held the wrong number would join, and their session would count the corrected number as proven. When `joinEntry` answers `setsPassword: true` (with `tenantCode` and `username`), there is no code: `confirmJoin` takes `{token, newPassword}`, sets the password, enters the account and answers `prefill.channel = "password"`. `NO_SIGN_IN` is a link to an account with nothing to sign in with (see *Joining*) |
+| `joinEntry` / `confirmJoin` | The `/join` flow: `joinEntry` says whether the link works and what the page shows (name, organization, `tenantCode`, `username`, masked contacts); `confirmJoin` takes `{token}`, makes the account Active and enters it. When `joinEntry` answers `setsPassword: true`, `confirmJoin` takes `{token, newPassword}` and `prefill.channel` is `"password"`. Otherwise no password is set, and `prefill.passwordTicket` lets the last screen set the first one through `/me/password/change` with no code and no notice. `NO_SIGN_IN` is a link to an account with nothing to sign in with (see *Joining*) |
 | `inviteInfo` | What a set-password page may show for a token; a set-password link (an administrator's `AdminPasswordReset`) also carries `tenantName`, `tenantCode` and `username` — what the new password signs in with |
 | `resetPassword` | Set the password with a set-password link — an administrator's (`resetPasswordLink`). There is no endpoint that mails one: a forgotten password is reset with a code (`checkResetCode` / `resetPasswordByCode`). `forgetPassword` is gone; a `PasswordReset` link it mailed before works until it expires. Every session of the account ends; the client then shows password sign-in filled in from `inviteInfo` |
 | `checkResetCode` / `resetPasswordByCode` | Reset one tenant's account's password with a verification code. `checkResetCode` (the mobile or email, the code) checks the code without spending it, under the same attempt limits, and lists the accounts — one per organization (`tenantCode`, `tenantName`, `username`, `status`, `selectable`), the ones it can reset first, most recently entered first: joined, signing in with a password, with a user name to sign in with (a password set for an account without one could never be used), in an open organization. A frozen account is listed with `selectable: false`, so its holder learns where it went, and cannot be reset ("This account is frozen. Please contact your organization administrator."). The person picks one; `resetPasswordByCode` takes its `tenantCode` with the mobile or email, the code and the new password. Nobody types an Org ID. A right code stays good for fifteen minutes from the check, however little it had left from its sending: the person has the new password to think of yet. A right code that names nothing to reset is refused with a code the client reads as "nowhere to go from here" and answers with the message and a way back to signing in: `PASSWORD_LOGIN_NOT_ALLOWED` (the accounts sign in with codes only), `INVITATION_PENDING` (invited, not joined yet), `PASSWORD_RESET_UNAVAILABLE` (anything else — the administrator) |
@@ -344,7 +353,7 @@ its account has one to prove.
 
 A code send answers the same whether or not the identifier is anybody's. The send limits (one per minute, ten a day per identifier) are the exception that is said — "Too many requests. Try again later." — because they are spent before the lookup, for every identifier alike.
 
-A code is not texted into a country no SMS route serves: `sendMobileCode`, the mobile channel of `sendJoinCode`, the mobile channel of `/me/sendCode`, `/me/mobile/checkNew` and `/me/mobile/sendOldCode` refuse with `errorCode = SMS_UNAVAILABLE` and `dialCode` in the error details, so the screen can offer another way (the email code, the password) instead of leaving the person waiting. It is decided from the number's country alone, before the send is counted and before anyone is looked up, so it is the same answer for anybody's number and nobody's. `joinEntry` carries `mobileReachable` for the same reason: the join page only sees the mobile masked, so it withholds "text me a code" up front. Screens can mark the countries ahead of time from `GET /SmsProviderRegion/listSupportedRegions` (message-starter).
+A code is not texted into a country no SMS route serves: `sendMobileCode`, the mobile channel of `/me/sendCode`, `/me/mobile/checkNew` and `/me/mobile/sendOldCode` refuse with `errorCode = SMS_UNAVAILABLE` and `dialCode` in the error details, so the screen can offer another way (the email code, the password) instead of leaving the person waiting. It is decided from the number's country alone, before the send is counted and before anyone is looked up, so it is the same answer for anybody's number and nobody's. `joinEntry` shows a mobile only when a code can be texted to it. Screens can mark the countries ahead of time from `GET /SmsProviderRegion/listSupportedRegions` (message-starter).
 
 `UserAccountController` (`/UserAccount/*`) — the generic CRUD endpoints are all
 **shadowed** here so the roster scope applies to by-id reads and writes as well as
@@ -705,12 +714,12 @@ What clients change:
   password to be set first. `tenants`, and what `listTenants` / `myTenants` return, are
   `AccountOption`s, with `tenantCode`; `prefill` carries `tenantCode` and `username`. `leaveTenant` answers `signInRequired` for a session that proved no
   mobile or email (a password, a third party): it has no list to go back to.
-- **Joining.** `verifyJoinCode` answers only `{proof}`; `confirmJoin` takes no `profileId`;
-  `/login/setJoinPassword` is gone (joining with a code asks for no password). A link to an account
-  with no contact a code can reach joins by setting a password: `joinEntry` answers `setsPassword`,
-  and `confirmJoin` takes `newPassword` instead of `proof`. A proof that has expired (15 minutes), or
-  whose mobile or email the invitation no longer holds, is refused with
-  `errorCode = JOIN_NEEDS_VERIFICATION`: the join page goes back to its code step. `/UserAccount/invitationLink` answers an
+- **Joining.** The link alone joins: `sendJoinCode`, `verifyJoinCode` and `setJoinPassword` are gone,
+  and `confirmJoin` takes no `proof` and no `profileId`. A link to an account with no contact a code
+  can reach joins by setting a password: `joinEntry` answers `setsPassword`, and `confirmJoin` takes
+  `newPassword`. `joinEntry` always carries `tenantCode` and `username`, no longer `dialCode`,
+  `countryName` or `mobileReachable`, and shows a mobile only when a code can be texted to it.
+  `/UserAccount/invitationLink` answers an
   `AccountLinkResult`, not a bare link, and takes a Pending account too.
 - **Switching tenant.** A session opened with a password or through a third party proves a code
   before switching tenant (`/login/sendSwitchCode`, `/login/verifySwitchCode`).

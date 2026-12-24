@@ -47,11 +47,6 @@ public final class AccountErrorCodes {
     public static final String SYNC_NEEDS_VERIFICATION = "SYNC_NEEDS_VERIFICATION";
     /** The invitation's account has been joined already. */
     public static final String ALREADY_JOINED = "ALREADY_JOINED";
-    /**
-     * Joining needs a code verified on this invitation again: the proof of the last one expired, or
-     * the invitation's mobile or email changed since. The join page goes back to its code step.
-     */
-    public static final String JOIN_NEEDS_VERIFICATION = "JOIN_NEEDS_VERIFICATION";
     /** A step ticket of a self-service change (password, mobile, email) expired, was used, or is not this step's. */
     public static final String TICKET_EXPIRED = "TICKET_EXPIRED";
     /** The account has no mobile, so no code can be sent to it. */

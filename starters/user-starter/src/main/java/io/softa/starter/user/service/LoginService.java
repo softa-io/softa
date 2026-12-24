@@ -5,7 +5,6 @@ import java.util.List;
 import io.softa.framework.web.session.SessionRecord;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.InvitationInfo;
-import io.softa.starter.user.dto.JoinVerification;
 import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.dto.ResettableAccount;
 import io.softa.starter.user.enums.LoginMethod;
@@ -85,21 +84,15 @@ public interface LoginService {
 
     // ── joining ──────────────────────────────────────────────────────
 
-    /** Send a code to the invitation's own mobile or email. */
-    void sendJoinCode(String rawToken, String channel);
-
-    /** Verify the join code: the invitation's own mobile or email is in the caller's hands. */
-    JoinVerification verifyJoinCode(String rawToken, String channel, String code);
-
     /**
-     * Accept the invitation and enter the account it is for. The session is one of the identifier
-     * the join code proved — or, for a link that joins by setting a password (no contact a code can
-     * reach), one of that password.
+     * Accept the invitation and enter the account it is for. The link is all it takes, so the session
+     * is one of that account and of no mobile or email: neither was proven, and whoever holds the link
+     * may not be the holder of the contacts an administrator entered on the account. Switching to an
+     * account in another tenant therefore asks for a code first.
      *
-     * @param proof       from {@link #verifyJoinCode}; none when the link sets a password
      * @param newPassword the password to set; only when the link sets one
      */
-    AuthenticationResult confirmJoin(String rawToken, String proof, String newPassword);
+    AuthenticationResult confirmJoin(String rawToken, String newPassword);
 
     // ── choosing and entering ────────────────────────────────────────
 

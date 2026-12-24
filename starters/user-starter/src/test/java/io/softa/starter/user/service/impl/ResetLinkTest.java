@@ -54,9 +54,8 @@ class ResetLinkTest {
     private final UserAccountService accountService = mock(UserAccountService.class);
     private final MessageService messageService = mock(MessageService.class);
     private final TenantInfoService tenants = mock(TenantInfoService.class);
-    private final JoinProofGuard proofGuard = mock(JoinProofGuard.class);
     private final UserInvitationServiceImpl service = spy(new UserInvitationServiceImpl(accountService,
-            messageService, tenants, proofGuard, siteAt("https://app.example.test")));
+            messageService, tenants, siteAt("https://app.example.test")));
     private final SystemConfig previousConfig = SystemConfig.env;
     private final UserAccount account = new UserAccount();
     private final UserInvitation invitation = new UserInvitation();
@@ -259,29 +258,41 @@ class ResetLinkTest {
     // ── joining ──────────────────────────────────────────────────────
 
     @Test
-    void confirmingAnInvitation_activatesTheAccount_withoutAPassword_andSpendsTheProof() {
-        invitation.setPurpose(InvitationPurpose.INVITE);
-        account.setStatus(AccountStatus.INVITED);
+    void confirmingAnInvitation_activatesTheAccount_withTheLinkAlone_andSetsNoPassword() {
+        for (InvitationPurpose purpose : new InvitationPurpose[] {InvitationPurpose.INVITE, InvitationPurpose.REINVITE}) {
+            invitation.setPurpose(purpose);
+            invitation.setStatus(InvitationStatus.PENDING);
+            account.setStatus(AccountStatus.INVITED);
+            account.setActivationTime(null);
 
-        service.confirmJoin(LINK, "proof-1", null);
+            service.confirmJoin(LINK, null);
 
-        verify(proofGuard).require("proof-1", LINK, account);
-        verify(proofGuard).consume("proof-1");
-        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-        assertThat(account.getActivationTime()).isNotNull();
-        assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+            assertThat(account.getStatus()).as(purpose.name()).isEqualTo(AccountStatus.ACTIVE);
+            assertThat(account.getActivationTime()).isNotNull();
+            assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
+        }
         verify(credentials(), never()).setPassword(any(), any());
     }
 
     @Test
-    void withoutTheProof_theLinkAloneJoinsNobody() {
+    void theConfirmPage_showsWhatTheAccountSignsInWith_masked() {
         invitation.setPurpose(InvitationPurpose.INVITE);
         account.setStatus(AccountStatus.INVITED);
-        org.mockito.Mockito.doThrow(new BusinessException(JoinProofGuard.REFUSAL))
-                .when(proofGuard).require(any(), any(), any());
+        account.setEmail("ada@acme.com");
+        account.setMobile("+6591234567");
+        when(messageService.canSendSms("+6591234567")).thenReturn(true);
 
-        assertThatThrownBy(() -> service.confirmJoin(LINK, null, null)).hasMessage(JoinProofGuard.REFUSAL);
-        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+        JoinEntry entry = service.inspectJoinToken(LINK);
+
+        assertThat(entry.usable()).isTrue();
+        assertThat(entry.setsPassword()).isFalse();
+        assertThat(entry.tenantCode()).isEqualTo("ACME");
+        assertThat(entry.username()).isEqualTo("E0042");
+        assertThat(entry.maskedEmail()).isNotBlank().doesNotContain("ada@acme.com");
+
+        // A mobile no text reaches is not one the account signs in with: not shown.
+        when(messageService.canSendSms("+6591234567")).thenReturn(false);
+        assertThat(service.inspectJoinToken(LINK).maskedMobile()).isNull();
     }
 
     @Test
@@ -289,7 +300,7 @@ class ResetLinkTest {
         invitation.setPurpose(InvitationPurpose.INVITE);
         invitation.setStatus(InvitationStatus.ACCEPTED);
 
-        service.confirmJoin(LINK, "spent", null);
+        service.confirmJoin(LINK, null);
 
         verify(accountService, never()).updateOne(any(UserAccount.class));
     }
@@ -316,9 +327,9 @@ class ResetLinkTest {
         assertThat(entry.tenantCode()).isEqualTo("ACME");
         assertThat(entry.username()).isEqualTo("E0042");
         assertThat(entry.companyName()).isEqualTo("Acme Pte Ltd");
-        // Nothing to mask, nothing to text a code to.
+        // Nothing it could sign in with a code to.
         assertThat(entry.maskedEmail()).isNull();
-        assertThat(entry.mobileReachable()).isFalse();
+        assertThat(entry.maskedMobile()).isNull();
     }
 
     @Test
@@ -333,24 +344,22 @@ class ResetLinkTest {
     }
 
     @Test
-    void joiningByPassword_setsIt_andActivates_withNoProofAskedFor() {
+    void joiningByPassword_setsIt_andActivates() {
         invitedWithNoContactACodeReaches();
 
-        service.confirmJoin(LINK, null, "N3w-Passw0rd!");
+        service.confirmJoin(LINK, "N3w-Passw0rd!");
 
         verify(credentials()).setPassword(account, "N3w-Passw0rd!");
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         assertThat(account.getActivationTime()).isNotNull();
         assertThat(invitation.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
-        verify(proofGuard, never()).require(any(), any(), any());
-        verify(proofGuard, never()).consume(any());
     }
 
     @Test
     void joiningByPassword_withoutOne_joinsNobody() {
         invitedWithNoContactACodeReaches();
 
-        assertThatThrownBy(() -> service.confirmJoin(LINK, null, " ")).hasMessage("Set a password to join.");
+        assertThatThrownBy(() -> service.confirmJoin(LINK, " ")).hasMessage("Set a password to join.");
         assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
         verify(credentials(), never()).setPassword(any(), any());
     }

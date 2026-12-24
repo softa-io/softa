@@ -63,7 +63,7 @@ class InvitationDeliveryTest {
     @BeforeEach
     void setUp() {
         service = spy(new UserInvitationServiceImpl(accountService, messageService,
-                tenants, mock(JoinProofGuard.class), siteAt("https://app.example.test/")));
+                tenants, siteAt("https://app.example.test/")));
         doReturn(List.<UserInvitation>of()).when(service).searchList(any(Filters.class));
         doReturn(1L).when(service).createOne(any(UserInvitation.class));
         securityLog = InvitationServiceTestSupport.quiet(service);
@@ -187,16 +187,15 @@ class InvitationDeliveryTest {
     }
 
     @Test
-    void anAdministratorsLink_isCopiedOnlyByAnAdministrator() {
-        // Whoever holds the link receives the code prompt: HR, having put their own address on the
-        // record, would join as the administrator.
+    void theLinkOfAnAccountThatSignsInByCodeOnly_orOfATenantAdministrator_isCopiedByNobody() {
+        // The link alone joins: whoever copied it would hold the account — another administrator too.
         account.setStatus(AccountStatus.INVITED);
-        doThrow(new BusinessException(
-                "Only a tenant administrator can copy the invitation link of a tenant administrator's account."))
-                .when(administrators).requireAdministratorFor(account, "copy the invitation link of");
+        when(administrators.isTenantAdmin(USER_ID)).thenReturn(true);
+        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L)).hasMessageContaining("can't be copied");
 
-        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
-                .hasMessageContaining("Only a tenant administrator");
+        when(administrators.isTenantAdmin(USER_ID)).thenReturn(false);
+        when(administrators.codeOnly(account)).thenReturn(true);
+        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L)).hasMessageContaining("can't be copied");
 
         verify(service, never()).createOne(any(UserInvitation.class));
     }
@@ -214,11 +213,11 @@ class InvitationDeliveryTest {
         assertThat(result.employeeName()).isEqualTo("Ada Lovelace");
         assertThat(result.tenantName()).isEqualTo("Acme Pte Ltd");
         assertThat(result.tenantCode()).isEqualTo("ACME");
-        // There is an email: the join page sends it a code, so the link alone sets no password.
+        // There is an email to sign in with a code to: joining sets no password.
         assertThat(result.setsPassword()).isFalse();
         ArgumentCaptor<UserInvitation> written = ArgumentCaptor.forClass(UserInvitation.class);
         verify(service).createOne(written.capture());
-        // Addressed to the account's own channels: the join page sends its code there.
+        // Addressed to the account's own channels.
         assertThat(written.getValue().getMobile()).isEqualTo("+6591234567");
         assertThat(written.getValue().getEmail()).isEqualTo("ada@acme.com");
         assertThat(written.getValue().getInvitedBy()).isEqualTo(7L);
@@ -277,21 +276,11 @@ class InvitationDeliveryTest {
     }
 
     @Test
-    void joiningByPassword_isRefused_withoutAnEmployeeId_forATenantAdministrator_andForACodeOnlyAccount() {
+    void joiningByPassword_isRefused_withoutAnEmployeeId() {
         noContactACodeReaches();
         account.setUsername(null);
         assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
                 .hasMessageContaining("no Employee ID to sign in with");
-
-        account.setUsername("E0042");
-        when(administrators.isTenantAdmin(USER_ID)).thenReturn(true);
-        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
-                .hasMessageContaining("A tenant administrator joins with a verification code");
-
-        when(administrators.isTenantAdmin(USER_ID)).thenReturn(false);
-        when(administrators.codeOnly(account)).thenReturn(true);
-        assertThatThrownBy(() -> service.invitationLink(USER_ID, 7L))
-                .hasMessageContaining("signs in with a verification code");
 
         verify(service, never()).createOne(any(UserInvitation.class));
         // Refused before anything moved: the account is still waiting to be invited.

@@ -30,7 +30,7 @@ import org.apache.commons.lang3.StringUtils;
  * set — and three rules keep both in the holder's own hands:
  * <ul>
  *   <li>its password is never one somebody else could set: no administrator's reset link is
- *       issued for it, and its invitation always asks for a code;</li>
+ *       issued for it, and its invitation link is sent to its own mobile or email, never copied;</li>
  *   <li>it is not left without somewhere a code reaches ({@link TenantAdminContactValidator}), which is also
  *       how a forgotten password is reset;</li>
  *   <li>only another administrator may move where its codes go, or send it an invitation — before
@@ -87,14 +87,13 @@ public class AdministratorAccounts {
     /**
      * Refuses an operation that hands a tenant administrator's account to whoever answers a new
      * number or address — resetting the mobile it signs in with, unbinding it for a new invitation,
-     * and, while nobody has joined it, moving its mobile or email, inviting it or copying its
-     * invitation link — unless the caller is a tenant administrator too, or the platform's
+     * and, while nobody has joined it, moving its mobile or email or inviting it — unless the caller is a tenant administrator too, or the platform's
      * super-administrator.
      *
      * <p>The permission to invite or to edit employee records is not enough for these. They take
      * the mobile and the email from the employee record, which HR edits: without this, somebody who
      * may edit that record writes their own number or address there, resets or invites the
-     * administrator's account, and enters it with a verification code sent to themselves.
+     * administrator's account, and enters it with what is then sent to themselves.
      *
      * <p>A call with no user behind it (a job) is not that person and passes.
      *

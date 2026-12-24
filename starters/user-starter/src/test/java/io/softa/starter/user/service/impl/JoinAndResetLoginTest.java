@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -66,65 +67,65 @@ class JoinAndResetLoginTest {
     // ── joining ──────────────────────────────────────────────────────
 
     @Test
-    void passingTheJoinCode_mintsAProofForThatLinkChannelAndAddress() {
-        when(world.invitationService.resolveJoinChannel(LINK, "mobile")).thenReturn("+65 9123 4567");
-        when(world.proofGuard.mint(LINK, "mobile", "+65 9123 4567")).thenReturn("proof-1");
-
-        assertThat(world.service.verifyJoinCode(LINK, "MOBILE", "123456").proof()).isEqualTo("proof-1");
-        verify(world.codeGuard).verify(MOBILE, "123456");
-    }
-
-    @Test
-    void confirming_entersTheAccountWithoutAPassword_andHandsOverWhatToSignInWithNextTime() {
+    void confirming_entersTheAccountWithTheLinkAlone_andHandsOverWhatToSignInWithNextTime() {
         atAcme.setStatus(AccountStatus.INVITED);
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
-        when(world.proofGuard.channelOf("proof-1", LINK)).thenReturn("mobile");
+        when(world.messageService.canSendSms(MOBILE)).thenReturn(true);
 
-        AuthenticationResult result = world.service.confirmJoin(LINK, "proof-1", null);
+        AuthenticationResult result = world.service.confirmJoin(LINK, null);
 
-        verify(world.invitationService).confirmJoin(LINK, "proof-1", null);
+        verify(world.invitationService).confirmJoin(LINK, null);
         assertThat(result.userInfo().getUserId()).isEqualTo(100L);
-        // Joining proved the invitation's mobile, so the session may switch tenant with it.
-        assertThat(result.proof().method()).isEqualTo(LoginMethod.SMS_CODE);
-        assertThat(result.proof().identifier()).isEqualTo(MOBILE);
         assertThat(result.prefill().channel()).isEqualTo("mobile");
         assertThat(result.prefill().value()).isEqualTo(MOBILE);
         assertThat(result.prefill().tenantCode()).isEqualTo("ACME");
         assertThat(result.prefill().username()).isEqualTo("E0042");
-        verify(world.history).record(LoginEvent.LOGIN_SUCCESS, 100L, ACME, LoginChannel.MOBILE,
-                LoginMethod.SMS_CODE, null);
+        verify(world.history).record(LoginEvent.LOGIN_SUCCESS, 100L, ACME, null, LoginMethod.INVITATION_LINK, null);
+    }
+
+    @Test
+    void theLinkProvesNoMobileOrEmail_soTheSessionReachesNoOtherTenant() {
+        // The mobile is what an administrator entered, and it is also registered at Globex. Opening the
+        // link does not show that whoever opened it holds that number.
+        atAcme.setStatus(AccountStatus.INVITED);
+        when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
+        when(world.messageService.canSendSms(MOBILE)).thenReturn(true);
+
+        AuthenticationResult result = world.service.confirmJoin(LINK, null);
+        assertThat(result.proof().identifier()).isNull();
+
+        atAcme.setStatus(AccountStatus.ACTIVE);
+        world.service.openSession(result);
+        verify(world.sessionStore).create(eq(100L), eq(ACME), eq(LoginMethod.INVITATION_LINK.name()), isNull(),
+                any(), any(), any(), any());
+    }
+
+    @Test
+    void aMobileNoTextReaches_isNotWhatTheSignInPageIsFilledInWith() {
+        atAcme.setStatus(AccountStatus.INVITED);
+        when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
+
+        AuthenticationResult result = world.service.confirmJoin(LINK, null);
+
+        assertThat(result.prefill().channel()).isEqualTo("email");
+        assertThat(result.prefill().value()).isEqualTo("ada@acme.com");
     }
 
     @Test
     void aConfirmRepeatedAfterItSucceeded_sendsTheClientToSignIn() {
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.empty());
 
-        assertThat(world.service.confirmJoin(LINK, "spent", null).signInRequired()).isTrue();
-    }
-
-    @Test
-    void theLinkOfAJoinedAccount_withAProofFromAnotherInvitation_opensNothing() {
-        // The repeated confirm is answered without asking for a proof — so the answer must not be
-        // a session. The link sits in a mailbox; a proof earned on one's own invitation is cheap.
-        when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
-        when(world.proofGuard.channelOf("someone-elses-proof", LINK)).thenReturn(null);
-
-        AuthenticationResult result = world.service.confirmJoin(LINK, "someone-elses-proof", null);
-
-        assertThat(result.signInRequired()).isTrue();
-        assertThat(result.userInfo()).isNull();
+        assertThat(world.service.confirmJoin(LINK, null).signInRequired()).isTrue();
         verify(world.history, never()).record(any(), any(), any(), any(), any(), any());
     }
 
     @Test
     void aRefusedConfirm_entersNothing() {
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
-        when(world.proofGuard.channelOf("forged", LINK)).thenReturn("mobile");
-        doThrow(new BusinessException("Verify the code first.")).when(world.invitationService)
-                .confirmJoin(LINK, "forged", null);
+        doThrow(new BusinessException("This link is invalid.")).when(world.invitationService).confirmJoin(LINK, null);
 
-        assertThat(catchThrowableOfType(BusinessException.class, () -> world.service.confirmJoin(LINK, "forged", null)))
-                .hasMessage("Verify the code first.");
+        assertThat(catchThrowableOfType(BusinessException.class, () -> world.service.confirmJoin(LINK, null)))
+                .hasMessage("This link is invalid.");
         verify(world.history, never()).record(any(), any(), any(), any(), any(), any());
     }
 
@@ -140,10 +141,9 @@ class JoinAndResetLoginTest {
     void joiningByPassword_entersTheAccountByThatPassword_andFillsInThePasswordSignIn() {
         joiningByPassword();
 
-        AuthenticationResult result = world.service.confirmJoin(LINK, null, "N3w-Passw0rd!");
+        AuthenticationResult result = world.service.confirmJoin(LINK, "N3w-Passw0rd!");
 
-        verify(world.invitationService).confirmJoin(LINK, null, "N3w-Passw0rd!");
-        verify(world.proofGuard, never()).channelOf(any(), any());
+        verify(world.invitationService).confirmJoin(LINK, "N3w-Passw0rd!");
         assertThat(result.userInfo().getUserId()).isEqualTo(100L);
         // A password proves no mobile or email: the session switches tenant only after a code.
         assertThat(result.proof().method()).isEqualTo(LoginMethod.PASSWORD);
@@ -160,9 +160,9 @@ class JoinAndResetLoginTest {
         joiningByPassword();
 
         assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.confirmJoin(LINK, null, "short"))).isNotNull();
+                () -> world.service.confirmJoin(LINK, "short"))).isNotNull();
 
-        verify(world.invitationService, never()).confirmJoin(any(), any(), any());
+        verify(world.invitationService, never()).confirmJoin(any(), any());
     }
 
     // ── resetting a password with a code ─────────────────────────────

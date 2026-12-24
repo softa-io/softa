@@ -109,7 +109,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
      * lifetime it had, rather than starting a new one.
      *
      * @param contact     the mobile or the email being changed; on a password ticket, the one whose code
-     *                    proved it — the notice that the password changed goes to the other
+     *                    proved it — the notice that the password changed goes to the other — or null for
+     *                    the first password of an account just joined, which is told to neither
      * @param oldDigest   the digest of the value the change set out from — the one {@code oldVerified}
      *                    vouches for; null when the account had none, and on a password ticket
      * @param newValue    the value named, from the confirm step on
@@ -192,8 +193,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     }
 
     @Override
-    public String passwordTicketAfterJoin(Long accountId, Contact proven) {
-        if (accountId == null || proven == null) {
+    public String passwordTicketAfterJoin(Long accountId) {
+        if (accountId == null) {
             return null;
         }
         // The join that asks is signed in to nothing yet: the account is read wherever it is.
@@ -207,7 +208,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
                     || !administrators.ownPasswordAllowed(account, false)) {
                 return null;
             }
-            return this.issue(new Ticket(Step.CHANGE_PASSWORD, proven, accountId, null, null, false, expiry()));
+            return this.issue(new Ticket(Step.CHANGE_PASSWORD, null, accountId, null, null, false, expiry()));
         });
     }
 
@@ -317,9 +318,14 @@ public class MyCredentialServiceImpl implements MyCredentialService {
             if (wasLocked) {
                 history.record(LoginEvent.UNLOCKED, account.getId(), account.getTenantId(), null, null, null);
             }
-            // Told to the contact the code did not go to: the one that took it is the holder's, just shown.
-            passwordNotices.afterCommit(account, securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account),
-                    held.contact());
+            UserSecurityLog row = securityLog.entry(SecurityAction.PASSWORD_CHANGED, source(), account);
+            if (held.contact() == null) {
+                // Set on the last screen of the join, as part of joining: on the log, and told to nobody.
+                securityLog.record(row);
+            } else {
+                // Told to the contact the code did not go to: the one that took it is the holder's, just shown.
+                passwordNotices.afterCommit(account, row, held.contact());
+            }
             this.signOutOtherDevices(account);
             return null;
         });
@@ -806,7 +812,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         if (ticket == null) {
             throw ticketExpired();
         }
-        // A password ticket names the contact whose code proved it; it is asked for by its step alone.
+        // A password ticket names the contact whose code proved it, if one did; it is asked for by its step alone.
         boolean theirs = ticket.step() == step && (step == Step.CHANGE_PASSWORD || ticket.contact() == contact)
                 && Objects.equals(ticket.accountId(), account.getId());
         if (!theirs) {

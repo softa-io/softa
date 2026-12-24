@@ -30,7 +30,6 @@ import io.softa.starter.message.sms.dto.SendSmsDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.InvitationInfo;
-import io.softa.starter.user.dto.JoinContacts;
 import io.softa.starter.user.dto.JoinEntry;
 import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserInvitation;
@@ -69,8 +68,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     private final MessageService messageService;
     /** Optional: the join screens show the inviting company's name; absent tenant-starter → null. */
     private final TenantInfoService tenantInfoService;
-    /** The "code was passed" proof that confirmJoin demands and spends. */
-    private final JoinProofGuard proofGuard;
     /** Site origin every invitation / reset link is built on ({@code system.site-url}). */
     private final SystemConfig systemConfig;
 
@@ -100,12 +97,10 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     public UserInvitationServiceImpl(UserAccountService accountService,
                                      MessageService messageService,
                                      @Autowired(required = false) TenantInfoService tenantInfoService,
-                                     JoinProofGuard proofGuard,
                                      SystemConfig systemConfig) {
         this.accountService = accountService;
         this.messageService = messageService;
         this.tenantInfoService = tenantInfoService;
-        this.proofGuard = proofGuard;
         this.systemConfig = systemConfig;
     }
 
@@ -363,8 +358,13 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (account.getStatus() != AccountStatus.PENDING && account.getStatus() != AccountStatus.INVITED) {
             throw new BusinessException("Only a pending or invited account's link can be copied.");
         }
-        // Whoever holds the link is the one who joins: an administrator's is an administrator's to copy.
-        administrators.requireAdministratorFor(account, "copy the invitation link of");
+        // Whoever holds the link is the one who joins, and copying it puts it in the copier's hands. An
+        // administrator's account, and the platform's or a consultant's, is invited by a message to its own
+        // mobile or email instead.
+        if (administrators.isTenantAdmin(account.getId()) || administrators.codeOnly(account)) {
+            throw new BusinessException("This account's invitation link can't be copied. "
+                    + "Send the invitation to its login mobile or email instead.");
+        }
         boolean byPassword = this.joinsByPassword(account);
         String refusal = byPassword ? this.passwordJoinRefusal(account) : null;
         if (refusal != null) {
@@ -444,10 +444,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (administrators.codeOnly(account)) {
             return "This account signs in with a verification code. Add a login mobile or email to it first.";
         }
-        // The link alone would be the administrator's whole account, in the hands of whoever copied it.
+        // Its holder signs in with, and resets a password by, a code to their own mobile or email.
         if (administrators.isTenantAdmin(account.getId())) {
-            return "A tenant administrator joins with a verification code. "
-                    + "Add a login mobile or email to this account first.";
+            return "A tenant administrator needs a login mobile or email. Add one to this account first.";
         }
         if (StringUtils.isBlank(account.getUsername())) {
             return "There's no mobile or email to send a code to, and no Employee ID to sign in with. Add one first.";
@@ -526,9 +525,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         ContextUtils.inTenantContext(owningTenant, () -> this.createOne(invitation));
 
         // The two purposes land on DIFFERENT pages, and must. A password reset is exactly one
-        // action — set a credential — while an invitation has to check the link, verify identity,
-        // set a password if the person is new, and then confirm joining, because that confirmation
-        // is what binds them to the company. Sending an invitation to /set-password (as this did)
+        // action — set a credential — while an invitation has to check the link and confirm
+        // joining, because that confirmation is what makes the account theirs. Sending an invitation to /set-password (as this did)
         // sets a password and leaves the account INVITED forever: the person appears to have
         // completed the flow and still cannot get in.
         String page = purpose.setsPasswordOnly() ? "/set-password" : "/join";
@@ -736,7 +734,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @CrossTenant
     @Override
     @Transactional
-    public void confirmJoin(String rawToken, String proof, String newPassword) {
+    public void confirmJoin(String rawToken, String newPassword) {
         JoinEntry entry = this.inspectJoinToken(rawToken);
         if (!entry.usable()) {
             // A second press of Join, or a retry after a response that was lost: the work is done.
@@ -751,17 +749,11 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         UserAccount account = accountService.getById(invitation.getUserId())
                 .orElseThrow(() -> new BusinessException("Account not found."));
         if (entry.setsPassword()) {
-            // No contact a code could reach: the link, handed over by the administrator, is the whole
-            // proof, and the password set here is how the account signs in from now on.
+            // No contact a code could reach: the password set here is how the account signs in from now on.
             if (StringUtils.isBlank(newPassword)) {
                 throw new BusinessException("Set a password to join.");
             }
             credentialService.setPassword(account, newPassword);
-        } else {
-            // The link alone is not enough — it lands in a mailbox. The caller must have passed the code
-            // sent to the account's mobile or email, for this invitation, and that must still be the
-            // account's: HR may have corrected it since the code went to the old one.
-            proofGuard.require(proof, rawToken, account);
         }
         account.setStatus(AccountStatus.ACTIVE);
         account.setActivationTime(LocalDateTime.now());
@@ -769,9 +761,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         invitation.setStatus(InvitationStatus.ACCEPTED);
         invitation.setAcceptedAt(LocalDateTime.now());
         this.updateOne(invitation);
-        if (!entry.setsPassword()) {
-            proofGuard.consume(proof);
-        }
         log.info("Account {} joined tenant {} via invitation {}{}.", account.getId(), account.getTenantId(),
                 invitation.getId(), entry.setsPassword() ? ", setting a password" : "");
     }
@@ -779,24 +768,8 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
     @SkipPermissionCheck
     @CrossTenant
     @Override
-    public JoinContacts resolveJoinContacts(String rawToken) {
-        // Re-runs the full five-check gate rather than trusting the page's earlier call: the
-        // invitation may have been revoked or re-sent since the page loaded.
-        if (!this.inspectJoinToken(rawToken).usable()) {
-            throw new BusinessException("This invitation link is no longer usable.");
-        }
-        // The ACCOUNT's current contacts, not what the invitation was sent to: HR may have corrected
-        // the record since, and the code must go to the number on file now, not to an old one.
-        UserAccount account = this.resolveJoinAccount(rawToken)
-                .orElseThrow(() -> new BusinessException("This invitation link is no longer usable."));
-        return new JoinContacts(account.getEmail(), account.getMobile());
-    }
-
-    @SkipPermissionCheck
-    @CrossTenant
-    @Override
     public Optional<UserAccount> resolveJoinAccount(String rawToken) {
-        // The gate runs again for the same reason resolveJoinContacts runs it: the caller is about
+        // The gate runs again rather than trusting the page's earlier call: the caller is about
         // to act on the invitation, and it may have been revoked or re-sent since the page loaded.
         if (!this.inspectJoinToken(rawToken).usable()) {
             return Optional.empty();
@@ -834,8 +807,7 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         }
         UserInvitation invitation = found.get();
         // Only an invitation is a join link. A set-password link names an account its owner has
-        // long joined — treated as one, it lands on "already joined" and walks past the proof
-        // check that guards binding. It answers like an unknown token.
+        // long joined — treated as one, it lands on "already joined". It answers like an unknown token.
         if (invitation.getPurpose() != null && invitation.getPurpose().setsPasswordOnly()) {
             return JoinEntry.rejected(JoinEntry.Reason.LINK_INVALID);
         }
@@ -869,14 +841,15 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                     invited.getPreferredName(), rebind,
                     StringUtils.trimToNull(this.tenantCodeOf(invited.getTenantId())), invited.getUsername());
         }
-        // ⑤ usable — showing the account's CURRENT contacts (see resolveJoinContacts)
-        JoinMobileFormat.Formatted mobile = mobileFormat.format(invited.getMobile());
+        // ⑤ usable — showing the account's CURRENT contacts, not what the invitation was sent to: HR may have
+        // corrected the record since, and these are what the account signs in with
         return JoinEntry.usable(
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(invited.getTenantId()),
                 invited.getPreferredName(),
                 ContactMasking.email(invited.getEmail()),
-                mobile.masked(), mobile.dialCode(), mobile.countryName(), rebind,
-                SmsCodeRoute.reaches(messageService, invited.getMobile()));
+                SmsCodeRoute.reaches(messageService, invited.getMobile()) ? mobileFormat.mask(invited.getMobile()) : null,
+                rebind, StringUtils.trimToNull(this.tenantCodeOf(invited.getTenantId())),
+                StringUtils.trimToNull(invited.getUsername()));
     }
 
     /** Whether this join link was accepted — the answer for a confirm repeated after it succeeded. */
@@ -886,40 +859,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
                 .filter(invitation -> invitation.getStatus() == InvitationStatus.ACCEPTED
                         && (invitation.getPurpose() == null || !invitation.getPurpose().setsPasswordOnly()))
                 .isPresent();
-    }
-
-    @SkipPermissionCheck
-    @CrossTenant
-    @Override
-    public boolean isRebindLink(String rawToken) {
-        return StringUtils.isNotBlank(rawToken) && this.searchOne(new Filters()
-                        .eq(UserInvitation::getTokenHash, HashUtils.sha256Hex(rawToken)))
-                .map(invitation -> invitation.getPurpose() == InvitationPurpose.REINVITE)
-                .orElse(false);
-    }
-
-    /**
-     * Returns the address stored ON the invitation, never one supplied by the caller. That is the
-     * point: the caller only ever saw a masked value, and accepting an address from them would let
-     * a link-holder redirect the code to themselves.
-     *
-     * <p>The send itself lives in {@code LoginService} — it already owns code issuance and rate
-     * limiting, and it already depends on this service, so sending from here would close a cycle.
-     */
-    @SkipPermissionCheck
-    @CrossTenant
-    @Override
-    public String resolveJoinChannel(String rawToken, String channel) {
-        JoinContacts contacts = this.resolveJoinContacts(rawToken);
-        String address = "mobile".equalsIgnoreCase(channel) ? contacts.mobile()
-                : "email".equalsIgnoreCase(channel) ? contacts.email()
-                        : null;
-        if (address == null) {
-            // Covers both "unknown channel" and "this invitation has no such contact" with one
-            // message: telling a link-holder WHICH channels an invitation carries is itself a leak.
-            throw new BusinessException("That verification channel is not available for this invitation.");
-        }
-        return address;
     }
 
     // @CrossTenant: public token-inspection endpoint has no tenant context — see acceptToken.
