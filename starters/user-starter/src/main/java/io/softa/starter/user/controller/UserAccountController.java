@@ -852,8 +852,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     @Operation(summary = "A fresh link to a pending or invited account's invitation, to pass on yourself — "
-            + "nothing is sent, the earlier link stops working, and a pending account becomes Invited. With "
-            + "no email and no mobile a code can reach, the link alone joins by setting a password "
+            + "nothing is sent, the earlier link stops working, and a pending account becomes Invited. Not for a "
+            + "tenant administrator's account. With no email and no mobile a code can reach, the link alone joins by setting a password "
             + "(setsPassword): pass the Org ID and Employee ID on with it")
     @PostMapping("/invitationLink")
     public ApiResponse<AccountLinkResult> invitationLink(@RequestParam @NotNull Long id) {

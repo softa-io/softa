@@ -56,7 +56,6 @@ final class LoginServiceHarness {
     final UserInvitationService invitationService = mock(UserInvitationService.class);
     final VerificationCodeGuard codeGuard = mock(VerificationCodeGuard.class);
     final ConsultantService consultantService = mock(ConsultantService.class);
-    final JoinProofGuard proofGuard = mock(JoinProofGuard.class);
     final MessageService messageService = mock(MessageService.class);
     final SessionStore sessionStore = mock(SessionStore.class);
     final UserSessionService sessionService = mock(UserSessionService.class);
@@ -109,12 +108,12 @@ final class LoginServiceHarness {
             return row;
         });
         when(sessionStore.create(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn("session-new");
-        // A join link whose page asks for a code, unless a test says it sets a password.
+        // A join link that sets no password, unless a test says it does.
         when(invitationService.inspectJoinToken(any())).thenReturn(
-                JoinEntry.usable("Acme", null, null, null, null, null, false, true));
+                JoinEntry.usable("Acme", null, null, null, false, null, null));
 
         for (String field : List.of("cacheService", "accountService", "accountInfoService", "credentialService",
-                "administrators", "invitationService", "codeGuard", "consultantService", "proofGuard",
+                "administrators", "invitationService", "codeGuard", "consultantService",
                 "messageService", "sessionStore", "sessionService", "history", "securityLog", "pushDeviceService",
                 "passwordNotices")) {
             ReflectionTestUtils.setField(service, field, ReflectionTestUtils.getField(this, field));

@@ -63,7 +63,7 @@ class UnbindAndReinviteTest {
     private final UserAccountService accountService = mock(UserAccountService.class);
     private final MessageService messageService = mock(MessageService.class);
     private final UserInvitationServiceImpl invitationService = spy(new UserInvitationServiceImpl(
-            accountService, messageService, null, mock(JoinProofGuard.class), siteAt("http://localhost:3000")));
+            accountService, messageService, null, siteAt("http://localhost:3000")));
     private final io.softa.starter.user.service.UserSecurityLogService invitationSecurityLog =
             InvitationServiceTestSupport.quiet(invitationService);
 

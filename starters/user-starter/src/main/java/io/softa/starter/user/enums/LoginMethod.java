@@ -35,6 +35,9 @@ public enum LoginMethod {
     @OptionItem(label = "WeChat")
     WE_CHAT("WeChat"),
     ALIPAY("Alipay"),
+    /** Joining: the invitation link alone. It proves one account, and neither its mobile nor its email. */
+    @OptionItem(label = "Invitation Link")
+    INVITATION_LINK("InvitationLink"),
     ;
 
     @JsonValue

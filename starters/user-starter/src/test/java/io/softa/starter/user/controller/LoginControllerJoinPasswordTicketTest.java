@@ -12,7 +12,6 @@ import io.softa.starter.user.dto.ConfirmJoinDTO;
 import io.softa.starter.user.enums.LoginMethod;
 import io.softa.starter.user.service.LoginService;
 import io.softa.starter.user.service.MyCredentialService;
-import io.softa.starter.user.service.MyCredentialService.Contact;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,9 +21,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * The last screen of a join offers to set a password. The code a password asks for is the one the
- * join has just checked, so the result of a join proven with a code carries the ticket
- * {@code /me/password/change} takes — and no other result does.
+ * The last screen of a join offers to set a password, so the result of a join that set none carries the
+ * ticket {@code /me/password/change} takes — and no other result does.
  */
 class LoginControllerJoinPasswordTicketTest {
 
@@ -44,7 +42,6 @@ class LoginControllerJoinPasswordTicketTest {
     private static ConfirmJoinDTO join() {
         ConfirmJoinDTO dto = new ConfirmJoinDTO();
         dto.setToken("token");
-        dto.setProof("proof");
         return dto;
     }
 
@@ -52,14 +49,14 @@ class LoginControllerJoinPasswordTicketTest {
         UserInfo userInfo = new UserInfo();
         userInfo.setUserId(ACCOUNT);
         userInfo.setTenantId(1L);
-        when(loginService.confirmJoin(any(), any(), any())).thenReturn(
-                AuthenticationResult.resolved(userInfo, new Proof(method, prefill.value())).withPrefill(prefill));
+        when(loginService.confirmJoin(any(), any())).thenReturn(
+                AuthenticationResult.resolved(userInfo, new Proof(method, null)).withPrefill(prefill));
     }
 
     @Test
-    void aJoinProvenWithACode_carriesTheTicketForAFirstPassword() {
-        this.joined(new JoinPrefill("mobile", "+6591234567", "ACME", "E001"), LoginMethod.SMS_CODE);
-        when(credentials.passwordTicketAfterJoin(ACCOUNT, Contact.MOBILE)).thenReturn("ticket-1");
+    void aJoinThatSetNoPassword_carriesTheTicketForAFirstPassword() {
+        this.joined(new JoinPrefill("mobile", "+6591234567", "ACME", "E001"), LoginMethod.INVITATION_LINK);
+        when(credentials.passwordTicketAfterJoin(ACCOUNT)).thenReturn("ticket-1");
 
         JoinPrefill prefill = controller.confirmJoin(join(), response).getData().prefill();
 
@@ -72,8 +69,8 @@ class LoginControllerJoinPasswordTicketTest {
 
     @Test
     void anAccountThatMayHoldNoPassword_joinsWithNoTicket() {
-        this.joined(new JoinPrefill("email", "ada@acme.com", "ACME", null), LoginMethod.EMAIL_CODE);
-        when(credentials.passwordTicketAfterJoin(ACCOUNT, Contact.EMAIL)).thenReturn(null);
+        this.joined(new JoinPrefill("email", "ada@acme.com", "ACME", null), LoginMethod.INVITATION_LINK);
+        when(credentials.passwordTicketAfterJoin(ACCOUNT)).thenReturn(null);
 
         assertThat(controller.confirmJoin(join(), response).getData().prefill().passwordTicket()).isNull();
     }
@@ -83,14 +80,14 @@ class LoginControllerJoinPasswordTicketTest {
         this.joined(new JoinPrefill("password", null, "ACME", "E001"), LoginMethod.PASSWORD);
 
         assertThat(controller.confirmJoin(join(), response).getData().prefill().passwordTicket()).isNull();
-        verify(credentials, never()).passwordTicketAfterJoin(any(), any());
+        verify(credentials, never()).passwordTicketAfterJoin(any());
     }
 
     @Test
     void aConfirmRepeatedAfterItSucceeded_isHandedNothing() {
-        when(loginService.confirmJoin(any(), any(), any())).thenReturn(AuthenticationResult.requireSignIn());
+        when(loginService.confirmJoin(any(), any())).thenReturn(AuthenticationResult.requireSignIn());
 
         assertThat(controller.confirmJoin(join(), response).getData().prefill()).isNull();
-        verify(credentials, never()).passwordTicketAfterJoin(any(), any());
+        verify(credentials, never()).passwordTicketAfterJoin(any());
     }
 }

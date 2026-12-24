@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.softa.framework.base.security.HashUtils;
 import io.softa.framework.base.config.SystemConfig;
 import io.softa.framework.base.constant.RedisConstant;
 import io.softa.framework.base.context.ContextUtils;
@@ -41,7 +42,6 @@ import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.AuthenticationResult.Proof;
 import io.softa.starter.user.dto.InvitationInfo;
-import io.softa.starter.user.dto.JoinVerification;
 import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.dto.ResettableAccount;
 import io.softa.starter.user.entity.UserAccount;
@@ -113,6 +113,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     private static final int PREAUTH_TOKEN_BYTES = 32;
     private static final int PREAUTH_TTL_SECONDS = 600;
 
+    /** One confirm of an invitation link at a time; see {@link #confirmJoin}. */
+    private static final String JOIN_CLAIM_PREFIX = "login:join-claim:";
+
+    /** Longer than a confirm takes, and short enough that a claim left by a crash does not hold the link long. */
+    private static final long JOIN_CLAIM_SECONDS = 30;
+
     @Autowired
     private CacheService cacheService;
 
@@ -142,9 +148,6 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     @Autowired
     private ConsultantService consultantService;
-
-    @Autowired
-    private JoinProofGuard proofGuard;
 
     @Autowired
     private MessageService messageService;
@@ -818,68 +821,58 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     // ── joining ──────────────────────────────────────────────────────
 
     @Override
-    public void sendJoinCode(String rawToken, String channel) {
-        String address = invitationService.resolveJoinChannel(rawToken, channel);
-        Optional<UserAccount> invited = invitationService.resolveJoinAccount(rawToken);
-        Long tenantId = invited.map(UserAccount::getTenantId).orElse(null);
-        if ("mobile".equalsIgnoreCase(channel)) {
-            SmsCodeRoute.require(messageService, address);
-            this.deliverMobileCode(address, tenantId);
-        } else {
-            this.deliverEmailCode(address, tenantId, invited.map(accountService::noticeNameOf).orElse(""));
+    public AuthenticationResult confirmJoin(String rawToken, String newPassword) {
+        // One confirm of a link at a time: the link joins once and opens one session. The count is atomic, so of
+        // two sent at the same moment one takes the first place and the other is answered as a repeat is. Given
+        // back when this one fails, so that a password the rules refuse does not hold the link for the time it lasts.
+        String claim = StringUtils.isBlank(rawToken) ? null : JOIN_CLAIM_PREFIX + HashUtils.sha256Hex(rawToken);
+        Long place = claim == null ? null : cacheService.increment(claim, JOIN_CLAIM_SECONDS);
+        if (place != null && place > 1) {
+            return AuthenticationResult.requireSignIn();
+        }
+        try {
+            return this.confirmJoinOnce(rawToken, newPassword);
+        } catch (RuntimeException e) {
+            if (claim != null) {
+                cacheService.clear(claim);
+            }
+            throw e;
         }
     }
 
-    @Override
-    public JoinVerification verifyJoinCode(String rawToken, String channel, String code) {
-        String proven = "mobile".equalsIgnoreCase(channel) ? "mobile" : "email";
-        String address = invitationService.resolveJoinChannel(rawToken, proven);
-        this.verifyCode(LoginIdentifiers.normalize(address), code);
-        return new JoinVerification(proofGuard.mint(rawToken, proven, address));
-    }
-
-    @Override
-    public AuthenticationResult confirmJoin(String rawToken, String proof, String newPassword) {
-        // All read before the confirm: it spends the proof and closes the link.
+    private AuthenticationResult confirmJoinOnce(String rawToken, String newPassword) {
+        // Read before the confirm, which closes the link.
         Optional<UserAccount> joining = invitationService.resolveJoinAccount(rawToken);
         boolean byPassword = joining.isPresent() && invitationService.inspectJoinToken(rawToken).setsPassword();
         if (byPassword) {
             // Before the link is spent: a password the rules refuse must not cost the person their link.
             PasswordPolicy.validate(newPassword);
         }
-        // Null unless the proof was earned on THIS link. A repeated confirm is answered without a
-        // proof being asked for, so the link alone — or the link with a proof from another
-        // invitation — must never be what opens the account.
-        String channel = byPassword ? null : proofGuard.channelOf(proof, rawToken);
-        invitationService.confirmJoin(rawToken, proof, newPassword);
-        if (byPassword) {
-            // The link handed over by the administrator and the password just set: the session is that
-            // password's, and the sign-in page is filled in with what it signs in with.
-            UserAccount account = joining.get();
-            history.record(LoginEvent.LOGIN_SUCCESS, account.getId(), account.getTenantId(), null,
-                    LoginMethod.PASSWORD, null);
-            return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()),
-                            new Proof(LoginMethod.PASSWORD, null))
-                    .withPrefill(new AuthenticationResult.JoinPrefill("password", null,
-                            tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
-                            account.getUsername()));
-        }
-        if (joining.isEmpty() || channel == null) {
-            // A confirm repeated after it succeeded: nothing to enter with, so the client signs in.
+        boolean joinedNow = invitationService.confirmJoin(rawToken, newPassword);
+        if (joining.isEmpty() || !joinedNow) {
+            // A confirm repeated after it succeeded — or one the link was accepted under, between the read above
+            // and the confirm: a spent link opens nothing, so the client signs in.
             return AuthenticationResult.requireSignIn();
         }
         UserAccount account = joining.get();
-        boolean byMobile = "mobile".equals(channel);
-        // The address the code went to: the confirm above refuses a proof for any other.
-        String identifier = LoginIdentifiers.normalize(byMobile ? account.getMobile() : account.getEmail());
-        LoginMethod method = byMobile ? LoginMethod.SMS_CODE : LoginMethod.EMAIL_CODE;
-        history.record(LoginEvent.LOGIN_SUCCESS, account.getId(), account.getTenantId(),
-                byMobile ? LoginChannel.MOBILE : LoginChannel.EMAIL, method, null);
-        return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()),
-                        new Proof(method, identifier))
-                .withPrefill(new AuthenticationResult.JoinPrefill(channel, identifier,
-                        tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
-                        account.getUsername()));
+        // No identifier in the proof, whatever contacts the account has: they are what an administrator
+        // entered, and the link proves none of them. Counting one as proven would let whoever enters
+        // somebody else's number, and opens the link themselves, into that person's other tenants.
+        LoginMethod method = byPassword ? LoginMethod.PASSWORD : LoginMethod.INVITATION_LINK;
+        history.record(LoginEvent.LOGIN_SUCCESS, account.getId(), account.getTenantId(), null, method, null);
+        return AuthenticationResult.resolved(accountInfoService.getUserInfo(account.getId()), new Proof(method, null))
+                .withPrefill(this.prefillOf(account, byPassword));
+    }
+
+    /** What the sign-in page is filled in with after a join: the mobile a code reaches, else the email. */
+    private AuthenticationResult.JoinPrefill prefillOf(UserAccount account, boolean byPassword) {
+        boolean byMobile = !byPassword && SmsCodeRoute.reaches(messageService, account.getMobile());
+        String channel = byPassword ? "password" : byMobile ? "mobile" : "email";
+        String value = byPassword ? null
+                : LoginIdentifiers.normalize(byMobile ? account.getMobile() : account.getEmail());
+        return new AuthenticationResult.JoinPrefill(channel, value,
+                tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
+                account.getUsername());
     }
 
     // ── the accounts an identifier opens ─────────────────────────────

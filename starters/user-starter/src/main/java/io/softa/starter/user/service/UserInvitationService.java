@@ -3,7 +3,6 @@ package io.softa.starter.user.service;
 import io.softa.framework.orm.service.EntityService;
 import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.InvitationInfo;
-import io.softa.starter.user.dto.JoinContacts;
 import io.softa.starter.user.dto.JoinEntry;
 import io.softa.starter.user.entity.UserInvitation;
 
@@ -36,7 +35,7 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void revokeOutstandingLinks(Long userId);
 
     /**
-     * The /join entry check — whether this token may proceed to identity verification, and if not,
+     * The /join entry check — whether this token may be joined with, and if not,
      * why (five conditions, asked in order).
      *
      * <p>Public: called before any session exists, by whoever opened the link.
@@ -44,39 +43,9 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     JoinEntry inspectJoinToken(String rawToken);
 
     /**
-     * Whether this token is an Unbind &amp; Re-invite link. The account exists already, so the
-     * flow ends when the password is set: no confirm-join step.
-     */
-    boolean isRebindLink(String rawToken);
-
-    /**
-     * Resolves the PLAINTEXT address the invitation names, for the caller to send a code to.
-     *
-     * <p>Exists because the join page is shown MASKED contacts by design (a leaked link must not
-     * hand out a working phone number), so it cannot call the plaintext send-code endpoints with an
-     * address of its own. Making the invitee re-type their address instead would both worsen the
-     * flow and turn the link into an address oracle for whoever holds it.
-     *
-     * <p>Server-internal: the returned value must never reach a response body. It re-runs the full
-     * entry gate, because the invitation may have been revoked or re-sent since the page loaded and
-     * the caller is about to send a message.
-     *
-     * @param channel {@code "email"} or {@code "mobile"}
-     */
-    String resolveJoinChannel(String rawToken, String channel);
-
-    /**
-     * Both PLAINTEXT addresses the invitation names, for callers that must compare rather than send.
-     *
-     * <p>Server-internal, same reasoning as {@link #resolveJoinChannel}. Also re-runs the entry
-     * gate: every caller is about to act on the invitation's behalf.
-     */
-    JoinContacts resolveJoinContacts(String rawToken);
-
-    /**
      * The account a usable invitation is for.
      *
-     * <p>Server-internal, same reasoning as {@link #resolveJoinChannel}. Empty when the token is
+     * <p>Server-internal: the join page is shown masked contacts only. Empty when the token is
      * not usable — callers that already passed the gate treat that as a race, not as "unbound".
      */
     java.util.Optional<io.softa.starter.user.entity.UserAccount> resolveJoinAccount(String rawToken);
@@ -84,18 +53,18 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     /**
      * Accept the invitation: the account becomes Active.
      *
-     * <p>Joined with a code, nothing else happens to it: no password is set — the account signs in
-     * with a verification code until its holder sets one — and nobody is looked up or linked: the
-     * account is the invitation's, in the invitation's tenant. Joined by setting a password
-     * ({@link JoinEntry#setsPassword}: no contact a code can reach), that password is set.
+     * <p>The link is all it takes. No password is set — the account signs in with a verification code
+     * until its holder sets one — unless no code can reach it ({@link JoinEntry#setsPassword}): it then
+     * joins with the password it will sign in with. Nobody is looked up or linked: the account is the
+     * invitation's, in the invitation's tenant.
      *
      * <p>Repeating the call after it succeeded does nothing and does not fail.
      *
-     * @param proof       the value verifyJoinCode returned; required to name this invitation, and spent
-     *                    here on success. Not asked for when the link sets a password
-     * @param newPassword the password a join without a code sets; only then
+     * @param newPassword the password to set; only when the link sets one
+     * @return whether this call is the one that joined: false for a call repeated after the link was accepted,
+     *         by this caller or by another holding the same link
      */
-    void confirmJoin(String rawToken, String proof, String newPassword);
+    boolean confirmJoin(String rawToken, String newPassword);
 
     /**
      * Issue (or re-issue) an INVITE token for a user and email the set-password link. Any prior
@@ -124,12 +93,11 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
      * themselves — nothing is sent. A pending account moves on to Invited, as sending would move it.
      *
      * <p>The link replaces the outstanding one, which stops working: only a hash of a link is kept, so
-     * the one sent earlier cannot be read back. With an email, or a mobile a code can be texted to,
-     * handing the link over gives nobody the account — the join page sends its code there, and joining
-     * needs that code. With neither, the link alone joins, by setting a password
-     * ({@link AccountLinkResult#setsPassword}); refused then when the account may not sign in with a
-     * password (an administrator's, one that signs in with codes only) or has no Employee ID to sign
-     * in with one.
+     * the one sent earlier cannot be read back. Whoever holds the link joins the account, and copying
+     * it puts it in the copier's hands: refused for a tenant administrator's account, and for one that
+     * signs in with codes only (the platform's, a consultant's) — those are invited by a message to
+     * their own mobile or email. An account no code can reach joins by setting a password
+     * ({@link AccountLinkResult#setsPassword}); refused when it has no Employee ID to sign in with one.
      *
      * @param userId   the pending or invited account
      * @param issuedBy the administrator's userId

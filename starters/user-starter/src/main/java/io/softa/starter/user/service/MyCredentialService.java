@@ -53,13 +53,13 @@ public interface MyCredentialService {
     String verifyCodeForPassword(Contact contact, String code);
 
     /**
-     * A ticket for {@link #changePassword}, for an account that has just joined by proving the code
-     * sent to {@code proven}: the join's last screen offers a password, and the code it would ask
-     * for is the one just checked.
+     * A ticket for {@link #changePassword}, for an account that has just joined: the join's last screen
+     * offers to set its first password, with no code asked for. Its holder is on that screen, so no
+     * notice that the password changed goes out for it; the security log records it all the same.
      *
      * @return null when the account may hold no password of its own, or already has one
      */
-    String passwordTicketAfterJoin(Long accountId, Contact proven);
+    String passwordTicketAfterJoin(Long accountId);
 
     /**
      * Set a new password with the ticket {@link #verifyCodeForPassword} or

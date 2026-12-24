@@ -40,7 +40,8 @@ public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenant
      *
      * @param method     the way in
      * @param identifier the mobile number or email address a verification code proved; null for a
-     *                   password or a third-party sign-in, which prove one account and no identifier
+     *                   password, a third-party sign-in or an invitation link, which prove one account
+     *                   and no identifier
      */
     public record Proof(LoginMethod method, String identifier) {
     }
@@ -48,15 +49,14 @@ public record AuthenticationResult(UserInfo userInfo, List<AccountOption> tenant
     /**
      * What a join leaves for the pages after it.
      *
-     * @param channel    {@code mobile} or {@code email}: what the join was verified with; {@code password}
-     *                   when the account had no contact to verify and the join set a password instead
+     * @param channel    {@code mobile} or {@code email}: what the account signs in with a code to;
+     *                   {@code password} when it has no contact a code reaches and the join set a password
      * @param value      that mobile number or email address; null after a join by password
      * @param tenantCode the code of the tenant just joined — with the user name, what a password
      *                   sign-in will ask for
      * @param username   the account's user name in that tenant; null when it has none
      * @param passwordTicket opens {@code /me/password/change} for the account just joined, so the last
-     *                   screen of a join can offer to set a password without asking for a second
-     *                   code; null after a join by password, and for an account that may hold none
+     *                   screen of a join can offer to set a password there and then; null after a join by password, and for an account that may hold none
      */
     public record JoinPrefill(String channel, String value, String tenantCode, String username,
                               String passwordTicket) {
