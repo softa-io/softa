@@ -212,8 +212,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     private static String accountDeniedMessage(AccountStatus status) {
-        String reason = switch (status == null ? AccountStatus.FROZEN : status) {
-            case FROZEN -> "your account has been deactivated";
+        if (status == null) {
+            return "Login denied: your account is not active.";
+        }
+        // Frozen is said as frozen: it is lifted by the administrator, which a deactivated account is not.
+        String reason = switch (status) {
+            case FROZEN -> "this account is frozen. Please contact your organization administrator";
             case DEACTIVATED -> "your membership of this organization has ended";
             case LOCKED -> "your account is locked";
             case PENDING -> "your account has not been invited yet — ask your organization administrator to send the invitation";
