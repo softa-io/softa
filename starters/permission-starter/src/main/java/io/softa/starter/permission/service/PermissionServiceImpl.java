@@ -585,7 +585,8 @@ public class PermissionServiceImpl implements PermissionService {
      * when none of the caller's roles holds it. The last two are the same case seen from two sides:
      * nothing names who may perform the action, so whatever reached this read was authorized
      * elsewhere — a flow, a service acting for the caller — and row scope stays what it was before
-     * actions had scopes of their own. Where a role does hold the action, only the holders count.
+     * actions had scopes of their own. Where a role does hold the action, only the holders count — save a
+     * read of an owned model held by reference alone ({@link #withOwnersReaders}).
      *
      * <p>An export is the exception to the last case: when its permission is registered for the model
      * and none of the caller's roles holds it, there are no holders and the export reaches no row. The
@@ -609,7 +610,29 @@ public class PermissionServiceImpl implements PermissionService {
         if (holding.isEmpty()) {
             return access == AccessType.EXPORT ? List.of() : all;
         }
-        return holding;
+        return AccessType.READ.equals(access) ? withOwnersReaders(all, holding, model) : holding;
+    }
+
+    /**
+     * The holders of the view of {@code model}, and, where they hold it only because their own pages refer to it,
+     * the roles reading a model that owns it.
+     *
+     * <p>A record is read through its owner, so the owner's page registers no view of it and its readers are not
+     * among the holders. They all counted while nobody held that view; as soon as a page referred to the model —
+     * a leave request naming the employee's profile — the self-service role became its one holder, and the HR
+     * role beside it lost the profiles of the employees it reads. Each role still reaches only the records of
+     * the owners in its own range.
+     *
+     * <p>A model some permission opens on purpose keeps to its holders: a role reading every employee must not
+     * widen the contracts another role opens for one department.
+     */
+    private List<Grant> withOwnersReaders(List<Grant> all, List<Grant> holding, String model) {
+        EndpointIndex index = endpointIndexSupplier.get();
+        if (holding.size() == all.size() || index == null || !index.viewedOnlyByReference(model)) {
+            return holding;
+        }
+        List<Grant> owners = ownersHolding(all, model, AccessType.READ);
+        return all.stream().filter(g -> holding.contains(g) || owners.contains(g)).toList();
     }
 
     private static final Set<AccessType> WRITES = EnumSet.of(AccessType.CREATE, AccessType.UPDATE, AccessType.DELETE);
