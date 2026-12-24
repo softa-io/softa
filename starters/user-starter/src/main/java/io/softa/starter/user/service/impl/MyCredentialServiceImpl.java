@@ -512,9 +512,10 @@ public class MyCredentialServiceImpl implements MyCredentialService {
         // and the log row with it, so that the row can say how the telling went. A change that
         // rolls back is told to nobody.
         // The account signed in is the one told at its other contact; an account in another tenant
-        // that follows it is the same person, already told once.
-        List<Runnable> notices = previous == null ? List.of()
-                : this.noticesOfChange(contact, account, previous, value, oldVerified, keepSessionId != null, row);
+        // that follows it is the same person, already told once. A first value replaces nothing, so
+        // there is no old value to tell — but its other contact still hears that a way in was added.
+        List<Runnable> notices = this.noticesOfChange(contact, account, previous, value,
+                previous == null || oldVerified, keepSessionId != null, row);
         UserSessionServiceImpl.afterCommit(() -> {
             send(notices, row);
             securityLog.record(row);
@@ -534,8 +535,12 @@ public class MyCredentialServiceImpl implements MyCredentialService {
      *       account's email, an email change texted to the account's mobile (when texts reach it).
      *       That one hears either way — a code to the old number says nothing to the mailbox.</li>
      * </ul>
-     * The values go in full — it is the owner being told their own. The channels are put on the log
-     * row now; {@link #send} adds how each went.
+     * A first value added (no {@code previous}) is told the same way, at the other contact alone, with
+     * the old value left empty. The values go in full — it is the owner being told their own. The
+     * channels are put on the log row now; {@link #send} adds how each went.
+     *
+     * @param oldVerified true when nothing is to be told at the old value: a code from it proved the
+     *                    change, or there was none
      */
     private List<Runnable> noticesOfChange(Contact contact, UserAccount account, String previous, String value,
                                            boolean oldVerified, boolean tellOther, UserSecurityLog row) {
@@ -560,7 +565,8 @@ public class MyCredentialServiceImpl implements MyCredentialService {
                         SendMailDTO.ofTemplate(List.of(email), TEMPLATE_LOGIN_MOBILE_CHANGED, vars, MessageScope.PLATFORM))));
             }
         } else {
-            LoginEmailChangedVariables vars = new LoginEmailChangedVariables(previous, value);
+            LoginEmailChangedVariables vars = new LoginEmailChangedVariables(
+                    StringUtils.defaultString(previous), value);
             if (!oldVerified) {
                 channels.add("email");
                 notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendMail(
