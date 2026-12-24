@@ -214,7 +214,8 @@ app is not invited, or is frozen.
 - **A closed account keeps its row and gives up its contacts.** Off-boarding moves `email` and
   `mobile` to `closedEmail` / `closedMobile`, ends the sessions, keeps the status it had in
   `closedStatus`, and leaves `username`. The number and the address are free for another account of
-  the tenant at once. Two things reopen the row, each naming the account: undoing the termination and
+  the tenant at once. A read returns the four fields as they are stored: `email` and `mobile` empty,
+  what the account closed with under its own names, so a list filters and sorts by what it shows. Two things reopen the row, each naming the account: undoing the termination and
   a re-hire. Creating an account is always a new row, even with the mobile a closed one left with —
   that number may be someone else's by now, and the old row carries the leaver's history.
 - **Undoing a termination gives the account back as it was** (`reinstate`). The password and the

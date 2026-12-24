@@ -510,8 +510,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         invitationService.revokeOutstandingLinks(account.getId());
         // ④ The email and the mobile are moved aside. Each names one account of the tenant, by a
         // unique index: left in place they would keep blocking the next hire given the mailbox or
-        // the number — and would keep finding this account when a code is asked for. The copies are
-        // what the account list shows for a closed account, and what a re-hire falls back on.
+        // the number — and would keep finding this account when a code is asked for. The copies say
+        // who a closed account was, and are what a re-hire falls back on.
         if (StringUtils.isNotBlank(account.getEmail())) {
             UserSecurityLog cleared = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
                     SecurityLogSource.SYSTEM, account);

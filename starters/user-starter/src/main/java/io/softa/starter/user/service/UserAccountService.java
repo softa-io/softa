@@ -93,7 +93,7 @@ public interface UserAccountService extends EntityService<UserAccount, Long> {
      *       ({@code closedStatus});</li>
      *   <li><b>the email and the mobile moved aside</b> ({@code closedEmail}, {@code closedMobile})
      *       — each names one account of the tenant, and the mailbox or the number goes to the next
-     *       hire. The copies are what the account list shows for a closed account.</li>
+     *       hire. The copies say who a closed account was, in columns of their own.</li>
      * </ol>
      *
      * <p>The password and the roles stay, as on a frozen account: closed, it can be entered with
