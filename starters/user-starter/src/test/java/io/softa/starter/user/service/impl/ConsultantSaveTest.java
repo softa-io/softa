@@ -193,7 +193,7 @@ class ConsultantSaveTest {
         UserAccount closed = world.accountOf(ada, ACME);
         assertThat(closed.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
         assertThat(closed.getMobile()).isNull();
-        assertThat(closed.getClosedMobile()).isEqualTo("+6591234567");
+        assertThat(closed.getPreviousMobile()).isEqualTo("+6591234567");
         // Suspended by the tenant, so the revoke left it alone — it still holds a number, and that
         // number must stay the consultant's.
         assertThat(world.accountOf(ada, BETA).getMobile()).isEqualTo("+6598765432");

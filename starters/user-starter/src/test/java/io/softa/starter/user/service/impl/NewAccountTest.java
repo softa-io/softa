@@ -150,7 +150,7 @@ class NewAccountTest {
     void whatAClosedAccountLeftWith_blocksNobody() {
         // Closing moved its email and mobile aside: the mailbox goes to the next hire.
         accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> {
-            other.setClosedEmail(EMAIL);
+            other.setPreviousEmail(EMAIL);
             other.setUsername("E001");
         });
 
@@ -166,7 +166,7 @@ class NewAccountTest {
         // would hand them the leaver's documents, notifications and requests. Only a re-hire, naming
         // the account through its employee, reopens it.
         UserAccount closed = accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> {
-            other.setClosedMobile(MOBILE);
+            other.setPreviousMobile(MOBILE);
             other.setUsername("E001");
         });
 
@@ -178,7 +178,7 @@ class NewAccountTest {
         assertThat(created.getMobile()).isEqualTo(MOBILE);
         assertThat(accounts.all()).hasSize(2);
         assertThat(closed.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
-        assertThat(closed.getClosedMobile()).isEqualTo(MOBILE);
+        assertThat(closed.getPreviousMobile()).isEqualTo(MOBILE);
         assertThat(closed.getUsername()).isEqualTo("E001");
         verify(credentialService, never()).clearPassword(50L);
     }
@@ -187,7 +187,7 @@ class NewAccountTest {
     void aClosedConsultantAccountThatLeftWithTheNumber_isThePlatforms_andAnEmployeeIsNotHiredIntoIt() {
         UserAccount consultants = accounts.add(50L, ACME, AccountStatus.DEACTIVATED, other -> {
             other.setConsultantId(9L);
-            other.setClosedMobile(MOBILE);
+            other.setPreviousMobile(MOBILE);
         });
 
         UserAccount created = createInAcme("E077", EMAIL, MOBILE, "Ada Lovelace");
@@ -195,7 +195,7 @@ class NewAccountTest {
         // A second row: the consultant's stays closed, and still the consultant's.
         assertThat(created).isNotSameAs(consultants);
         assertThat(consultants.getStatus()).isEqualTo(AccountStatus.DEACTIVATED);
-        assertThat(consultants.getClosedMobile()).isEqualTo(MOBILE);
+        assertThat(consultants.getPreviousMobile()).isEqualTo(MOBILE);
         // Nor by the re-hire action on the row itself.
         assertThatThrownBy(() -> accountService.rehire(50L))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("consultant's account");

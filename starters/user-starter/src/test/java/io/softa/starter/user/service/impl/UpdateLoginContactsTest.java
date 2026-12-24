@@ -302,7 +302,7 @@ class UpdateLoginContactsTest {
 
     @Test
     void whatAClosedAccountLeftWith_isNoObstacle() {
-        accounts.add(300L, ACME, AccountStatus.DEACTIVATED, row -> row.setClosedMobile(NEW));
+        accounts.add(300L, ACME, AccountStatus.DEACTIVATED, row -> row.setPreviousMobile(NEW));
 
         accountService.resetWorkContacts(ACCOUNT, "Verified");
 

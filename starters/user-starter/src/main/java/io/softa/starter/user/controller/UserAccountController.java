@@ -543,8 +543,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * account, so there are not two copies to disagree — it expires on a clock nothing writes to.
      *
      * <p>Only columns of their own are filled. A stored one is returned as it is stored — a closed
-     * account's empty email and mobile too, though what it closed with is known ({@code closedEmail},
-     * {@code closedMobile}): the database filters and sorts by what is stored, and a list that showed
+     * account's empty email and mobile too, though what it closed with is known ({@code previousEmail},
+     * {@code previousMobile}): the database filters and sorts by what is stored, and a list that showed
      * something else would answer "email is not set" with rows that show an email.
      *
      * <p>A fixed number of queries per response, not per row: the page's accounts are collected first
@@ -654,7 +654,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /** What an account closed with, kept by off-boarding and given back when the termination is undone. */
-    private static final List<String> CLOSED_STATE_FIELDS = List.of("closedStatus", "closedEmail", "closedMobile");
+    private static final List<String> CLOSED_STATE_FIELDS = List.of("closedStatus", "previousEmail", "previousMobile");
 
     /**
      * Drop what the account closed with from an incoming write: only off-boarding writes it.

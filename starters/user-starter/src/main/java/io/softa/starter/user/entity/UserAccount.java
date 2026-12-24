@@ -104,28 +104,28 @@ public class UserAccount extends AuditableModel {
 
     /**
      * The email a code is sent to, unique in the tenant; an HR application keeps it in step with the
-     * employee record's Work Email. Moved to {@code closedEmail} when the account closes.
+     * employee record's Work Email. Moved to {@code previousEmail} when the account closes.
      */
     @Field(length = 256)
     private String email;
 
     /**
      * The mobile a code is sent to, unique in the tenant: where the invitation goes until the
-     * account is joined, its holder's to change after. Moved to {@code closedMobile} when the
+     * account is joined, its holder's to change after. Moved to {@code previousMobile} when the
      * account closes.
      */
     @Field(widgetType = WidgetType.PHONE, pattern = PhoneUtils.E164, constraintMessage = PhoneUtils.E164_MESSAGE)
     private String mobile;
 
     /** The email the account had when it closed: never a login or a uniqueness check. */
-    @Field(label = "Previous Email", length = 256, copyable = false,
+    @Field(renamedFrom = "closedEmail", length = 256, copyable = false,
             description = "The email the account had before it was deactivated. Empty on any other account.")
-    private String closedEmail;
+    private String previousEmail;
 
     /** The mobile the account had when it closed: never a login or a uniqueness check. */
-    @Field(label = "Previous Mobile", widgetType = WidgetType.PHONE, copyable = false,
+    @Field(renamedFrom = "closedMobile", widgetType = WidgetType.PHONE, copyable = false,
             description = "The mobile the account had before it was deactivated. Empty on any other account.")
-    private String closedMobile;
+    private String previousMobile;
 
     /**
      * What {@code status} was when the account closed, written with the close itself: what undoing a

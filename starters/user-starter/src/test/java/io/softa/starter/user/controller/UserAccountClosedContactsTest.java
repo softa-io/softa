@@ -41,8 +41,8 @@ class UserAccountClosedContactsTest {
         closed.put("id", 2L);
         closed.put("email", null);
         closed.put("mobile", null);
-        closed.put("closedEmail", "ada@acme.com");
-        closed.put("closedMobile", "+6591234567");
+        closed.put("previousEmail", "ada@acme.com");
+        closed.put("previousMobile", "+6591234567");
 
         try (MockedStatic<ModelManager> models = mockStatic(ModelManager.class)) {
             models.when(() -> ModelManager.existModel(anyString())).thenReturn(false);
@@ -50,7 +50,7 @@ class UserAccountClosedContactsTest {
         }
 
         assertThat(closed).containsEntry("email", null).containsEntry("mobile", null)
-                .containsEntry("closedEmail", "ada@acme.com").containsEntry("closedMobile", "+6591234567");
+                .containsEntry("previousEmail", "ada@acme.com").containsEntry("previousMobile", "+6591234567");
         verifyNoInteractions(service);
     }
 }
