@@ -18,6 +18,7 @@ import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.Page;
 import io.softa.framework.orm.enums.ConvertType;
 import io.softa.framework.orm.service.ModelService;
+import io.softa.framework.orm.service.PermissionService;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.dto.FileInfo;
 import io.softa.framework.web.controller.EntityController;
@@ -33,6 +34,7 @@ import io.softa.starter.file.entity.ImportTemplateField;
 import io.softa.starter.file.excel.imports.ImportFieldAccess;
 import io.softa.starter.file.excel.imports.ImportRowProcessors;
 import io.softa.starter.file.excel.imports.ImportSettings;
+import io.softa.starter.file.support.ImportExportSwitch;
 import io.softa.starter.file.support.ImportTemplateCountryScope;
 import io.softa.starter.file.support.ImportTemplateDisplayOrder;
 import io.softa.starter.file.support.TemplateScope;
@@ -57,6 +59,9 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
 
     @Autowired
     private ImportFieldAccess importFieldAccess;
+
+    @Autowired
+    private PermissionService permissionService;
 
     /** Empty until wired, so a controller built by hand answers as one with no processors. */
     @Autowired
@@ -169,12 +174,16 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
      * {@link ImportTemplateCountryScope}), and ordered by {@code sequence} ascending — a template with
      * no sequence after those with one — then by id, so the order is the same on every database.
      *
+     * <p>A template of a model the caller may not import is left out: the list holds the templates of
+     * the model's child models too, whose import is a permission of its own, and downloading or
+     * submitting such a template is refused.
+     *
      * @param modelName model name
      * @return list of import templates
      */
     @Operation(summary="listByModel", description = "List the import templates of the specified model, "
             + "narrowed to the caller's countries plus the templates that apply to every country, "
-            + "ordered by sequence (unset last), then id.")
+            + "without those of a model the caller may not import, ordered by sequence (unset last), then id.")
     @PostMapping(value = "/listByModel")
     public ApiResponse<List<ImportTemplate>> listByModel(@RequestParam String modelName) {
         Set<String> modelNames = TemplateScope.of(modelName, this::standaloneModelNames);
@@ -184,13 +193,26 @@ public class ImportTemplateController extends EntityController<ImportTemplateSer
             filters.and(countryScope);
         }
         FlexQuery flexQuery = new FlexQuery(filters).expandSubQuery(ImportTemplate::getImportFields);
-        List<ImportTemplate> templates = inDisplayOrder(service.searchList(flexQuery));
+        List<ImportTemplate> templates = importable(inDisplayOrder(service.searchList(flexQuery)));
         // First the rule the import will run under: which columns the caller may write depends on it.
         templates.forEach(importRowProcessors::applySettings);
         // The dialog shows required what the import will require.
         templates.forEach(importRowProcessors::markRequiredColumns);
         templates.forEach(this::withoutUnwritableFields);
         return ApiResponse.success(templates);
+    }
+
+    /**
+     * The templates whose model the caller may import, by the checks the template's download and its
+     * import make. Each model is asked once, however many templates it has.
+     */
+    private List<ImportTemplate> importable(List<ImportTemplate> templates) {
+        Set<String> importableModels = templates.stream()
+                .map(ImportTemplate::getModelName)
+                .distinct()
+                .filter(model -> !ImportExportSwitch.isOff(model) && permissionService.hasModelImportGrant(model))
+                .collect(Collectors.toSet());
+        return templates.stream().filter(template -> importableModels.contains(template.getModelName())).toList();
     }
 
     /**

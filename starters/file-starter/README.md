@@ -292,7 +292,10 @@ Exports keep their own header style (`CommonHeadStyleHandler`).
 `sequence` ascending (unset last), then id — sorted in Java, since MySQL and PostgreSQL disagree on where
 nulls go. It is narrowed by `ImportTemplateCountryScope` like the other template listings: templates with
 no country plus those whose country is one of the caller's countries (`Context.grantedCountries`, falling
-back to the caller's own company country); when no country is known it does not narrow.
+back to the caller's own company country); when no country is known it does not narrow. A template of a
+model the caller may not import (`PermissionService.hasModelImportGrant`), or of one that turned the file
+module off, is left out: the list also holds the templates of the model's child models, whose import is a
+permission of its own, and downloading or submitting such a template is refused.
 
 3. Import by template
 
