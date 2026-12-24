@@ -4,7 +4,9 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 
+import io.softa.framework.base.annotation.OptionItem;
 import io.softa.framework.base.annotation.OptionSet;
+import io.softa.framework.base.enums.OptionItemTone;
 
 /**
  * Account Status — a single axis of six values (D-series / A4).
@@ -22,6 +24,7 @@ import io.softa.framework.base.annotation.OptionSet;
 @AllArgsConstructor
 @OptionSet
 public enum AccountStatus {
+    @OptionItem(itemTone = OptionItemTone.SUCCESS)
     ACTIVE("Active"),
     /**
      * Created but never invited: the account exists (so HR can maintain it and
@@ -30,9 +33,13 @@ public enum AccountStatus {
      * answer "has this person been contacted?" — creating and inviting are
      * separate actions.
      */
+    @OptionItem(itemTone = OptionItemTone.NEUTRAL)
     PENDING("Pending"),
+    @OptionItem(itemTone = OptionItemTone.INFO)
     INVITED("Invited"),
+    @OptionItem(itemTone = OptionItemTone.WARNING)
     LOCKED("Locked"),
+    @OptionItem(itemTone = OptionItemTone.WARNING)
     FROZEN("Frozen"),
     /**
      * Off-boarded: its holder has left the tenant, so the account is closed — nobody signs in to
@@ -42,6 +49,7 @@ public enum AccountStatus {
      * ({@code rehire} / {@code reviveAccount}), rather than making a second account beside it, so
      * the records that point at the account still do.
      */
+    @OptionItem(itemTone = OptionItemTone.NEUTRAL)
     DEACTIVATED("Deactivated"),
     ;
 
