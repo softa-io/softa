@@ -63,6 +63,8 @@ public class DocumentTemplateServiceImpl extends EntityServiceImpl<DocumentTempl
         Serializable formattedRowId = IdUtils.formatId(modelName, rowId);
         // Extract variables from template based on template type
         List<String> variables = extractTemplateVariables(template);
+        // A variable the template names that reaches a model turned off refuses the document.
+        ImportExportSwitch.assertFieldsExportable(modelName, variables);
         // Build SubQueries for OneToMany fields to support
         // dynamic table row looping in Word templates via LoopRowTableRenderPolicy.
         SubQueries subQueries = buildOneToManySubQueries(modelName);
@@ -169,12 +171,20 @@ public class DocumentTemplateServiceImpl extends EntityServiceImpl<DocumentTempl
      * This loads all fields of the related model for each OneToMany field,
      * supporting dynamic table row looping in Word templates via LoopRowTableRenderPolicy.
      *
+     * <p>A sub-table whose model turned the file module off is left out rather than refusing the
+     * document: every one-to-many is loaded whether the template uses it or not, and a template's loop
+     * tables are not among its variables, so there is no telling whether it was asked for. A variable
+     * that names one is refused before this ({@link ImportExportSwitch#assertFieldsExportable}).
+     *
      * @param modelName the model name
      * @return SubQueries for OneToMany fields
      */
     private SubQueries buildOneToManySubQueries(String modelName) {
         SubQueries subQueries = new SubQueries();
         ModelManager.getModelFieldsWithType(modelName, FieldType.ONE_TO_MANY).forEach(metaField -> {
+            if (ImportExportSwitch.isOff(metaField.getRelatedModel())) {
+                return;
+            }
             String fieldName = metaField.getFieldName();
             subQueries.expand(fieldName, new SubQuery());
         });

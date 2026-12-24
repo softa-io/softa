@@ -1,6 +1,9 @@
 package io.softa.starter.file.excel.export.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -16,11 +19,13 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.softa.framework.base.exception.PermissionException;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.ModelService;
+import io.softa.framework.orm.service.PermissionService;
 import io.softa.starter.file.vo.PivotSpec;
 
 /**
@@ -72,6 +77,7 @@ class PivotColumnsTest {
         PivotColumns pivot = new PivotColumns();
         ModelService<Long> models = mock(ModelService.class);
         ReflectionTestUtils.setField(pivot, "modelService", models);
+        ReflectionTestUtils.setField(pivot, "exportDataFetcher", fetcher(true));
         // The key model: SG has Full Time, NZ has Casual.
         when(models.searchName(eq("EmploymentType"), any(FlexQuery.class), any())).thenReturn(List.of(
                 Map.of("id", "SG_FullTime", "displayName", "Full Time", "country", "SG"),
@@ -94,6 +100,7 @@ class PivotColumnsTest {
         try (MockedStatic<ModelManager> mm = Mockito.mockStatic(ModelManager.class)) {
             mm.when(() -> ModelManager.existModel(any())).thenReturn(true);
             mm.when(() -> ModelManager.existField(any(), any())).thenReturn(true);
+            mm.when(() -> ModelManager.isImportExportEnabled(any())).thenReturn(true);
             MetaField companyRef = new MetaField();
             ReflectionTestUtils.setField(companyRef, "fieldType", FieldType.MANY_TO_ONE);
             ReflectionTestUtils.setField(companyRef, "relatedModel", "Company");
@@ -105,6 +112,75 @@ class PivotColumnsTest {
         assertThat(headers).containsExactly("Department", "Total", "Casual (NZ)", "Full Time (SG)");
         assertThat(table.get(0)).containsExactly("总部", 12, "—", 8);
         assertThat(table.get(1)).containsExactly("ttt", 5, 2, "—");
+    }
+
+    /**
+     * The pivot reads models the export request names in the spec, past the check the exported model
+     * went through; each is asked before anything is read.
+     */
+    @Test
+    void aSourceThatTurnedFilesOffRefusesThePivot_beforeAnyRead() {
+        assertRefused("DeptFteTypeStats", true, "cannot be exported");
+    }
+
+    @Test
+    void aSourceTheCallerMayNotExportRefusesThePivot() {
+        assertRefused(null, false, "not permitted to export DeptFteTypeStats");
+    }
+
+    @Test
+    void aKeyModelThatTurnedFilesOffRefusesThePivot() {
+        assertRefused("EmploymentType", true, "cannot be exported");
+    }
+
+    @Test
+    void aRowGroupModelThatTurnedFilesOffRefusesThePivot() {
+        assertRefused("Company", true, "cannot be exported");
+    }
+
+    @Test
+    void modelsLeftOnAndGrantedPass() {
+        PivotColumns pivot = new PivotColumns();
+        ReflectionTestUtils.setField(pivot, "exportDataFetcher", fetcher(true));
+        try (MockedStatic<ModelManager> mm = mockModels(null)) {
+            pivot.assertMayExport("DeptFteStats", fteSpec(false));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertRefused(String offModel, boolean granted, String message) {
+        PivotColumns pivot = new PivotColumns();
+        ModelService<Long> models = mock(ModelService.class);
+        ReflectionTestUtils.setField(pivot, "modelService", models);
+        ReflectionTestUtils.setField(pivot, "exportDataFetcher", fetcher(granted));
+        try (MockedStatic<ModelManager> mm = mockModels(offModel)) {
+            assertThatThrownBy(() -> pivot.append("DeptFteStats", fteSpec(false), List.of(row(1L)),
+                    new ArrayList<>(), new ArrayList<>(List.of(new ArrayList<>()))))
+                    .isInstanceOf(PermissionException.class)
+                    .hasMessageContaining(message);
+        }
+        verifyNoInteractions(models);
+    }
+
+    /** Every model exists; {@code offModel} (when given) turned the file module off. */
+    private static MockedStatic<ModelManager> mockModels(String offModel) {
+        MockedStatic<ModelManager> mm = Mockito.mockStatic(ModelManager.class);
+        mm.when(() -> ModelManager.existModel(any())).thenReturn(true);
+        mm.when(() -> ModelManager.existField(any(), any())).thenReturn(true);
+        mm.when(() -> ModelManager.isImportExportEnabled(anyString())).thenAnswer(i -> !i.getArgument(0).equals(offModel));
+        MetaField companyRef = new MetaField();
+        ReflectionTestUtils.setField(companyRef, "fieldType", FieldType.MANY_TO_ONE);
+        ReflectionTestUtils.setField(companyRef, "relatedModel", "Company");
+        mm.when(() -> ModelManager.getModelField("DeptFteStats", "companyId")).thenReturn(companyRef);
+        return mm;
+    }
+
+    private static ExportDataFetcher fetcher(boolean granted) {
+        PermissionService permissions = mock(PermissionService.class);
+        when(permissions.hasModelExportGrant(anyString())).thenReturn(granted);
+        ExportDataFetcher fetcher = new ExportDataFetcher();
+        ReflectionTestUtils.setField(fetcher, "permissionService", permissions);
+        return fetcher;
     }
 
     private static Map<String, Object> row(long id) {

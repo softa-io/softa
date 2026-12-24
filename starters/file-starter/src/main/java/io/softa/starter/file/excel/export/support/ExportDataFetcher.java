@@ -44,6 +44,8 @@ public class ExportDataFetcher {
      */
     public List<Map<String, Object>> fetchRows(String modelName, String handlerName, FlexQuery flexQuery) {
         assertMayExport(modelName);
+        // Every export comes through here; the fields it reads may reach other models.
+        ImportExportSwitch.assertFieldsExportable(modelName, flexQuery.getFields());
         Page<Map<String, Object>> page = Page.ofCursorPage(BaseConstant.MAX_BATCH_SIZE);
         List<Map<String, Object>> exportedRows = new ArrayList<>();
         // searchPage writes the access-scoped filters back into the query: each page starts from the export's own.
