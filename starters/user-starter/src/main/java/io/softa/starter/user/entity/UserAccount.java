@@ -117,12 +117,14 @@ public class UserAccount extends AuditableModel {
     @Field(widgetType = WidgetType.PHONE, pattern = PhoneUtils.E164, constraintMessage = PhoneUtils.E164_MESSAGE)
     private String mobile;
 
-    @Field(length = 256, copyable = false, description = "The enterprise email the account had when it closed; "
-            + "shown in the account list, never a login or a uniqueness check")
+    /** The email the account had when it closed: never a login or a uniqueness check. */
+    @Field(label = "Previous Email", length = 256, copyable = false,
+            description = "The email the account had before it was deactivated. Empty on any other account.")
     private String closedEmail;
 
-    @Field(widgetType = WidgetType.PHONE, copyable = false, description = "The mobile the account had when it "
-            + "closed; shown in the account list, never a login or a uniqueness check")
+    /** The mobile the account had when it closed: never a login or a uniqueness check. */
+    @Field(label = "Previous Mobile", widgetType = WidgetType.PHONE, copyable = false,
+            description = "The mobile the account had before it was deactivated. Empty on any other account.")
     private String closedMobile;
 
     /**
