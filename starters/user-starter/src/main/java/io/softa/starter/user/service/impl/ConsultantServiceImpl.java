@@ -679,8 +679,8 @@ public class ConsultantServiceImpl extends EntityServiceImpl<ConsultantProfile, 
         if (held.isPresent()) {
             UserAccount account = held.get();
             if (account.getStatus() == AccountStatus.DEACTIVATED) {
-                account.setClosedEmail(null);
-                account.setClosedMobile(null);
+                account.setPreviousEmail(null);
+                account.setPreviousMobile(null);
                 account.setClosedStatus(null);
                 writeDetails(account, tenantId, profile);
                 account.setStatus(AccountStatus.ACTIVE);

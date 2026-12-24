@@ -193,8 +193,8 @@ class ConsultantGrantTest {
         // Moved aside, so a code no longer finds the account and the number is free in the tenant.
         assertThat(account.getMobile()).isNull();
         assertThat(account.getEmail()).isNull();
-        assertThat(account.getClosedMobile()).isEqualTo("+6591234567");
-        assertThat(account.getClosedEmail()).isEqualTo("ada@advisers.com");
+        assertThat(account.getPreviousMobile()).isEqualTo("+6591234567");
+        assertThat(account.getPreviousEmail()).isEqualTo("ada@advisers.com");
         assertThat(account.getConsultantId()).isEqualTo(ada.getId());
         verify(world.sessions).revokeAccount(account.getId(), SessionRevokeReason.ORG_UNAVAILABLE);
         // The gate's cached yes goes at once: a revoke is how somebody is cut off now.
@@ -231,8 +231,8 @@ class ConsultantGrantTest {
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         assertThat(account.getMobile()).isEqualTo("+6598765432");
         assertThat(account.getEmail()).isEqualTo("ada@advisers.com");
-        assertThat(account.getClosedMobile()).isNull();
-        assertThat(account.getClosedEmail()).isNull();
+        assertThat(account.getPreviousMobile()).isNull();
+        assertThat(account.getPreviousEmail()).isNull();
     }
 
     @Test

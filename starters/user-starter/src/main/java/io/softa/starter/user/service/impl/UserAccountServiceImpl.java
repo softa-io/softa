@@ -416,8 +416,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // the invitation goes to the personal mobile. What the account closed with is the fallback
         // for a deployment without employee records. HR sends the invitation as a separate, visible
         // step — reopening contacts nobody.
-        String email = StringUtils.defaultIfBlank(this.archiveWorkContacts(accountId).email(), account.getClosedEmail());
-        String mobile = StringUtils.defaultIfBlank(this.archivePersonalMobile(accountId), account.getClosedMobile());
+        String email = StringUtils.defaultIfBlank(this.archiveWorkContacts(accountId).email(), account.getPreviousEmail());
+        String mobile = StringUtils.defaultIfBlank(this.archivePersonalMobile(accountId), account.getPreviousMobile());
         // The user name and the name stay: they are the employee record's, which is still the one
         // this account belongs to.
         this.revive(account, null, email, mobile, null);
@@ -510,19 +510,19 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         invitationService.revokeOutstandingLinks(account.getId());
         // ④ The email and the mobile are moved aside. Each names one account of the tenant, by a
         // unique index: left in place they would keep blocking the next hire given the mailbox or
-        // the number — and would keep finding this account when a code is asked for. The copies are
-        // what the account list shows for a closed account, and what a re-hire falls back on.
+        // the number — and would keep finding this account when a code is asked for. The copies say
+        // who a closed account was, and are what a re-hire falls back on.
         if (StringUtils.isNotBlank(account.getEmail())) {
             UserSecurityLog cleared = securityLog.entry(SecurityAction.ENTERPRISE_EMAIL_CHANGED,
                     SecurityLogSource.SYSTEM, account);
             cleared.setOldValue(ContactMasking.email(account.getEmail()));
             cleared.setReason("Deactivated");
             securityLog.record(cleared);
-            account.setClosedEmail(account.getEmail());
+            account.setPreviousEmail(account.getEmail());
             account.setEmail(null);
         }
         if (StringUtils.isNotBlank(account.getMobile())) {
-            account.setClosedMobile(account.getMobile());
+            account.setPreviousMobile(account.getMobile());
             account.setMobile(null);
         }
         // ⑤ Close the account, stop its devices receiving the tenant's notifications, and end
@@ -557,11 +557,11 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         // Awaiting an invitation, the contacts are the employee record's, as for a re-hire: HR may have
         // corrected it since. A joined account's are its holder's, and come back as they left.
         String email = this.takenBack(account, toInvite
-                ? StringUtils.defaultIfBlank(this.archiveWorkContacts(accountId).email(), account.getClosedEmail())
-                : account.getClosedEmail(), "email");
+                ? StringUtils.defaultIfBlank(this.archiveWorkContacts(accountId).email(), account.getPreviousEmail())
+                : account.getPreviousEmail(), "email");
         String mobile = this.takenBack(account, toInvite
-                ? StringUtils.defaultIfBlank(this.archivePersonalMobile(accountId), account.getClosedMobile())
-                : account.getClosedMobile(), "mobile");
+                ? StringUtils.defaultIfBlank(this.archivePersonalMobile(accountId), account.getPreviousMobile())
+                : account.getPreviousMobile(), "mobile");
         if (!toInvite && email == null && mobile == null && !this.signsInWithPassword(account)) {
             // Nothing a code could go to and no password: Active, it would be an account nobody can enter and
             // nothing says so. Pending, HR sees it wants a contact and an invitation.
@@ -579,8 +579,8 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         account.setMobile(mobile);
         // Given back or not, what it closed with is done with: left on an open account, a later close
         // that had no email of its own would keep this one, and a later undoing would restore it.
-        account.setClosedEmail(null);
-        account.setClosedMobile(null);
+        account.setPreviousEmail(null);
+        account.setPreviousMobile(null);
         account.setClosedStatus(null);
         account.setStatus(reopened);
         this.updateOne(account, false);
@@ -1376,9 +1376,9 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
      */
     void reviveWith(UserAccount account, String username, String email, String mobile, String fullName) {
         account.setEmail(workContact(email));
-        account.setClosedEmail(null);
+        account.setPreviousEmail(null);
         account.setMobile(workContact(mobile));
-        account.setClosedMobile(null);
+        account.setPreviousMobile(null);
         account.setClosedStatus(null);
         account.setStatus(AccountStatus.PENDING);
         account.setActivationTime(null);

@@ -60,7 +60,7 @@ A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `closedStatus` (the status it closed with, given back when the termination is undone), `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `closedEmail`, `closedMobile`, `locked` (derived) |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `closedStatus` (the status it closed with, given back when the termination is undone), `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `previousEmail`, `previousMobile`, `locked` (derived) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time Kept out of export and import: an invitation is found by its token hash, so a row written from a file would be a password link nobody sent. |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
@@ -212,9 +212,10 @@ app is not invited, or is frozen.
   lives on the credential and expires by itself. They are two mechanisms for two
   different things and are deliberately not one field.
 - **A closed account keeps its row and gives up its contacts.** Off-boarding moves `email` and
-  `mobile` to `closedEmail` / `closedMobile`, ends the sessions, keeps the status it had in
+  `mobile` to `previousEmail` / `previousMobile`, ends the sessions, keeps the status it had in
   `closedStatus`, and leaves `username`. The number and the address are free for another account of
-  the tenant at once. Two things reopen the row, each naming the account: undoing the termination and
+  the tenant at once. A read returns the four fields as they are stored: `email` and `mobile` empty,
+  what the account closed with under its own names, so a list filters and sorts by what it shows. Two things reopen the row, each naming the account: undoing the termination and
   a re-hire. Creating an account is always a new row, even with the mobile a closed one left with —
   that number may be someone else's by now, and the old row carries the leaver's history.
 - **Undoing a termination gives the account back as it was** (`reinstate`). The password and the
@@ -228,7 +229,7 @@ app is not invited, or is frozen.
   code can be sent to: the account comes back without it, and what it closed with is cleared either way.
   A joined account left with neither contact and no password comes back `PENDING` as well, since nobody
   could enter it. An account awaiting an invitation takes the contacts on its employee record, as a
-  re-hire does. `closedStatus`, `closedEmail` and `closedMobile` are written by off-boarding only: the
+  re-hire does. `closedStatus`, `previousEmail` and `previousMobile` are written by off-boarding only: the
   account endpoints drop them from a write. An application that opens another way to write `UserAccount`
   rows (an import, a flow) must keep them out of it, as it must `status`.
 
@@ -513,7 +514,7 @@ starter owns the data:
   sessions ended. A change no account of an authorized tenant can take (the mobile is another
   account's there) is refused as a whole.
 - Revoking a grant deletes it and closes the account the way off-boarding closes an employee's —
-  mobile and email moved to `closedMobile` / `closedEmail`, sessions ended — keeping the row, because
+  mobile and email moved to `previousMobile` / `previousEmail`, sessions ended — keeping the row, because
   the tenant's audit log names it as the actor of what was done. Authorizing the same tenant again
   reopens that row with the profile's current values. An account the tenant itself froze is left
   frozen by both.
@@ -663,7 +664,11 @@ know onto the accounts. Softa ships no script; the order matters because the fir
    types; the application decides what it is (an employee number). Accounts that sign in with a
    code only get none; the first super-administrator's is its email address.
 5. **Closed accounts** give up their contacts: `mobile` to `closed_mobile`, `email` to
-   `closed_email`, both cleared.
+   `closed_email`, both cleared. The fields are named `previousMobile` and `previousEmail` since: the
+   first boot of a jar that has them renames the two columns, values kept (`renamedFrom`), so this SQL
+   goes on writing the old names and must not run again after that boot — a second `closed_mobile`
+   beside the renamed column stops the next one. Stop the old jar before that boot: it reads every
+   account by the old column names. Going back to it takes renaming both columns back first.
 6. **Duplicates.** Within a tenant, no two open accounts with the same `mobile`, and no two accounts
    with the same `username`: resolve them, or the new unique indexes cannot be built.
 7. **Consultants** — *Consultants*, Transition. **Tenant codes** — tenant-starter README.
@@ -739,8 +744,8 @@ Inject the service interfaces:
 - `UserAccountService` — `registerInvitedUser(username, email, mobile, fullName)` (how an account
   comes into existence: Pending, no password, nobody contacted; always a new row), `newAccountRefusal(username, email, mobile)` (the
   same check, asked ahead), `reviveAccount(accountId, username, email, mobile, fullName)` / `rehire`,
-  `offBoard(accountId)` (closes the account: sessions gone, email and mobile moved to `closedEmail` /
-  `closedMobile`), `reinstate(accountId)` (undoes it, for a termination withdrawn), `syncInviteContacts` (the employee record's Work Email and
+  `offBoard(accountId)` (closes the account: sessions gone, email and mobile moved to `previousEmail` /
+  `previousMobile`), `reinstate(accountId)` (undoes it, for a termination withdrawn), `syncInviteContacts` (the employee record's Work Email and
   personal mobile onto an account nobody has joined yet, in one write; `inviteContactsRefusal` asks
   ahead why it would be refused), `syncNames(accountId, username, fullName)` (its number and
   name onto the account's user name and name), `changeMobile` / `changeEmail`.
