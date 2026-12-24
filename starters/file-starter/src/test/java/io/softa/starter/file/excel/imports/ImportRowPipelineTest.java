@@ -99,7 +99,7 @@ class ImportRowPipelineTest {
         assertThat(data.getRows().getFirst()).containsEntry("line1", "first");
         assertThat(data.getFailedRows()).as("and the other comes back with a reason").hasSize(1);
         assertThat(data.getFailedRows().getFirst().get(FileConstant.FAILED_REASON).toString())
-                .contains("An earlier row in this file already has code=ADR001");
+                .isEqualTo("Row 2 already has ADR001 in this file; only the first one is imported.");
     }
 
     @Test

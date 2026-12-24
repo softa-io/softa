@@ -28,24 +28,20 @@
     "translation": "字段`{0}`是必填字段"
   },
   {
-    "original": "The Boolean field `{0}` is incorrect `{1}`",
-    "translation": "布尔字段`{0}`导入值`{1}`格式不正确"
+    "original": "{0} must be {1}. The file has \"{2}\".",
+    "translation": "{0}只能填 {1}，文件里是“{2}”。"
   },
   {
-    "original": "The option field `{0}` does not exist item `{1}`",
-    "translation": "选项集字段`{0}`不存在选项 `{1}`"
+    "original": "{0} can only contain {1}. The file has \"{2}\".",
+    "translation": "{0}只能包含 {1}，文件里有“{2}”。"
   },
   {
-    "original": "The multi-option field `{0}` does not exist item `{1}`",
-    "translation": "多选字段`{0}`不存在选项 `{1}`"
+    "original": "{0} must be a date in yyyy-MM-dd format, e.g. 2026-12-18. The file has \"{1}\".",
+    "translation": "{0}必须是 yyyy-MM-dd 格式的日期，如 2026-12-18，文件里是“{1}”。"
   },
   {
-    "original": "The date field `{0}` is incorrect: `{1}`",
-    "translation": "日期字段`{0}`格式不正确：`{1}`"
-  },
-  {
-    "original": "The datetime field `{0}` is incorrect: `{1}`",
-    "translation": "日期时间字段`{0}`格式不正确：`{1}`"
+    "original": "{0} must be a date and time in yyyy-MM-dd HH:mm format, e.g. 2026-12-18 09:30. The file has \"{1}\".",
+    "translation": "{0}必须是 yyyy-MM-dd HH:mm 格式的日期时间，如 2026-12-18 09:30，文件里是“{1}”。"
   },
   {
     "original": "The import needs a column for each required field: {0}.",
@@ -70,5 +66,25 @@
   {
     "original": "{0} cannot be imported.",
     "translation": "{0} 不允许导入。"
+  },
+  {
+    "original": "{0} must be a time in HH:mm format, e.g. 09:30. The file has \"{1}\".",
+    "translation": "{0}必须是 HH:mm 格式的时间，如 09:30，文件里是“{1}”。"
+  },
+  {
+    "original": "{0} has no option \"{1}\". Choose one from this column''s dropdown in the import template.",
+    "translation": "{0}没有选项“{1}”，请从导入模板该列的下拉框里选。"
+  },
+  {
+    "original": "{0} or {1}",
+    "translation": "{0} 或 {1}"
+  },
+  {
+    "original": "Row {0} already has {1} in this file; only the first one is imported.",
+    "translation": "文件第 {0} 行已有 {1}，只导入第一行。"
+  },
+  {
+    "original": "A record with {0} already exists.",
+    "translation": "{0} 的记录已存在。"
   }
 ]

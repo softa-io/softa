@@ -27,9 +27,7 @@ public class TimeHandler extends BaseImportHandler {
      */
     public Object handleValue(Object value) {
         if (value instanceof String timeStr && StringUtils.isNotBlank(timeStr)) {
-            // Convert the time string to a standard format
-            timeStr = timeStr.trim().toLowerCase();
-            return this.handleTimeString(timeStr);
+            return this.handleTimeString(timeStr.trim());
         }
         return value;
     }
@@ -41,11 +39,12 @@ public class TimeHandler extends BaseImportHandler {
      * @return The handled time string
      */
     private String handleTimeString(String timeStr) {
-        String standardTimeStr = DateUtils.formatAndValidateTime(timeStr);
+        String standardTimeStr = DateUtils.formatAndValidateTime(timeStr.toLowerCase());
         if (standardTimeStr != null) {
             return standardTimeStr;
         } else {
-            throw new ValidationException("The Time field `{0}` is incorrect: `{1}`", label, timeStr);
+            throw new ValidationException(
+                    "{0} must be a time in HH:mm format, e.g. 09:30. The file has \"{1}\".", label, timeStr);
         }
     }
 

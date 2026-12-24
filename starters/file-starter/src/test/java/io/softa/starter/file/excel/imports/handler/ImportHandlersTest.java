@@ -35,7 +35,10 @@ class ImportHandlersTest {
     void dateHandlerRejectsInvalidDateString() {
         DateHandler handler = new DateHandler(metaField(FieldType.DATE, "Start Date", "startDate", null), new ImportFieldDTO());
 
-        assertThrows(ValidationException.class, () -> handler.handleValue("invalid-date"));
+        ValidationException failure =
+                assertThrows(ValidationException.class, () -> handler.handleValue("invalid-date"));
+        assertEquals("Start Date must be a date in yyyy-MM-dd format, e.g. 2026-12-18. The file has \"invalid-date\".",
+                failure.getMessage());
     }
 
     @Test
@@ -51,7 +54,10 @@ class ImportHandlersTest {
         DateTimeHandler handler = new DateTimeHandler(metaField(FieldType.DATE_TIME, "Start Time", "startTime", null),
                 new ImportFieldDTO());
 
-        assertThrows(ValidationException.class, () -> handler.handleValue("2024-13-40 25:61"));
+        ValidationException failure =
+                assertThrows(ValidationException.class, () -> handler.handleValue("2024-13-40 25:61"));
+        assertEquals("Start Time must be a date and time in yyyy-MM-dd HH:mm format, e.g. 2026-12-18 09:30. The file has \"2024-13-40 25:61\".",
+                failure.getMessage());
     }
 
     @Test
@@ -65,7 +71,10 @@ class ImportHandlersTest {
     void timeHandlerRejectsInvalidTimeString() {
         TimeHandler handler = new TimeHandler(metaField(FieldType.TIME, "Clock In", "clockIn", null), new ImportFieldDTO());
 
-        assertThrows(ValidationException.class, () -> handler.handleValue("25:61"));
+        ValidationException failure =
+                assertThrows(ValidationException.class, () -> handler.handleValue("25:61"));
+        assertEquals("Clock In must be a time in HH:mm format, e.g. 09:30. The file has \"25:61\".",
+                failure.getMessage());
     }
 
     @Test
@@ -83,7 +92,33 @@ class ImportHandlersTest {
         OptionHandler handler = new OptionHandler(metaField(FieldType.OPTION, "Status", "status", "status_set"),
                 new ImportFieldDTO());
 
-        assertThrows(ValidationException.class, () -> handler.handleValue("Unknown"));
+        ValidationException failure =
+                assertThrows(ValidationException.class, () -> handler.handleValue("Unknown"));
+        assertEquals("Status must be Open. The file has \"Unknown\".",
+                failure.getMessage());
+    }
+
+    @Test
+    void anUnknownOptionIsAnsweredWithTheOnesTheColumnTakes() {
+        registerOptionSet("side_set", optionItem("CheckIn", "Check In"), optionItem("CheckOut", "Check Out"),
+                optionItem("Break", "Break"));
+        OptionHandler handler = new OptionHandler(metaField(FieldType.OPTION, "Check In Type", "side", "side_set"),
+                new ImportFieldDTO());
+
+        ValidationException failure = assertThrows(ValidationException.class, () -> handler.handleValue(" In "));
+        assertEquals("Check In Type must be Check In, Check Out or Break. The file has \"In\".", failure.getMessage());
+    }
+
+    @Test
+    void aLongOptionListIsNotSpelledOut() {
+        MetaOptionItem[] countries = java.util.stream.IntStream.rangeClosed(1, 11)
+                .mapToObj(i -> optionItem("C" + i, "Country " + i)).toArray(MetaOptionItem[]::new);
+        registerOptionSet("country_set", countries);
+        OptionHandler handler = new OptionHandler(metaField(FieldType.OPTION, "Nationality", "nationality", "country_set"),
+                new ImportFieldDTO());
+
+        ValidationException failure = assertThrows(ValidationException.class, () -> handler.handleValue("Mars"));
+        assertEquals("Nationality has no option \"Mars\". Choose one from this column's dropdown in the import template.", failure.getMessage());
     }
 
     @Test
@@ -129,7 +164,10 @@ class ImportHandlersTest {
         MultiOptionHandler handler = new MultiOptionHandler(metaField(FieldType.MULTI_OPTION, "Tags", "tags", "tag_set"),
                 new ImportFieldDTO());
 
-        assertThrows(ValidationException.class, () -> handler.handleValue("Missing"));
+        ValidationException failure =
+                assertThrows(ValidationException.class, () -> handler.handleValue("Missing"));
+        assertEquals("Tags can only contain Active. The file has \"Missing\".",
+                failure.getMessage());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package io.softa.starter.file.excel.imports;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,10 +9,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 
 import io.softa.framework.base.exception.ValidationException;
+import io.softa.framework.base.i18n.I18n;
 import io.softa.framework.orm.constant.FileConstant;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.service.ModelService;
+import io.softa.starter.file.dto.ImportDataDTO;
+import io.softa.starter.file.dto.ImportFieldDTO;
+import io.softa.starter.file.dto.ImportTemplateDTO;
 
 /**
  * Validates unique constraints for import rows against the database.
@@ -26,6 +31,9 @@ import io.softa.framework.orm.service.ModelService;
 @Component
 public class UniqueConstraintValidator {
 
+    /** The number the sheet shows beside the first row of data: the header takes row 1. */
+    private static final int FIRST_DATA_ROW = 2;
+
     @Autowired
     private ModelService<?> modelService;
 
@@ -35,19 +43,21 @@ public class UniqueConstraintValidator {
      * If it exists, either mark the row with FAILED_REASON (when skipException=true)
      * or throw a ValidationException (when skipException=false).
      *
-     * @param modelName the model name
-     * @param uniqueConstraints the list of unique constraint field names
-     * @param rows the import data rows
+     * @param importTemplateDTO the import: its model, its unique key and its columns
+     * @param importDataDTO the rows, and the same rows as read, for the reason to quote
      * @param skipException whether to skip exceptions and mark rows as failed
      */
-    public void validate(String modelName, List<String> uniqueConstraints,
-                         List<Map<String, Object>> rows, boolean skipException) {
+    public void validate(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO, boolean skipException) {
+        String modelName = importTemplateDTO.getModelName();
+        List<String> uniqueConstraints = importTemplateDTO.getUniqueConstraints();
+        List<Map<String, Object>> rows = importDataDTO.getRows();
         if (CollectionUtils.isEmpty(uniqueConstraints) || CollectionUtils.isEmpty(rows)) {
             return;
         }
         // Collect distinct key combinations from all rows
-        Map<List<Object>, List<Map<String, Object>>> keyToRows = new LinkedHashMap<>();
-        for (Map<String, Object> row : rows) {
+        Map<List<Object>, List<Integer>> keyToRows = new LinkedHashMap<>();
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
             if (row.containsKey(FileConstant.FAILED_REASON)) {
                 continue;
             }
@@ -56,7 +66,7 @@ public class UniqueConstraintValidator {
                 // If any unique constraint field is null/empty, skip this row
                 continue;
             }
-            keyToRows.computeIfAbsent(keyValues, _ -> new ArrayList<>()).add(row);
+            keyToRows.computeIfAbsent(keyValues, _ -> new ArrayList<>()).add(i);
         }
         if (keyToRows.isEmpty()) {
             return;
@@ -65,13 +75,9 @@ public class UniqueConstraintValidator {
         Set<List<Object>> existingKeys = batchCheckExistence(modelName, uniqueConstraints, keyToRows.keySet());
         // Mark rows whose unique key already exists in the database
         for (List<Object> existingKey : existingKeys) {
-            List<Map<String, Object>> duplicateRows = keyToRows.get(existingKey);
-            if (duplicateRows == null) {
-                continue;
-            }
-            String message = buildDuplicateMessage(uniqueConstraints, existingKey);
-            for (Map<String, Object> row : duplicateRows) {
-                markFailure(row, message, skipException);
+            for (int i : keyToRows.getOrDefault(existingKey, List.of())) {
+                markFailure(rows.get(i), I18n.get("A record with {0} already exists.",
+                        keyAsWritten(importTemplateDTO, importDataDTO, i, existingKey)), skipException);
             }
         }
     }
@@ -101,17 +107,24 @@ public class UniqueConstraintValidator {
      * <p>Runs for every import rule. {@code ONLY_CREATE} is the only one that checks the database, but
      * every rule can be handed the same row twice.
      *
-     * @param uniqueConstraints the fields that identify a record
-     * @param rows the import rows, in sheet order — which is what decides who is first
+     * <p>The reason names the first row by its number and the key by what the cells hold. The key itself is
+     * the resolved one: an employee's id where the sheet has their code, an option's code where it has the
+     * label — nothing the reader could find in their file.
+     *
+     * @param importTemplateDTO the import: the fields that identify a record, and its columns
+     * @param importDataDTO the rows in sheet order — which is what decides who is first — and as read
      * @param skipException mark the later rows as failed, or fail the whole import
      */
-    public void markInFileDuplicates(List<String> uniqueConstraints, List<Map<String, Object>> rows,
+    public void markInFileDuplicates(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO,
                                      boolean skipException) {
+        List<String> uniqueConstraints = importTemplateDTO.getUniqueConstraints();
+        List<Map<String, Object>> rows = importDataDTO.getRows();
         if (CollectionUtils.isEmpty(uniqueConstraints) || CollectionUtils.isEmpty(rows)) {
             return;
         }
-        Set<List<Object>> seen = new HashSet<>();
-        for (Map<String, Object> row : rows) {
+        Map<List<Object>, Integer> firstRows = new HashMap<>();
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
             if (row.containsKey(FileConstant.FAILED_REASON)) {
                 continue;
             }
@@ -119,8 +132,11 @@ public class UniqueConstraintValidator {
             if (keyValues == null) {
                 continue;
             }
-            if (!seen.add(keyValues)) {
-                markFailure(row, buildInFileDuplicateMessage(uniqueConstraints, keyValues), skipException);
+            Integer first = firstRows.putIfAbsent(keyValues, i);
+            if (first != null) {
+                markFailure(row, I18n.get("Row {0} already has {1} in this file; only the first one is imported.",
+                        first + FIRST_DATA_ROW, keyAsWritten(importTemplateDTO, importDataDTO, i, keyValues)),
+                        skipException);
             }
         }
     }
@@ -135,15 +151,27 @@ public class UniqueConstraintValidator {
         row.put(FileConstant.FAILED_REASON, failedReason + message);
     }
 
-    private String buildInFileDuplicateMessage(List<String> uniqueConstraints, List<Object> keyValues) {
-        StringBuilder sb = new StringBuilder("An earlier row in this file already has ");
-        for (int i = 0; i < uniqueConstraints.size(); i++) {
-            if (i > 0) {
-                sb.append(", ");
-            }
-            sb.append(uniqueConstraints.get(i)).append("=").append(keyValues.get(i));
+    /**
+     * A row's key as its cells hold it, {@code E001 / 2026-12-18 / Check In}: for each field of the key, what the
+     * columns feeding it were read as — its own column, or the dotted ones it is looked up by. A field no cell
+     * gives, one left to its default, shows the value it took.
+     */
+    private static String keyAsWritten(ImportTemplateDTO importTemplateDTO, ImportDataDTO importDataDTO, int index,
+                                       List<Object> keyValues) {
+        List<Map<String, Object>> asRead = importDataDTO.getOriginalRows();
+        Map<String, Object> cells = asRead == null || index >= asRead.size() ? Map.of() : asRead.get(index);
+        List<ImportFieldDTO> columns = importTemplateDTO.getImportFields() == null
+                ? List.of() : importTemplateDTO.getImportFields();
+        List<String> parts = new ArrayList<>(keyValues.size());
+        for (int k = 0; k < keyValues.size(); k++) {
+            String field = importTemplateDTO.getUniqueConstraints().get(k);
+            String written = columns.stream().map(ImportFieldDTO::getFieldName)
+                    .filter(column -> column != null && (column.equals(field) || column.startsWith(field + ".")))
+                    .map(cells::get).filter(Objects::nonNull).map(cell -> cell.toString().trim())
+                    .filter(cell -> !cell.isEmpty()).collect(Collectors.joining(" / "));
+            parts.add(written.isEmpty() ? String.valueOf(keyValues.get(k)) : written);
         }
-        return sb.append("; only the first row with a given key takes effect.").toString();
+        return String.join(" / ", parts);
     }
 
     private List<Object> extractKeyValues(Map<String, Object> row, List<String> uniqueConstraints) {
@@ -202,21 +230,4 @@ public class UniqueConstraintValidator {
         }
         return existingKeys;
     }
-
-    /**
-     * Build a user-friendly message for duplicate records.
-     */
-    private String buildDuplicateMessage(List<String> uniqueConstraints, List<Object> keyValues) {
-        StringBuilder sb = new StringBuilder("Duplicate record already exists: ");
-        for (int i = 0; i < uniqueConstraints.size(); i++) {
-            if (i > 0) {
-                sb.append(", ");
-            }
-            sb.append(uniqueConstraints.get(i)).append("=").append(keyValues.get(i));
-        }
-        return sb.toString();
-    }
 }
-
-
-

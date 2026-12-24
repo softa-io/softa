@@ -30,9 +30,7 @@ public class DateTimeHandler extends BaseImportHandler {
      */
     public Object handleValue(Object value) {
         if (value instanceof String datetimeStr && StringUtils.isNotBlank(datetimeStr)) {
-            // Convert the date string to a standard format
-            datetimeStr = datetimeStr.trim().toLowerCase();
-            return this.handleDateTimeString(datetimeStr);
+            return this.handleDateTimeString(datetimeStr.trim());
         }
         return value;
     }
@@ -43,11 +41,13 @@ public class DateTimeHandler extends BaseImportHandler {
      * @return The handled datetime string
      */
     private String handleDateTimeString(String datetimeStr) {
-        String[] datetimeArray = datetimeStr.split(" ", 2);
+        String[] datetimeArray = datetimeStr.toLowerCase().split(" ", 2);
         String dateStr = DateUtils.formatAndValidateDate(datetimeArray[0]);
         String timeStr = datetimeArray.length > 1 ? DateUtils.formatAndValidateTime(datetimeArray[1]) : "00:00:00";
         if (dateStr == null || timeStr == null) {
-            throw new ValidationException("The datetime field `{0}` is incorrect: `{1}`", label, datetimeStr);
+            throw new ValidationException(
+                    "{0} must be a date and time in yyyy-MM-dd HH:mm format, e.g. 2026-12-18 09:30. The file has \"{1}\".",
+                    label, datetimeStr);
         }
         return dateStr + " " + timeStr;
     }

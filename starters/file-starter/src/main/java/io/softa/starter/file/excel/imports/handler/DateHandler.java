@@ -34,9 +34,7 @@ public class DateHandler extends BaseImportHandler {
      */
     public Object handleValue(Object value) {
         if (value instanceof String dateStr && StringUtils.isNotBlank(dateStr)) {
-            // Convert the date string to a standard format
-            dateStr = dateStr.trim().toLowerCase();
-            return this.handleDateString(dateStr);
+            return this.handleDateString(dateStr.trim());
         }
         return value;
     }
@@ -47,11 +45,12 @@ public class DateHandler extends BaseImportHandler {
      * @return The handled date string
      */
     private String handleDateString(String dateStr) {
-        String standardDateStr = DateUtils.formatAndValidateDate(dateStr);
+        String standardDateStr = DateUtils.formatAndValidateDate(dateStr.toLowerCase());
         if (standardDateStr != null) {
             return standardDateStr;
         } else {
-            throw new ValidationException("The date field `{0}` is incorrect: `{1}`", label, dateStr);
+            throw new ValidationException(
+                    "{0} must be a date in yyyy-MM-dd format, e.g. 2026-12-18. The file has \"{1}\".", label, dateStr);
         }
     }
 
