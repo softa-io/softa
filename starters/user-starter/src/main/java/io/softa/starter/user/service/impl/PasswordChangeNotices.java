@@ -71,7 +71,7 @@ public class PasswordChangeNotices {
         UserSessionServiceImpl.afterCommit(() -> {
             List<String> channels = new ArrayList<>();
             List<String> results = new ArrayList<>();
-            if (mobile != null && messageService.canSendSms(mobile)) {
+            if (mobile != null && messageService.canSendSms(mobile, TEMPLATE_PASSWORD_CHANGED)) {
                 channels.add("sms");
                 results.add("sms:" + remind(tenantId, () -> messageService.sendSms(
                         SendSmsDTO.ofTemplate(mobile, TEMPLATE_PASSWORD_CHANGED, vars, MessageScope.PLATFORM))));

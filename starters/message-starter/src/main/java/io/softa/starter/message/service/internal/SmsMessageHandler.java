@@ -22,6 +22,7 @@ import io.softa.starter.message.sms.service.SmsSendRecordService;
 import io.softa.starter.message.sms.service.SmsTemplateService;
 import io.softa.starter.message.sms.service.impl.SmsDeliveryProcessor;
 import io.softa.starter.message.sms.support.SmsProviderDispatcher;
+import io.softa.starter.message.sms.support.SmsTemplatePlaceholders;
 
 /**
  * Internal acceptance handler for one SMS message. The counterpart of {@code MailMessageHandler}:
@@ -70,6 +71,25 @@ final class SmsMessageHandler {
             return ContextUtils.withoutPermissionChecks(() -> !providerDispatcher.resolveProviders(e164).isEmpty());
         } catch (BusinessException e) {
             return false;
+        }
+    }
+
+    /**
+     * The variables the template {@code templateCode} would carry to {@code phoneNumber} now, or null
+     * when it cannot be texted there: {@link #canSend} says no, or the number's country has no active
+     * template of that code. Read from the routes and the template themselves, as the send does, and
+     * like {@link #canSend} without the caller's permissions: only what the text carries leaves here.
+     */
+    List<String> placeholdersOf(String phoneNumber, String templateCode) {
+        if (!StringUtils.hasText(templateCode) || !canSend(phoneNumber)) {
+            return null;
+        }
+        try {
+            String region = providerDispatcher.resolveRegion(PhoneUtils.toE164(phoneNumber));
+            return ContextUtils.withoutPermissionChecks(
+                    () -> SmsTemplatePlaceholders.of(templateService.resolve(templateCode, region).getContent()));
+        } catch (BusinessException e) {
+            return null;
         }
     }
 

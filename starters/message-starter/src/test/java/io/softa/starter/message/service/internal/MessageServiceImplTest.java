@@ -15,6 +15,8 @@ import io.softa.starter.message.sms.support.SmsProviderDispatcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -74,6 +76,21 @@ class MessageServiceImplTest {
 
         assertThrows(BusinessException.class, () -> service.requireSmsRoute("+6591234567"));
         assertThrows(BusinessException.class, () -> service.requireSmsRoute(" "));
+    }
+
+    @Test
+    void aTemplateCanBeTexted_whereTheCountryHasIt_andCarriesWhatItsTextHolds() {
+        when(smsHandler.placeholdersOf("+6591234567", "user.invitation")).thenReturn(List.of("companyName", "link"));
+        when(smsHandler.placeholdersOf("+60123456789", "user.invitation")).thenReturn(List.of("companyName"));
+        when(smsHandler.placeholdersOf("+8613800138000", "user.invitation")).thenReturn(null);
+
+        assertTrue(service.canSendSms("+6591234567", "user.invitation"));
+        assertTrue(service.smsCarries("+6591234567", "user.invitation", "link"));
+        // Malaysia: the invitation goes out, without the link.
+        assertTrue(service.canSendSms("+60123456789", "user.invitation"));
+        assertFalse(service.smsCarries("+60123456789", "user.invitation", "link"));
+        assertFalse(service.canSendSms("+8613800138000", "user.invitation"));
+        assertFalse(service.smsCarries("+8613800138000", "user.invitation", "link"));
     }
 
     @Test

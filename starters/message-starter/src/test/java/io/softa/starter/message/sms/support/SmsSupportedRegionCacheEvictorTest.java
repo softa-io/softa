@@ -35,10 +35,11 @@ class SmsSupportedRegionCacheEvictorTest {
     }
 
     @Test
-    void coversRoutesAndTheProvidersTheyDependOn() {
+    void coversRoutes_theProvidersTheyDependOn_andTheTemplatesTheListDescribes() {
         assertTrue(evictor.supports("SmsProviderRegion"));
         assertTrue(evictor.supports("SmsProviderConfig"));
-        assertFalse(evictor.supports("SmsTemplate"));
+        assertTrue(evictor.supports("SmsTemplate"));
+        assertFalse(evictor.supports("SmsSendRecord"));
     }
 
     @Test

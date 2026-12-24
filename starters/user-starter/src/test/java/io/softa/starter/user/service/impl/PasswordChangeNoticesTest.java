@@ -22,6 +22,8 @@ import io.softa.starter.user.service.UserAccountService;
 import io.softa.starter.user.service.UserSecurityLogService;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -56,7 +58,7 @@ class PasswordChangeNoticesTest {
         account.setMobile(MOBILE);
         account.setEmail(EMAIL);
         row.setAction(SecurityAction.PASSWORD_CHANGED);
-        when(messages.canSendSms(MOBILE)).thenReturn(true);
+        when(messages.canSendSms(eq(MOBILE), anyString())).thenReturn(true);
         when(accounts.noticeNameOf(account)).thenReturn("Ada Lovelace");
         when(accounts.noticeTimeOf(account)).thenReturn("2026-12-16 14:30");
         when(tenants.getTenantName(ACME)).thenReturn("Acme Pte Ltd");
@@ -111,7 +113,7 @@ class PasswordChangeNoticesTest {
 
     @Test
     void aMobileNoSmsRouteServes_isNotTexted() {
-        when(messages.canSendSms(MOBILE)).thenReturn(false);
+        when(messages.canSendSms(eq(MOBILE), anyString())).thenReturn(false);
 
         notices.afterCommit(account, row, null);
 

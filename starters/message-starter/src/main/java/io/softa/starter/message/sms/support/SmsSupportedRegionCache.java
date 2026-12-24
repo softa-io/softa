@@ -16,7 +16,7 @@ import io.softa.starter.message.sms.dto.SmsSupportedRegionDTO;
  * platform's, once, for every tenant. The endpoint that serves it needs no session, so a hit must not
  * reach the database — and with a single key there is no input to vary to force a miss.
  * <p>
- * Dropped by {@link SmsSupportedRegionCacheEvictor} when a route or a provider is written; the TTL only
+ * Dropped by {@link SmsSupportedRegionCacheEvictor} when a route, a provider or a template is written; the TTL only
  * covers a change made past the write validators (a row edited in the database). The list is a hint for
  * screens. Whether a code is actually sent is decided from the routing rows themselves, at the send.
  */

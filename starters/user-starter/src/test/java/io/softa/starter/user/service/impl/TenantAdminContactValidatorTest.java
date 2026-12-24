@@ -48,8 +48,8 @@ class TenantAdminContactValidatorTest {
 
     TenantAdminContactValidatorTest() {
         when(administrators.isTenantAdminRole(ADMIN_ROLE)).thenReturn(true);
-        when(messageService.canSendSms(anyString())).thenReturn(true);
-        when(messageService.canSendSms(startsWith("+86"))).thenReturn(false);
+        when(messageService.canSendSms(anyString(), anyString())).thenReturn(true);
+        when(messageService.canSendSms(startsWith("+86"), anyString())).thenReturn(false);
     }
 
     private void stored(String mobile, String email) {

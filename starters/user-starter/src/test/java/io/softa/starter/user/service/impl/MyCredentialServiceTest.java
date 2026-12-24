@@ -114,7 +114,7 @@ class MyCredentialServiceTest {
         ReflectionTestUtils.setField(service, "messageService", messages);
         when(messages.sendMail(any())).thenAnswer(inv -> this.recordSend(inv.getArgument(0)));
         when(messages.sendSms(any())).thenAnswer(inv -> this.recordSend(inv.getArgument(0)));
-        when(messages.canSendSms(anyString())).thenReturn(true);
+        when(messages.canSendSms(anyString(), anyString())).thenReturn(true);
         ReflectionTestUtils.setField(service, "sessionService", sessions);
         ReflectionTestUtils.setField(service, "securityLog", securityLog);
         ReflectionTestUtils.setField(service, "history", history);
@@ -351,7 +351,7 @@ class MyCredentialServiceTest {
 
     @Test
     void aMobileOfACountryNoSmsRouteServes_isToldSo_insteadOfWaitingForACode() {
-        when(messages.canSendSms(MOBILE)).thenReturn(false);
+        when(messages.canSendSms(eq(MOBILE), anyString())).thenReturn(false);
 
         assertThatThrownBy(() -> signedIn(() -> service.sendCurrentCode(Contact.MOBILE)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
@@ -606,7 +606,7 @@ class MyCredentialServiceTest {
     @Test
     void aNumberOfACountryNoSmsRouteServes_isRefusedBeforeACodeIsSent_orTheProbeCounted() {
         String ticket = proved(Contact.MOBILE, "code");
-        when(messages.canSendSms(NEW_MOBILE)).thenReturn(false);
+        when(messages.canSendSms(eq(NEW_MOBILE), anyString())).thenReturn(false);
 
         assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, ticket, NEW_MOBILE)))
                 .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.SMS_UNAVAILABLE));
@@ -914,7 +914,7 @@ class MyCredentialServiceTest {
 
     @Test
     void anEmailChange_isNotTexted_toAMobileNoTextReaches() {
-        when(messages.canSendSms(MOBILE)).thenReturn(false);
+        when(messages.canSendSms(eq(MOBILE), anyString())).thenReturn(false);
         NewValueCheck check = named(Contact.EMAIL, "code", NEW_EMAIL);
 
         signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
@@ -969,7 +969,7 @@ class MyCredentialServiceTest {
     @Test
     void anOldNumberNoSmsRouteServes_cannotTakeACode_soOnlyThisTenantChanges() {
         elsewhere(200L, GLOBEX);
-        when(messages.canSendSms(MOBILE)).thenReturn(false);
+        when(messages.canSendSms(eq(MOBILE), anyString())).thenReturn(false);
 
         NewValueCheck check = named(Contact.MOBILE, "password", NEW_MOBILE);
 

@@ -74,6 +74,23 @@ public interface MessageService {
      */
     boolean canSendSms(String phoneNumber);
 
+    /**
+     * Whether the template {@code templateCode} can be texted to {@code phoneNumber} now:
+     * {@link #canSendSms(String)}, and the number's country has an active template of that code. A
+     * country is sent its own template or nothing — there is no falling back to another country's — so
+     * a routed country without the template gets a record that fails, and nothing on the phone.
+     */
+    boolean canSendSms(String phoneNumber, String templateCode);
+
+    /**
+     * Whether the template {@code templateCode}, texted to {@code phoneNumber} now, carries
+     * {@code variable}: {@link #canSendSms(String, String)}, and the text of the country's template has
+     * that placeholder. For a message that is only worth sending with something in it — a link to join
+     * by: where carriers block links the country's template is written without one, and the text
+     * arrives saying to look elsewhere.
+     */
+    boolean smsCarries(String phoneNumber, String templateCode, String variable);
+
     /** Persist one inbox notification for one recipient. */
     Long sendInbox(SendInboxDTO message);
 

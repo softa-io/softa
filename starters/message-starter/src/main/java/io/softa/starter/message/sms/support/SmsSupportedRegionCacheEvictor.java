@@ -14,9 +14,9 @@ import io.softa.framework.orm.service.validation.WriteContext;
 
 /**
  * Drops the cached list of countries SMS can be sent to when a write may have changed it, once the
- * write commits: a route added, removed, enabled or disabled, and a provider enabled, disabled or
- * deleted — a route only counts while its provider is enabled. Any write to either model drops the
- * list; working out whether this particular edit moved a country in or out would cost more than the
+ * write commits: a route added, removed, enabled or disabled, a provider enabled, disabled or
+ * deleted — a route only counts while its provider is enabled — and a template written, since the list
+ * says what each country's templates carry. Any write to one of the three models drops the list; working out whether this particular edit moved a country in or out would cost more than the
  * one query that rebuilds it.
  * <p>
  * A write validator only for the write roots it is called at, like {@code ConfigCacheEvictor}: it never
@@ -27,7 +27,7 @@ import io.softa.framework.orm.service.validation.WriteContext;
 @Order(Ordered.LOWEST_PRECEDENCE)
 public class SmsSupportedRegionCacheEvictor implements ModelWriteValidator {
 
-    private static final Set<String> MODELS = Set.of("SmsProviderRegion", "SmsProviderConfig");
+    private static final Set<String> MODELS = Set.of("SmsProviderRegion", "SmsProviderConfig", "SmsTemplate");
 
     private final SmsSupportedRegionCache cache;
 

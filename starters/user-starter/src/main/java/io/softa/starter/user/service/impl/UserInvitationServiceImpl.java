@@ -64,6 +64,9 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
      *  platform's {@code SmsTemplate}, a row per country. Both are seeded by the host app. */
     private static final String TEMPLATE_INVITE = "user.invitation";
 
+    /** The variable of {@link #TEMPLATE_INVITE} that holds the link to join by. */
+    private static final String VARIABLE_LINK = "link";
+
     private final UserAccountService accountService;
     private final MessageService messageService;
     /** Optional: the join screens show the inviting company's name; absent tenant-starter → null. */
@@ -160,6 +163,13 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         if (StringUtils.isBlank(account.getEmail()) && StringUtils.isBlank(account.getMobile())) {
             throw new BusinessException(
                     "There's no email or mobile to send the invitation to. Copy the invitation link instead.");
+        }
+        // A mobile alone, and a text that would not get them in: none can be sent to its country, or the
+        // country's invitation is written without the link. Refused for the same reason as above — the
+        // account stays PENDING instead of reading "invited" over a text that says to check an email
+        // they do not have. A caller that must not fail on delivery passes, and sends nothing to it.
+        if (requireDelivery && !this.invitationReaches(account)) {
+            throw new BusinessException(this.unreachableByText(account.getMobile()));
         }
         // An administrator's invitation is an administrator's to send. The scheduled send has no user
         // behind it and passes.
@@ -430,6 +440,32 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         return this.linkResult(account, issued, true);
     }
 
+    @Override
+    public boolean invitationReaches(UserAccount account) {
+        return account != null && (StringUtils.isNotBlank(account.getEmail()) || this.textCarriesLink(account.getMobile()));
+    }
+
+    /** Whether the invitation, texted to {@code mobile}, has the link in it. */
+    private boolean textCarriesLink(String mobile) {
+        return SmsCodeRoute.carries(messageService, mobile, TEMPLATE_INVITE, VARIABLE_LINK);
+    }
+
+    /** Whether texts go to {@code mobile}'s country and the invitation is not one of them. */
+    private boolean hasNoInvitationText(String mobile) {
+        return messageService.canSendSms(mobile) && !messageService.canSendSms(mobile, TEMPLATE_INVITE);
+    }
+
+    /** Why an invitation texted to {@code mobile}, with no email beside it, gets nobody in. */
+    private String unreachableByText(String mobile) {
+        String dialCode = SmsCodeRoute.dialCodeOf(mobile);
+        String numbers = dialCode.isEmpty() ? "this mobile's country" : "+" + dialCode + " numbers";
+        return messageService.canSendSms(StringUtils.defaultString(mobile), TEMPLATE_INVITE)
+                ? "Texts to " + numbers + " can't include links, and there's no email to send the invitation to. "
+                        + "Copy the invitation link instead."
+                : "Texts can't be sent to " + numbers + ", and there's no email to send the invitation to. "
+                        + "Copy the invitation link instead.";
+    }
+
     /**
      * Whether the account joins by setting a password: it has no email, and no mobile a code can be
      * texted to. There is nothing a code could prove, so the link is all there is — and the password
@@ -576,10 +612,17 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
             accepted = sendIn(sendFor, () -> routed(() -> messageService.requireMailRoute(scope)),
                     () -> messageService.sendMail(SendMailDTO.ofTemplate(List.of(mailTo), TEMPLATE_INVITE, variables, scope)));
         }
-        // Same tier as the mail above.
-        if (StringUtils.isNotBlank(account.getMobile())) {
-            accepted |= sendIn(sendFor, () -> routed(() -> messageService.requireSmsRoute(account.getMobile())),
+        // Same tier as the mail above. A text without the link — the template of a country whose
+        // carriers block links — points to the mail and counts for nothing by itself: it goes out beside
+        // a mail, and not at all to an account that has no email to be pointed to. A country that texts do
+        // go to and that has no invitation of its own is not sent one: its record could only fail, and
+        // there is no channel to put right behind it.
+        boolean textCarriesLink = this.textCarriesLink(account.getMobile());
+        if (StringUtils.isNotBlank(account.getMobile()) && (textCarriesLink || StringUtils.isNotBlank(mailTo))
+                && !this.hasNoInvitationText(account.getMobile())) {
+            boolean texted = sendIn(sendFor, () -> routed(() -> messageService.requireSmsRoute(account.getMobile())),
                     () -> messageService.sendSms(SendSmsDTO.ofTemplate(account.getMobile(), TEMPLATE_INVITE, variables, scope)));
+            accepted |= texted && textCarriesLink;
         }
         if (requireDelivery && !accepted) {
             // Thrown, not returned: the token and the PENDING → INVITED change roll back with it, so
