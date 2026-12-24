@@ -154,10 +154,25 @@ public class VerificationCodeGuard {
         if (expected == null) {
             throw untried(AccountErrorCodes.CODE_EXPIRED, "This code has expired. Please request a new one.");
         }
+        // Counted BEFORE the code is compared, each count atomic: guesses sent at the same moment each take
+        // their own place in the budget, and one past it is refused without being compared. Counting after
+        // the comparison would let every guess already past the ban check above be compared, however many.
+        Long consecutive = cacheService.increment(key("consecutive", identifier), BAN_SECONDS);
+        Long attempts = cacheService.increment(key("attempts", identifier), CODE_TTL_SECONDS);
+        if (consecutive != null && consecutive > ATTEMPTS_BEFORE_BAN) {
+            throw untried(AccountErrorCodes.CODE_BLOCKED,
+                    "Too many attempts. Verification is temporarily unavailable — try again in 30 minutes.");
+        }
+        if (attempts != null && attempts > ATTEMPTS_PER_CODE) {
+            throw untried(AccountErrorCodes.CODE_INVALIDATED,
+                    "Too many incorrect attempts. This code is no longer valid — please request a new one.");
+        }
         if (expected.equals(submitted)) {
-            // A check leaves the counters as they were. Clearing them while the code stays alive
-            // would hand a fresh budget against that same code to whoever keeps guessing at it.
+            // A check leaves the counters as they were: the place it took is given back. Clearing them while the
+            // code stays alive would hand a fresh budget against that same code to whoever keeps guessing at it.
             if (!spend) {
+                cacheService.decrement(key("consecutive", identifier));
+                cacheService.decrement(key("attempts", identifier));
                 if (cacheService.get(key("checked", identifier)) == null) {
                     cacheService.save(key("checked", identifier), "1", CHECKED_TTL_SECONDS);
                     cacheService.save(key("code", identifier), expected, CHECKED_TTL_SECONDS);
@@ -173,7 +188,6 @@ public class VerificationCodeGuard {
             return;
         }
 
-        Long consecutive = cacheService.increment(key("consecutive", identifier), BAN_SECONDS);
         if (consecutive != null && consecutive >= ATTEMPTS_BEFORE_BAN) {
             cacheService.save(key("ban", identifier), "1", BAN_SECONDS);
             cacheService.clear(key("code", identifier));
@@ -182,8 +196,6 @@ public class VerificationCodeGuard {
             throw AccountErrorCodes.refusal(AccountErrorCodes.CODE_BLOCKED,
                     "Too many attempts. Verification is temporarily unavailable — try again in 30 minutes.");
         }
-
-        Long attempts = cacheService.increment(key("attempts", identifier), CODE_TTL_SECONDS);
         if (attempts != null && attempts >= ATTEMPTS_PER_CODE) {
             cacheService.clear(key("code", identifier));
             throw AccountErrorCodes.refusal(AccountErrorCodes.CODE_INVALIDATED,

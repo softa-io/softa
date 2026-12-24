@@ -44,6 +44,14 @@ public class CacheServiceImpl implements CacheService {
             return count
             """, Long.class);
 
+    // EXISTS then DECR in one script: a plain DECR on an expired key would leave -1 there for good.
+    private static final RedisScript<Long> DECREMENT_SCRIPT = RedisScript.of("""
+            if redis.call('EXISTS', KEYS[1]) == 1 then
+                return redis.call('DECR', KEYS[1])
+            end
+            return nil
+            """, Long.class);
+
     // GET then DEL in one script rather than GETDEL, which needs Redis 6.2.
     private static final RedisScript<String> GET_AND_CLEAR_SCRIPT = RedisScript.of("""
             local value = redis.call('GET', KEYS[1])
@@ -251,6 +259,11 @@ public class CacheServiceImpl implements CacheService {
     public Long increment(String key, long expiredSeconds) {
         String cacheKey = this.getKeyPath(key);
         return stringRedisTemplate.execute(INCREMENT_SCRIPT, List.of(cacheKey), String.valueOf(expiredSeconds));
+    }
+
+    @Override
+    public Long decrement(String key) {
+        return stringRedisTemplate.execute(DECREMENT_SCRIPT, List.of(this.getKeyPath(key)));
     }
 
     /**

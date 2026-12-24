@@ -72,7 +72,7 @@ class ChangeMyPasswordLockTest {
 
     @Test
     void aWrongOldPassword_isCounted_onTheAccountsLoginCounter() {
-        when(credentialService.recordPasswordFailure(credential)).thenReturn(3L);
+        when(credentialService.countPasswordAttempt(credential)).thenReturn(3L);
 
         assertThatThrownBy(() -> change("wrong"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
@@ -80,13 +80,13 @@ class ChangeMyPasswordLockTest {
                     assertThat(e.getMessage()).isEqualTo("Incorrect old password.");
                 });
 
-        verify(credentialService).recordPasswordFailure(credential);
+        verify(credentialService).countPasswordAttempt(credential);
         verify(credentialService, never()).setPassword(any(), anyString());
     }
 
     @Test
     void nearTheLimit_theAttemptsLeftAreNamed() {
-        when(credentialService.recordPasswordFailure(credential)).thenReturn(9L);
+        when(credentialService.countPasswordAttempt(credential)).thenReturn(9L);
 
         assertThatThrownBy(() -> change("wrong"))
                 .hasMessage("Incorrect old password. 1 attempt left before password login locks for 30 minutes.");
@@ -94,7 +94,7 @@ class ChangeMyPasswordLockTest {
 
     @Test
     void theFailureThatReachesTheLimit_locks() {
-        when(credentialService.recordPasswordFailure(credential))
+        when(credentialService.countPasswordAttempt(credential))
                 .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
 
         assertThatThrownBy(() -> change("wrong"))
@@ -103,6 +103,21 @@ class ChangeMyPasswordLockTest {
 
         // This account's lock, in its tenant: the same person's account elsewhere has its own password.
         verify(history()).record(LoginEvent.LOCKED, ACCOUNT, TENANT, null, null, null);
+        verify(credentialService).lockPassword(credential, UserCredentialService.FAILURES_BEFORE_LOCK);
+        verify(credentialService, never()).setPassword(any(), anyString());
+    }
+
+    @Test
+    void anAttemptPastTheBudget_takenByOthersInFlight_isRefusedUncompared_evenWhenRight() {
+        when(credentialService.countPasswordAttempt(credential))
+                .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK + 1);
+
+        assertThatThrownBy(() -> change("Right-Passw0rd"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PASSWORD_LOCKED"));
+
+        verify(credentialService, never()).matchesPassword(any(), anyString());
+        verify(credentialService, never()).lockPassword(any(), org.mockito.ArgumentMatchers.anyLong());
         verify(credentialService, never()).setPassword(any(), anyString());
     }
 
@@ -118,16 +133,16 @@ class ChangeMyPasswordLockTest {
                 .hasMessage("Too many failed attempts. Your password is locked for 30 minutes.");
 
         verify(credentialService, never()).matchesPassword(any(), anyString());
-        verify(credentialService, never()).recordPasswordFailure(any());
+        verify(credentialService, never()).countPasswordAttempt(any());
         verify(credentialService, never()).setPassword(any(), anyString());
     }
 
     @Test
     void theLockIsWrittenInItsOwnTransaction_soTheRefusalCannotRollItBack() throws NoSuchMethodException {
         // changeMyPassword is transactional and refuses by throwing; in the caller's transaction the
-        // lock would be rolled back with the refusal, while the cache counter is already reset.
+        // lock would be rolled back with the refusal, while the cache counter has already counted it.
         Transactional tx = UserCredentialServiceImpl.class
-                .getMethod("recordPasswordFailure", UserCredential.class)
+                .getMethod("lockPassword", UserCredential.class, long.class)
                 .getAnnotation(Transactional.class);
         assertThat(tx).isNotNull();
         assertThat(tx.propagation()).isEqualTo(Propagation.REQUIRES_NEW);
@@ -138,7 +153,9 @@ class ChangeMyPasswordLockTest {
         change("Right-Passw0rd");
 
         verify(credentialService).clearPasswordFailures(ACCOUNT);
-        verify(credentialService, never()).recordPasswordFailure(any());
+        // Counted before it was compared, as every attempt is; the count is then given up.
+        verify(credentialService).countPasswordAttempt(credential);
+        verify(credentialService, never()).lockPassword(any(), org.mockito.ArgumentMatchers.anyLong());
         verify(credentialService).setPassword(account, "N3w-Passw0rd");
     }
 

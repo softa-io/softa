@@ -471,11 +471,19 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             credential.setPasswordLockedUntil(null);
             credentialService.clearPasswordLock(accountId);
         }
+        // Counted BEFORE the password is compared (see countPasswordAttempt): one past the budget, taken by
+        // attempts in flight at the same moment, is refused as the lock refuses it, uncompared.
+        long failures = credentialService.countPasswordAttempt(credential);
+        if (failures > UserCredentialService.FAILURES_BEFORE_LOCK) {
+            history.record(LoginEvent.LOGIN_FAILED, accountId, tenantId, null, LoginMethod.PASSWORD,
+                    AccountErrorCodes.PASSWORD_LOCKED);
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, lockedMessage());
+        }
         if (!credentialService.matchesPassword(credential, password)) {
-            long failures = credentialService.recordPasswordFailure(credential);
             history.record(LoginEvent.LOGIN_FAILED, accountId, tenantId, null, LoginMethod.PASSWORD,
                     AccountErrorCodes.PASSWORD_INCORRECT);
             if (failures >= UserCredentialService.FAILURES_BEFORE_LOCK) {
+                credentialService.lockPassword(credential, failures);
                 history.record(LoginEvent.LOCKED, accountId, tenantId, null, LoginMethod.PASSWORD, null);
                 throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, lockedMessage());
             }
@@ -529,9 +537,14 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (credentialService.isUnknownLocked(loginKey)) {
             return AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, lockedMessage());
         }
+        // At the same points as a real account: counted before the hash, refused uncompared past the budget.
+        long failures = credentialService.countUnknownAttempt(loginKey);
+        if (failures > UserCredentialService.FAILURES_BEFORE_LOCK) {
+            return AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, lockedMessage());
+        }
         credentialService.matchesPassword(null, password);
-        long failures = credentialService.recordUnknownFailure(loginKey);
         if (failures >= UserCredentialService.FAILURES_BEFORE_LOCK) {
+            credentialService.lockUnknown(loginKey);
             return AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED, lockedMessage());
         }
         return wrongPassword(failures);

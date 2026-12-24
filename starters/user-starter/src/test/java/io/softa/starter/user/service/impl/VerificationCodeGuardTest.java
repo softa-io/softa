@@ -54,6 +54,10 @@ class VerificationCodeGuardTest {
             counters.put(k, next);
             return next;
         });
+        when(cache.decrement(anyString())).thenAnswer(inv -> {
+            String k = inv.getArgument(0);
+            return counters.computeIfPresent(k, (key, n) -> n - 1);
+        });
     }
 
     private static final String ID = "+8613800138000";
@@ -342,5 +346,60 @@ class VerificationCodeGuardTest {
         org.assertj.core.api.Assertions.assertThat(VerificationCodeGuard.refusedUntried(expired)).isTrue();
         org.assertj.core.api.Assertions.assertThat(expired.getErrorCode())
                 .isEqualTo(io.softa.starter.user.constant.AccountErrorCodes.CODE_EXPIRED);
+    }
+
+    // ─────────────────────── guesses sent at the same moment ───────────────────────
+
+    /** Puts the counters where guesses already in flight would have taken them, before any was compared. */
+    private void inFlight(long consecutive, long attempts) {
+        counters.put("verification-code:consecutive:" + ID, consecutive);
+        counters.put("verification-code:attempts:" + ID, attempts);
+    }
+
+    @Test
+    void aGuessPastThisCodesBudget_isRefusedUncompared_evenWhenRight() {
+        issueIgnoringCooldown("123456");
+        inFlight(5, 5);
+
+        BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                () -> guard.verify(ID, "123456"));
+
+        assertThat(e.getErrorCode()).isEqualTo(io.softa.starter.user.constant.AccountErrorCodes.CODE_INVALIDATED);
+        assertThat(VerificationCodeGuard.refusedUntried(e)).isTrue();
+        // Not spent: it was never compared.
+        assertThat(store).containsKey("verification-code:code:" + ID);
+    }
+
+    @Test
+    void aGuessPastTheBanBudget_isRefusedUncompared_evenWhenRight() {
+        issueIgnoringCooldown("123456");
+        inFlight(10, 1);
+
+        BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                () -> guard.check(ID, "123456"));
+
+        assertThat(e.getErrorCode()).isEqualTo(io.softa.starter.user.constant.AccountErrorCodes.CODE_BLOCKED);
+        assertThat(VerificationCodeGuard.refusedUntried(e)).isTrue();
+    }
+
+    @Test
+    void theLastPlaceInTheBudget_isStillCompared() {
+        issueIgnoringCooldown("123456");
+        inFlight(9, 4);
+
+        assertThatCode(() -> guard.verify(ID, "123456")).doesNotThrowAnyException();
+        assertThat(counters).doesNotContainKeys("verification-code:consecutive:" + ID,
+                "verification-code:attempts:" + ID);
+    }
+
+    @Test
+    void aRightCheck_givesBackThePlaceItTook() {
+        issueIgnoringCooldown("123456");
+        assertThatThrownBy(() -> guard.check(ID, "000000")).hasMessageContaining("Incorrect code");
+
+        guard.check(ID, "123456");
+
+        assertThat(counters.get("verification-code:attempts:" + ID)).isEqualTo(1L);
+        assertThat(counters.get("verification-code:consecutive:" + ID)).isEqualTo(1L);
     }
 }

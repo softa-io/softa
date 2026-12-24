@@ -82,7 +82,7 @@ class PasswordLoginTest {
 
     @Test
     void aWrongPassword_isCountedOnThatAccountOnly() {
-        when(world.credentialService.recordPasswordFailure(adasPassword)).thenReturn(1L);
+        when(world.credentialService.countPasswordAttempt(adasPassword)).thenReturn(1L);
 
         BusinessException e = refused("ACME", "E0042", "wrong");
 
@@ -95,7 +95,7 @@ class PasswordLoginTest {
 
     @Test
     void theLastTriesBeforeTheLock_sayHowManyAreLeft() {
-        when(world.credentialService.recordPasswordFailure(adasPassword)).thenReturn(8L);
+        when(world.credentialService.countPasswordAttempt(adasPassword)).thenReturn(8L);
 
         BusinessException e = refused("ACME", "E0042", "wrong");
 
@@ -105,7 +105,7 @@ class PasswordLoginTest {
 
     @Test
     void theTenthFailure_locks_andSaysBothWaysOut() {
-        when(world.credentialService.recordPasswordFailure(adasPassword))
+        when(world.credentialService.countPasswordAttempt(adasPassword))
                 .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
 
         BusinessException e = refused("ACME", "E0042", "wrong");
@@ -115,6 +115,41 @@ class PasswordLoginTest {
                 + " To log in now, use a verification code, or ask your organization administrator to set a new"
                 + " password.");
         verify(world.history).record(LoginEvent.LOCKED, 100L, ACME, null, LoginMethod.PASSWORD, null);
+        verify(world.credentialService).lockPassword(adasPassword, UserCredentialService.FAILURES_BEFORE_LOCK);
+    }
+
+    @Test
+    void anAttemptPastTheBudget_takenByOthersInFlight_isRefusedUncompared_evenWhenRight() {
+        when(world.credentialService.countPasswordAttempt(adasPassword))
+                .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK + 1);
+
+        assertThat(refused("ACME", "E0042", "Right-Passw0rd").getErrorCode())
+                .isEqualTo(AccountErrorCodes.PASSWORD_LOCKED);
+        verify(world.credentialService, never()).matchesPassword(any(), anyString());
+        verify(world.credentialService, never()).lockPassword(any(), org.mockito.ArgumentMatchers.anyLong());
+        verify(world.history).record(LoginEvent.LOGIN_FAILED, 100L, ACME, null, LoginMethod.PASSWORD,
+                AccountErrorCodes.PASSWORD_LOCKED);
+    }
+
+    @Test
+    void theRightPasswordOnTheLastPlace_signsIn() {
+        when(world.credentialService.countPasswordAttempt(adasPassword))
+                .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK);
+
+        assertThat(world.service.authenticateByPassword("ACME", "E0042", "Right-Passw0rd").userInfo().getUserId())
+                .isEqualTo(100L);
+        verify(world.credentialService, never()).lockPassword(any(), org.mockito.ArgumentMatchers.anyLong());
+        verify(world.credentialService).clearPasswordFailures(100L);
+    }
+
+    @Test
+    void namesThatOpenNothing_pastTheBudget_areRefusedBeforeTheHash_likeARealAccount() {
+        when(world.credentialService.countUnknownAttempt("ACME\nnobody"))
+                .thenReturn((long) UserCredentialService.FAILURES_BEFORE_LOCK + 1);
+
+        assertThat(refused("ACME", "nobody", "whatever").getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_LOCKED);
+        verify(world.credentialService, never()).matchesPassword(any(), anyString());
+        verify(world.credentialService, never()).lockUnknown(anyString());
     }
 
     @Test
@@ -129,7 +164,7 @@ class PasswordLoginTest {
     @Test
     void anUnknownTenantCode_anUnknownName_andAnAccountWithoutAPassword_areAllAWrongPassword() {
         world.account(300L, ACME, "E0099", "+6590000000", null);     // never set a password
-        when(world.credentialService.recordUnknownFailure(anyString())).thenReturn(1L);
+        when(world.credentialService.countUnknownAttempt(anyString())).thenReturn(1L);
 
         for (String[] attempt : new String[][] {{"NOSUCH", "E0042"}, {"ACME", "nobody"}, {"ACME", "E0099"}}) {
             BusinessException e = refused(attempt[0], attempt[1], "whatever");
@@ -140,8 +175,8 @@ class PasswordLoginTest {
         }
         // Each costs the time of one hash, and is counted under the names as typed.
         verify(world.credentialService, org.mockito.Mockito.times(3)).matchesPassword(null, "whatever");
-        verify(world.credentialService).recordUnknownFailure("NOSUCH\nE0042");
-        verify(world.credentialService).recordUnknownFailure("ACME\nnobody");
+        verify(world.credentialService).countUnknownAttempt("NOSUCH\nE0042");
+        verify(world.credentialService).countUnknownAttempt("ACME\nnobody");
     }
 
     @Test

@@ -65,13 +65,23 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
     Set<Long> findPasswordLockedAccounts(Collection<Long> accountIds);
 
     /**
-     * Count a wrong password against the account, and lock it on the {@link #FAILURES_BEFORE_LOCK}-th
-     * in a row. Committed whatever the caller's transaction does: the wrong password is reported by
-     * throwing, and a lock rolled back with it would never hold.
+     * Count a password attempt against the account, BEFORE the password is compared: each count is atomic, so
+     * attempts sent at the same moment each take their own place, and one past {@link #FAILURES_BEFORE_LOCK}
+     * is refused without being compared. A right password then gives the run up with
+     * {@link #clearPasswordFailures}; a wrong one on the {@link #FAILURES_BEFORE_LOCK}-th place calls
+     * {@link #lockPassword}.
      *
-     * @return the consecutive failures so far, this one included
+     * @return the attempts in the run so far, this one included
      */
-    long recordPasswordFailure(UserCredential credential);
+    long countPasswordAttempt(UserCredential credential);
+
+    /**
+     * Lock password sign-in for the account. Committed whatever the caller's transaction does: the wrong
+     * password is reported by throwing, and a lock rolled back with it would never hold.
+     *
+     * @param failures the run that brought the lock on, for the log
+     */
+    void lockPassword(UserCredential credential, long failures);
 
     /** End the account's lock. The failure count is left to {@link #clearPasswordFailures}. */
     void clearPasswordLock(Long accountId);
@@ -80,16 +90,19 @@ public interface UserCredentialService extends EntityService<UserCredential, Lon
     void clearPasswordFailures(Long accountId);
 
     /**
-     * Count a wrong password for a sign-in that names no account with a password — a tenant code or a
-     * user name nobody has, or an account that has no password yet — in the same window, with the same
-     * lock, as a real one. The countdown and the lock are part of the answer; a sign-in that never
-     * counted down would confirm that nothing is there.
+     * Count a password attempt for a sign-in that names no account with a password — a tenant code or a user
+     * name nobody has, or an account that has no password yet — in the same window, with the same lock, as
+     * {@link #countPasswordAttempt}, and at the same point. The countdown and the lock are part of the answer;
+     * a sign-in that never counted down would confirm that nothing is there.
      *
      * @param loginKey the tenant code and user name as typed, in one string
-     * @return the consecutive failures so far, this one included
+     * @return the attempts in the run so far, this one included
      */
-    long recordUnknownFailure(String loginKey);
+    long countUnknownAttempt(String loginKey);
 
-    /** Whether {@link #recordUnknownFailure} has locked this sign-in. */
+    /** Lock such a sign-in, as {@link #lockPassword} locks a real one. */
+    void lockUnknown(String loginKey);
+
+    /** Whether {@link #lockUnknown} has locked this sign-in. */
     boolean isUnknownLocked(String loginKey);
 }

@@ -38,9 +38,16 @@ final class CurrentPasswordCheck {
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
                     LoginServiceImpl.lockedWhileSignedInMessage());
         }
+        // Counted BEFORE the password is compared (see countPasswordAttempt): one past the budget, taken by
+        // attempts in flight at the same moment, is refused as the lock refuses it, uncompared.
+        long failures = credentialService.countPasswordAttempt(credential);
+        if (failures > UserCredentialService.FAILURES_BEFORE_LOCK) {
+            throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
+                    LoginServiceImpl.lockedWhileSignedInMessage());
+        }
         if (!credentialService.matchesPassword(credential, password)) {
-            long failures = credentialService.recordPasswordFailure(credential);
             if (failures >= UserCredentialService.FAILURES_BEFORE_LOCK) {
+                credentialService.lockPassword(credential, failures);
                 history.record(LoginEvent.LOCKED, account.getId(), account.getTenantId(), null, null, null);
                 throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOCKED,
                         LoginServiceImpl.lockedWhileSignedInMessage());
