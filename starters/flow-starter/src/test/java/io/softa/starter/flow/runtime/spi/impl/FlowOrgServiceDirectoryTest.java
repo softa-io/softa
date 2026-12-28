@@ -49,33 +49,78 @@ class FlowOrgServiceDirectoryTest {
             permissionChecksSkipped.add(ContextHolder.existContext() && ContextHolder.getContext().isSkipPermissionCheck());
             return answers.getOrDefault(model, List.of());
         });
+        when(modelService.searchPage(anyString(), any(FlexQuery.class), any())).thenAnswer(invocation -> {
+            String model = invocation.getArgument(0);
+            Page<Map<String, Object>> page = invocation.getArgument(2);
+            models.add(model);
+            queries.add(invocation.getArgument(1));
+            permissionChecksSkipped.add(ContextHolder.existContext() && ContextHolder.getContext().isSkipPermissionCheck());
+            List<Map<String, Object>> rows = answers.getOrDefault(model, List.of());
+            int from = Math.min((page.getPageNumber() - 1) * page.getPageSize(), rows.size());
+            page.setRows(rows.subList(from, Math.min(from + page.getPageSize(), rows.size())));
+            return page;
+        });
     }
 
     @Test
-    void aSearchFindsEmployeesWhoseAccountSignsInByCodeOrNameInOneRead() {
-        answers.put("Employee", List.of(employee(1001L, "Alice Tan", "E001", "Finance", "Accountant")));
+    void aSearchFindsEmployeesWhoseAccountSignsInByCodeOrName() {
+        answers.put("Employee", List.of(employee(1001L, "Alice Tan", "E001", "Finance", "Accountant"),
+                employee(1002L, "Alicia Lim", "E002", "Finance", null)));
+        answers.put("UserAccount", List.of(Map.of("id", 1001L, "status", "Active"),
+                Map.of("id", 1002L, "status", "Pending")));
 
         List<DirectoryPerson> people = withModels(true, true, () -> org.searchPeople(" ali ", 20));
 
         assertEquals(List.of(new DirectoryPerson(1001L, "Alice Tan", "E001", "Finance", "Accountant", true)), people);
-        assertEquals(List.of("Employee"), models, "whether the account signs in is a condition of the read");
-        assertEquals(List.of(false), permissionChecksSkipped, "read with the caller's own permissions");
+        assertEquals(List.of("Employee", "UserAccount"), models);
+        assertEquals(List.of(false, true), permissionChecksSkipped,
+                "the directory with the caller's own permissions, whether the account signs in past them");
         FlexQuery query = queries.getFirst();
         String filters = query.getFilters().toString();
         assertTrue(filters.contains("[\"userId\",\"IS SET\","), filters);
         assertTrue(filters.contains("[\"searchName\",\"CONTAINS\",\"ali\"]"), filters);
-        assertTrue(filters.contains("[\"userId.status\",\"IN\","), filters);
+        assertFalse(filters.contains("userId.status"),
+                "a condition on the account is answered within the caller's range on accounts: " + filters);
         assertEquals(ConvertType.REFERENCE, query.getConvertType());
-        assertEquals(20, query.getLimitSize());
         // By name, then id: asked again for more, two people of one name keep their places.
         assertEquals(Orders.ofAsc("fullName").addAsc("id").toString(), query.getOrders().toString());
         assertTrue(query.getFields().containsAll(List.of("userId", "fullName", "code", "departmentId", "jobPositionId")));
     }
 
     @Test
+    void aSearchReadsOnPastPeopleWhoCannotActUntilItHasEnough() {
+        // The first batch holds one person who can act, and the ones after them are in the second.
+        List<Map<String, Object>> employees = new ArrayList<>();
+        List<Map<String, Object>> accounts = new ArrayList<>();
+        for (long i = 0; i < FlowOrgService.PEOPLE_BATCH * 3L; i++) {
+            employees.add(employee(1001L + i, "Person " + i, null, null, null));
+            accounts.add(Map.of("id", 1001L + i, "status", i == 0 || i >= FlowOrgService.PEOPLE_BATCH ? "Active" : "Pending"));
+        }
+        answers.put("Employee", employees);
+        answers.put("UserAccount", accounts);
+
+        List<DirectoryPerson> people = withModels(true, true, () -> org.searchPeople(null, 3));
+
+        long second = 1001L + FlowOrgService.PEOPLE_BATCH;
+        assertEquals(List.of(1001L, second, second + 1), people.stream().map(DirectoryPerson::id).toList());
+        assertEquals(List.of("Employee", "UserAccount", "Employee", "UserAccount"), models,
+                "it stops once it has enough");
+    }
+
+    @Test
+    void aSearchThatFindsNobodyWhoCanActEndsWithTheDirectory() {
+        answers.put("Employee", List.of(employee(1001L, "Alice Tan", "E001", null, null)));
+        answers.put("UserAccount", List.of(Map.of("id", 1001L, "status", "Frozen")));
+
+        assertEquals(List.of(), withModels(true, true, () -> org.searchPeople(null, 20)));
+        assertEquals(List.of("Employee", "UserAccount"), models);
+    }
+
+    @Test
     void theDirectoryModelIsWhatThePickersReadAndApproverRulesDoNot() {
         org = new FlowOrgService(modelService, "EmployeeDirectory");
         answers.put("EmployeeDirectory", List.of(employee(1001L, "Alice Tan", "E001", "Finance", null)));
+        answers.put("UserAccount", List.of(Map.of("id", 1001L, "status", "Active")));
 
         withModels(true, true, () -> {
             org.searchPeople("ali", 20);
@@ -85,10 +130,12 @@ class FlowOrgServiceDirectoryTest {
 
         // The search and the names of picked people read the directory; finding approvers by rule reads employees.
         assertEquals("EmployeeDirectory", models.get(0));
-        assertEquals("EmployeeDirectory", models.get(1));
+        assertEquals("UserAccount", models.get(1), "whether the account signs in");
+        assertEquals("EmployeeDirectory", models.get(2));
         assertTrue(models.contains("Employee"), models.toString());
         assertEquals(false, permissionChecksSkipped.get(0), "the search, as the caller");
-        assertEquals(true, permissionChecksSkipped.get(1), "the names, past their permissions");
+        assertEquals(true, permissionChecksSkipped.get(1), "the accounts' status, past their permissions");
+        assertEquals(true, permissionChecksSkipped.get(2), "the names, past their permissions");
     }
 
     @Test

@@ -117,6 +117,9 @@ public class FlowOrgService implements OrganizationService {
     /** Maximum depth of the walk down to sub-departments (guards against cycles). */
     private static final int MAX_DEPT_DEPTH = 10;
 
+    /** Rows one read of a people search takes while it looks for people whose account signs in. */
+    static final int PEOPLE_BATCH = 500;
+
     private final ModelService<Long> modelService;
     /**
      * The model the people pickers search: a directory of the employees — typically a read-only projection of the
@@ -306,13 +309,32 @@ public class FlowOrgService implements OrganizationService {
     /**
      * People with a login account that signs in, matched through the directory model's search fields
      * ({@code searchName}), by name — read with the caller's own row scope: the scope each role holds on the directory
-     * model decides whom its holders may pick. Whether the account signs in is a condition of the read, so a page holds
-     * that many people who can act, not fewer; department and position come back named as references — labels, read
-     * past the row scope of their own models — so a search is one read and its references.
+     * model decides whom its holders may pick. Department and position come back named as references — labels, read
+     * past the row scope of their own models.
+     *
+     * <p>Whether an account signs in is asked past the caller's permissions, not as a condition of the read: a
+     * condition on the account is answered within the caller's own range on accounts, and someone who manages no
+     * account would find nobody. The directory is read on, batch after batch, until {@code limit} people who can act
+     * are found or it ends.
      */
     @Override
     public List<DirectoryPerson> searchPeople(String keyword, int limit) {
-        return toPeople(modelService.searchList(directoryModel, peopleQuery(keyword, true, limit)), false);
+        if (!ModelManager.existModel(ACCOUNT_MODEL)) {
+            return toPeople(modelService.searchList(directoryModel, peopleQuery(keyword, false, limit)), false);
+        }
+        Map<Long, DirectoryPerson> people = new LinkedHashMap<>();
+        for (int number = 1; people.size() < limit; number++) {
+            // A query of its own for each batch: reading one rewrites its filters.
+            List<Map<String, Object>> rows = modelService.searchPage(directoryModel, peopleQuery(keyword, false, null),
+                    Page.<Map<String, Object>>ofCursorPage(number, PEOPLE_BATCH)).getRows();
+            toPeople(rows, true).stream()
+                    .filter(person -> Boolean.TRUE.equals(person.active()))
+                    .forEach(person -> people.putIfAbsent(person.id(), person));
+            if (rows.size() < PEOPLE_BATCH) {
+                break;
+            }
+        }
+        return people.values().stream().limit(limit).toList();
     }
 
     /**
@@ -360,9 +382,10 @@ public class FlowOrgService implements OrganizationService {
 
     /**
      * The directory's read of people: those with a login account, matched on {@code keyword} through the search fields,
-     * by name; with {@code signingIn}, only those whose account signs in.
+     * by name, at most {@code limit} when given; with {@code signingIn}, only those whose account signs in — for a read
+     * past the caller's permissions only (see {@link #searchPeople}).
      */
-    private FlexQuery peopleQuery(String keyword, boolean signingIn, int limit) {
+    private FlexQuery peopleQuery(String keyword, boolean signingIn, Integer limit) {
         Filters filters = Filters.of(ACCOUNT_ID_FIELD, Operator.IS_SET, null);
         if (StringUtils.hasText(keyword)) {
             filters = Filters.and(filters, Filters.of(ModelConstant.SEARCH_NAME, Operator.CONTAINS, keyword.trim()));
