@@ -150,7 +150,7 @@ class SmsSupportedRegionsTest {
         assertEquals(List.of(), service.listSupportedRegions());
 
         ArgumentCaptor<Object> saved = ArgumentCaptor.forClass(Object.class);
-        verify(cacheService).save(eq("sms:supported-regions"), saved.capture(), anyInt());
+        verify(cacheService).save(eq("sms:supported-regions:templates"), saved.capture(), anyInt());
         assertEquals(new ArrayList<>(), new ArrayList<>((List<?>) saved.getValue()));
     }
 
