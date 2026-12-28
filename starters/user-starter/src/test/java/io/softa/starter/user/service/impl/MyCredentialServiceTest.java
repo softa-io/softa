@@ -820,7 +820,7 @@ class MyCredentialServiceTest {
     @Test
     void anAddedEmail_isNotTexted_toAMobileNoTextReaches() {
         account.setEmail(null);
-        when(messages.canSendSms(MOBILE)).thenReturn(false);
+        when(messages.canSendSms(eq(MOBILE), anyString())).thenReturn(false);
 
         String ticket = proved(Contact.EMAIL, "password");
         NewValueCheck check = signedIn(() -> service.checkNew(Contact.EMAIL, ticket, NEW_EMAIL));

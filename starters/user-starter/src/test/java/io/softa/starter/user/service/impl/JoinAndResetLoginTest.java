@@ -74,7 +74,7 @@ class JoinAndResetLoginTest {
     void confirming_entersTheAccountWithTheLinkAlone_andHandsOverWhatToSignInWithNextTime() {
         atAcme.setStatus(AccountStatus.INVITED);
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
-        when(world.messageService.canSendSms(MOBILE)).thenReturn(true);
+        when(world.messageService.canSendSms(MOBILE, "user.verification-code")).thenReturn(true);
 
         AuthenticationResult result = world.service.confirmJoin(LINK, null);
 
@@ -93,7 +93,7 @@ class JoinAndResetLoginTest {
         // link does not show that whoever opened it holds that number.
         atAcme.setStatus(AccountStatus.INVITED);
         when(world.invitationService.resolveJoinAccount(LINK)).thenReturn(Optional.of(atAcme));
-        when(world.messageService.canSendSms(MOBILE)).thenReturn(true);
+        when(world.messageService.canSendSms(MOBILE, "user.verification-code")).thenReturn(true);
 
         AuthenticationResult result = world.service.confirmJoin(LINK, null);
         assertThat(result.proof().identifier()).isNull();
