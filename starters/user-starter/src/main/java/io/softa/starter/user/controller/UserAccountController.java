@@ -95,6 +95,10 @@ public class UserAccountController extends EntityController<UserAccountService, 
     @Autowired
     private UserCredentialService credentialService;
 
+    /** The Password Reset Link column and its filter; optional so a unit test may leave it out. */
+    @Autowired(required = false)
+    private PasswordResetLinks resetLinks;
+
     /**
      * Create a UserAccount from the standard create form. Routes through
      * {@link #inviteFromRow}, so the account is made the way every account is — its names checked
@@ -237,7 +241,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         boolean perRow = !flexQuery.isAggregate();
         Page<Map<String, Object>> page = Page.of(queryParams.getPageNumber(), queryParams.getPageSize());
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
+            flexQuery.setFilters(scoped(flexQuery.getFilters()));
             Page<Map<String, Object>> result = modelService.searchPage(MODEL, flexQuery, page);
             // An aggregate read returns grouped rows, not accounts: nothing to stamp.
             if (perRow) {
@@ -261,7 +265,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         FlexQuery flexQuery = SearchListParams.convertParamsToFlexQuery(searchListParams);
         boolean perRow = !flexQuery.isAggregate();
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
+            flexQuery.setFilters(scoped(flexQuery.getFilters()));
             List<Map<String, Object>> rows = modelService.searchList(MODEL, flexQuery);
             return perRow ? stampDerived(rows) : rows;
         }));
@@ -446,9 +450,9 @@ public class UserAccountController extends EntityController<UserAccountService, 
                 // consultant and a refusal would fail a bulk edit over somebody else's row. The
                 // by-id paths, where the caller did name the row, refuse instead.
                 rosterScope.isPlatformSuperAdmin()
-                        ? rosterScope.scopeByTenant(bulkUpdateParams.getFilters())
+                        ? scoped(bulkUpdateParams.getFilters())
                         : rosterScope.excludeConsultants(
-                                rosterScope.scopeByTenant(bulkUpdateParams.getFilters())),
+                                scoped(bulkUpdateParams.getFilters())),
                 values)));
     }
 
@@ -480,7 +484,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         SearchNameParams params = searchNameParams == null ? new SearchNameParams() : searchNameParams;
         FlexQuery flexQuery = params.toFlexQuery();
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
+            flexQuery.setFilters(scoped(flexQuery.getFilters()));
             return modelService.searchName(MODEL, flexQuery, params.toPage());
         }));
     }
@@ -492,7 +496,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         ContextHolder.getContext().setEffectiveDate(simpleAggParams.getEffectiveDate());
         Assert.notTrue(AggFunctions.isEmpty(simpleAggParams.getAggFunctions()), "`aggFunctions` cannot be null!");
         return ApiResponse.success(rosterScope.call(() -> {
-            FlexQuery flexQuery = new FlexQuery(rosterScope.scopeByTenant(simpleAggParams.getFilters()));
+            FlexQuery flexQuery = new FlexQuery(scoped(simpleAggParams.getFilters()));
             flexQuery.setAggFunctions(simpleAggParams.getAggFunctions());
             return modelService.searchOne(MODEL, flexQuery).orElse(null);
         }));
@@ -506,7 +510,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         FlexQuery flexQuery = QueryParams.convertParamsToFlexQuery(params);
         flexQuery.setSplitBy(params.getSplitBy());
         return ApiResponse.success(rosterScope.call(() -> {
-            flexQuery.setFilters(rosterScope.scopeByTenant(flexQuery.getFilters()));
+            flexQuery.setFilters(scoped(flexQuery.getFilters()));
             return modelService.searchPivot(MODEL, flexQuery);
         }));
     }
@@ -518,7 +522,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
         CountParams params = countParams == null ? new CountParams() : countParams;
         ContextHolder.getContext().setEffectiveDate(params.getEffectiveDate());
         return ApiResponse.success(rosterScope.call(() -> {
-            Filters scoped = rosterScope.scopeByTenant(params.getFilters());
+            Filters scoped = scoped(params.getFilters());
             CountResult result = new CountResult();
             List<String> groupBy = params.getGroupBy();
             if (!CollectionUtils.isEmpty(groupBy)) {
@@ -546,6 +550,14 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * <p>A fixed number of queries per response, not per row: the page's accounts are collected first
      * and resolved together.
      */
+    /**
+     * The caller's filters confined to what they may see. A condition on the Password Reset Link column
+     * is first said on the accounts it names: the column is derived, and no query can read it.
+     */
+    private Filters scoped(Filters filters) {
+        return rosterScope.scopeByTenant(resetLinks == null ? filters : resetLinks.rewrite(filters));
+    }
+
     private List<Map<String, Object>> stampDerived(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             return rows;
@@ -555,10 +567,13 @@ public class UserAccountController extends EntityController<UserAccountService, 
         Set<Long> accountIds = rows.stream().map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         Set<Long> locked = credentialService.findPasswordLockedAccounts(accountIds);
+        Map<Long, String> links = resetLinks == null ? Map.of() : resetLinks.statesOf(accountIds);
         for (Map<String, Object> row : rows) {
             Long accountId = idOf(row.get(ModelConstant.ID));
             // false, never null: the badge reads a boolean and a missing key would render as "unknown".
             row.put(LOCKED_FIELD, accountId != null && locked.contains(accountId));
+            // Null when there is no link to speak of: none created, used, or cancelled.
+            row.put(PasswordResetLinks.FIELD, accountId == null ? null : links.get(accountId));
         }
         return rows;
     }
@@ -673,6 +688,8 @@ public class UserAccountController extends EntityController<UserAccountService, 
         // The employee columns are derived the same way, and a write of them has nowhere to go.
         row.remove(EMPLOYEE_NAME_FIELD);
         row.remove(EMPLOYEE_CODE_FIELD);
+        // So is where the Reset Password link stands: it is read off the link.
+        row.remove(PasswordResetLinks.FIELD);
     }
 
     /**

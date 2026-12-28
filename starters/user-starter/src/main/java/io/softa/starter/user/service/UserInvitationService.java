@@ -35,6 +35,14 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
     void revokeOutstandingLinks(Long userId);
 
     /**
+     * The Reset Password links administrators created that have not been used or cancelled, expired or
+     * not: at most one an account, since creating one cancels the one before.
+     *
+     * @param accountIds the accounts to read them for; null for every account the caller's tenant holds
+     */
+    java.util.List<UserInvitation> outstandingResetLinks(java.util.Collection<Long> accountIds);
+
+    /**
      * The /join entry check — whether this token may be joined with, and if not,
      * why (five conditions, asked in order).
      *

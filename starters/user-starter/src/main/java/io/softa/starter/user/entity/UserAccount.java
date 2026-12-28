@@ -176,6 +176,14 @@ public class UserAccount extends AuditableModel {
     @Field(label = "Password lock", dynamic = true, readonly = true)
     private Boolean locked;
 
+    // DERIVED, not stored, like locked: where the Reset Password link an administrator created for
+    // the account stands — NotUsed while it still works, Expired once it ran out unused, and empty
+    // otherwise (none created, used, or cancelled when the account was frozen or deactivated). Read
+    // per row by the account list from the link itself; see PasswordResetLinks, which also answers a
+    // filter on it.
+    @Field(label = "Password Reset Link", dynamic = true, readonly = true)
+    private String passwordResetLink;
+
     // DERIVED, not stored, like locked: the employee record this account signs in, read per row by
     // the account list. Null when no employee record points at the account.
     @Field(label = "Employee Name", dynamic = true, readonly = true)
