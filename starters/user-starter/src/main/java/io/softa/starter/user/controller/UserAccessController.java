@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,6 +22,8 @@ import tools.jackson.databind.JsonNode;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Filters;
+import io.softa.framework.orm.domain.Page;
+import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.base.utils.JsonUtils;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.CacheService;
@@ -30,6 +33,8 @@ import io.softa.starter.user.constant.RoleConstant;
 import io.softa.starter.user.dto.EffectivePermissionsView;
 import io.softa.starter.user.dto.UiContext;
 import io.softa.starter.user.dto.UserRef;
+import io.softa.starter.user.entity.UserRoleRel;
+import io.softa.starter.user.service.UserRoleRelService;
 import io.softa.starter.user.service.UserRosterScope;
 import io.softa.starter.user.service.impl.UiContextBuilder;
 import io.softa.starter.user.util.ModelRefIds;
@@ -49,9 +54,11 @@ import io.softa.framework.base.enums.BuiltinRole;
  * auth identity plus its Organizational identity (employeeId / departmentId /
  * legalEntityId) when the user is linked to an Employee — joined on the BE with
  * one extra IN query so the dialog classifies role-compatibility correctly
- * (reading UserAccount directly made every user look "pure"). Two indexed
- * queries, ~10ms typical. Rows are read as {@code Map} (not the entity overload)
- * to sidestep a JsonNode/Long conversion bug on snowflake audit-id columns.
+ * (reading UserAccount directly made every user look "pure"). Rows are read as
+ * {@code Map} (not the entity overload) to sidestep a JsonNode/Long conversion bug
+ * on snowflake audit-id columns. A tenant may have more accounts than one call returns, so a
+ * caller that knows who it wants names them by {@code ids}, and one that is choosing walks the
+ * pages, narrowed by {@code keyword} or to the holders of {@code roleId}.
  *
  * <h3>{@code GET /userAccess/userEffectivePermissions}</h3>
  * The effective permission snapshot for an ARBITRARY user, read straight from the
@@ -74,25 +81,45 @@ import io.softa.framework.base.enums.BuiltinRole;
 @RequiredArgsConstructor
 public class UserAccessController {
 
-    /** Max UserAccount rows returned — matches the dialog's client-side
-     *  pagination so the BE never silently truncates. */
+    /** The most accounts one call returns: the largest page, and the most ids. */
     private static final int USER_PAGE_CAP = 1000;
 
     private final ModelService<?> modelService;
     private final CacheService cacheService;
     private final UiContextBuilder uiContextBuilder;
     private final UserRosterScope rosterScope;
+    private final UserRoleRelService userRoleRelService;
 
     // ─────────────────────── user refs (member / assign dialogs) ───────────────────────
 
+    /**
+     * @param ids        the accounts to return, at most {@value #USER_PAGE_CAP}. One that is missing from the
+     *                   answer may not be given a role or is not visible to the caller. Present but empty is nobody.
+     *                   The other parameters do not apply with it.
+     * @param keyword    part of the name, user name, email or mobile, in any case
+     * @param roleId     only the accounts holding this role, closed ones included
+     * @param pageNumber counting from 1, the default
+     * @param pageSize   at most {@value #USER_PAGE_CAP}, the default. A page shorter than this is the last
+     */
     @GetMapping("/userRefs")
-    @Operation(summary = "List user refs (UserAccount + org identity) for admin dialogs")
-    public ApiResponse<List<UserRef>> listUserRefs() {
-        FlexQuery q = new FlexQuery();
-        q.setLimitSize(USER_PAGE_CAP);
-        q.setFields(List.of(
-                "id", "preferredName", "username", "email", "mobile",
-                "status", "createdTime", "updatedTime"));
+    @Operation(summary = "User refs (UserAccount + org identity) for admin dialogs — by id, or a page at a time")
+    public ApiResponse<List<UserRef>> listUserRefs(
+            @RequestParam(value = "ids", required = false) List<Long> ids,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "roleId", required = false) Long roleId,
+            @RequestParam(value = "pageNumber", required = false) Integer pageNumber,
+            @RequestParam(value = "pageSize", required = false) Integer pageSize) {
+        if (ids != null && ids.isEmpty()) {
+            return ApiResponse.success(List.of());
+        }
+        if (ids != null && ids.size() > USER_PAGE_CAP) {
+            throw new IllegalArgumentException("At most {0} ids can be asked for at a time, but got {1}.",
+                    USER_PAGE_CAP, ids.size());
+        }
+        int size = pageSize == null ? USER_PAGE_CAP : pageSize;
+        if (size < 1 || size > USER_PAGE_CAP) {
+            throw new IllegalArgumentException("Page size must be between 1 and {0}, but got {1}.", USER_PAGE_CAP, size);
+        }
         // Through the roster scope, like every other UserAccount read — and additionally without
         // consultants, which is the one place that distinction matters.
         //
@@ -103,8 +130,17 @@ public class UserAccessController {
         // no effect. Reading the model raw is what used to put them in the Add-Members and
         // Assign-Roles dialogs.
         List<Map<String, Object>> users = rosterScope.call(() -> {
-            q.setFilters(rosterScope.excludeConsultants(rosterScope.scopeByTenant(q.getFilters())));
-            return modelService.searchList("UserAccount", q);
+            Filters wanted = ids != null ? new Filters().in(ModelConstant.ID, ids) : matching(keyword, roleId);
+            FlexQuery q = new FlexQuery();
+            q.setFields(List.of(
+                    "id", "preferredName", "username", "email", "mobile",
+                    "status", "createdTime", "updatedTime"));
+            q.setFilters(rosterScope.excludeConsultants(rosterScope.scopeByTenant(wanted)));
+            if (ids != null) {
+                q.setLimitSize(USER_PAGE_CAP);
+                return modelService.searchList("UserAccount", q);
+            }
+            return modelService.searchPage("UserAccount", q, Page.ofCursorPage(pageNumber, size)).getRows();
         });
 
         Map<Long, EmployeeOrgView> ctxByUser = loadOrgContext(users);
@@ -127,6 +163,26 @@ public class UserAccessController {
                     ctx == null ? null : ctx.getCompanyId()));
         }
         return ApiResponse.success(out);
+    }
+
+    /** The accounts {@code keyword} finds among those holding {@code roleId}; null when neither narrows. */
+    private Filters matching(String keyword, Long roleId) {
+        Filters filters = null;
+        if (StringUtils.isNotBlank(keyword)) {
+            String text = keyword.trim();
+            filters = Filters.or(new Filters().contains("preferredName", text),
+                    new Filters().contains("username", text),
+                    new Filters().contains("email", text),
+                    new Filters().contains("mobile", text));
+        }
+        if (roleId != null) {
+            List<Long> holders = userRoleRelService.searchList(new Filters().eq(UserRoleRel::getRoleId, roleId))
+                    .stream().map(UserRoleRel::getUserId).distinct().toList();
+            // Nobody holds it: an id no account has, since an empty IN is not a condition.
+            Filters held = new Filters().in(ModelConstant.ID, holders.isEmpty() ? List.of(-1L) : holders);
+            filters = filters == null ? held : Filters.and(filters, held);
+        }
+        return filters;
     }
 
     /** Resolve employeeId / departmentId / companyId per user by reading the

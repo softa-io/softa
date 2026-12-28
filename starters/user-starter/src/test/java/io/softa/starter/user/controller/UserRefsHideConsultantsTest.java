@@ -11,6 +11,7 @@ import org.mockito.ArgumentCaptor;
 import io.softa.framework.base.config.SystemConfig;
 
 import io.softa.framework.orm.domain.FlexQuery;
+import io.softa.framework.orm.domain.Page;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserRoleRelService;
@@ -58,18 +59,25 @@ class UserRefsHideConsultantsTest {
 
     private static UserAccessController controllerOver(ModelService<Long> modelService) {
         UserRosterScope scope = new UserRosterScope(mock(RoleService.class), mock(UserRoleRelService.class));
-        return new UserAccessController(modelService, null, null, scope);
+        return new UserAccessController(modelService, null, null, scope, mock(UserRoleRelService.class));
+    }
+
+    @SafeVarargs
+    private static Page<Map<String, Object>> page(Map<String, Object>... rows) {
+        Page<Map<String, Object>> page = Page.ofCursorPage(1, 50);
+        page.setRows(List.of(rows));
+        return page;
     }
 
     @Test
     void theRosterQueryCarriesTheConsultantHidingPredicate() {
         ModelService<Long> modelService = mockModelService();
-        when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class))).thenReturn(List.of());
+        when(modelService.searchPage(eq("UserAccount"), any(FlexQuery.class), any())).thenReturn(page());
 
-        controllerOver(modelService).listUserRefs();
+        controllerOver(modelService).listUserRefs(null, null, null, null, null);
 
         ArgumentCaptor<FlexQuery> sent = ArgumentCaptor.forClass(FlexQuery.class);
-        verify(modelService).searchList(eq("UserAccount"), sent.capture());
+        verify(modelService).searchPage(eq("UserAccount"), sent.capture(), any());
 
         String filters = String.valueOf(sent.getValue().getFilters());
         assertThat(filters).contains("consultantId");
@@ -79,9 +87,9 @@ class UserRefsHideConsultantsTest {
     void anEmptyRosterStillProducesAWellFormedResponse() {
         // The org-context join runs over the rows; zero rows must not reach it as a null list.
         ModelService<Long> modelService = mockModelService();
-        when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class))).thenReturn(List.of());
+        when(modelService.searchPage(eq("UserAccount"), any(FlexQuery.class), any())).thenReturn(page());
 
-        assertThat(controllerOver(modelService).listUserRefs().getData()).isEmpty();
+        assertThat(controllerOver(modelService).listUserRefs(null, null, null, null, null).getData()).isEmpty();
     }
 
     @Test
@@ -89,10 +97,10 @@ class UserRefsHideConsultantsTest {
         // Guards the other direction: a filter change that accidentally dropped every row would pass
         // the assertion above just as happily.
         ModelService<Long> modelService = mockModelService();
-        when(modelService.searchList(eq("UserAccount"), any(FlexQuery.class)))
-                .thenReturn(List.of(Map.of("id", 7L, "username", "ada")));
+        when(modelService.searchPage(eq("UserAccount"), any(FlexQuery.class), any()))
+                .thenReturn(page(Map.of("id", 7L, "username", "ada")));
 
-        assertThat(controllerOver(modelService).listUserRefs().getData())
+        assertThat(controllerOver(modelService).listUserRefs(null, null, null, null, null).getData())
                 .singleElement()
                 .satisfies(ref -> assertThat(ref.username()).isEqualTo("ada"));
     }
