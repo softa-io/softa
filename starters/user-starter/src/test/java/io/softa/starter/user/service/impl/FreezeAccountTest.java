@@ -115,6 +115,36 @@ class FreezeAccountTest {
     }
 
     @Test
+    void freezing_cancelsTheLinksNotYetUsed_andLiftingItDoesNotBringThemBack() {
+        io.softa.starter.user.service.UserInvitationService invitations =
+                (io.softa.starter.user.service.UserInvitationService)
+                        ReflectionTestUtils.getField(accountService, "invitationService");
+        given(AccountStatus.ACTIVE);
+
+        accountService.freezeAccount(ACCOUNT, "Under investigation");
+
+        // A Reset Password link handed on before the freeze must not set a password after it.
+        verify(invitations).revokeOutstandingLinks(ACCOUNT);
+
+        accountService.unfreezeAccount(ACCOUNT, "Cleared");
+
+        // Cancelled, not suspended: nothing about lifting the freeze touches the links again.
+        org.mockito.Mockito.verifyNoMoreInteractions(invitations);
+    }
+
+    @Test
+    void freezingAnAccountAlreadyFrozen_cancelsNothingAgain() {
+        io.softa.starter.user.service.UserInvitationService invitations =
+                (io.softa.starter.user.service.UserInvitationService)
+                        ReflectionTestUtils.getField(accountService, "invitationService");
+        given(AccountStatus.FROZEN);
+
+        accountService.freezeAccount(ACCOUNT, "again");
+
+        org.mockito.Mockito.verifyNoInteractions(invitations);
+    }
+
+    @Test
     void freezingIsIdempotent() {
         UserAccount account = given(AccountStatus.FROZEN);
 

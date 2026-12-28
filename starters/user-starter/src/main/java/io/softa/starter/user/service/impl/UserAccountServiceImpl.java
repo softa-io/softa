@@ -1476,6 +1476,10 @@ public class UserAccountServiceImpl extends EntityServiceImpl<UserAccount, Long>
         AccountStatus previous = user.getStatus();
         user.setStatus(AccountStatus.FROZEN);
         this.updateOne(user);
+        // Links not yet used die with the freeze, as they do when an account closes. A frozen account
+        // refuses them anyway, but left standing they worked again once the freeze was lifted: a
+        // Reset Password link handed on before it set a new password after it, with nobody asked.
+        invitationService.revokeOutstandingLinks(user.getId());
         this.unregisterDevices(user.getId());
         this.logStatusChange(user, previous, AccountStatus.FROZEN, SecurityLogSource.USER_ACCOUNTS, reason);
         log.info("Account {} frozen. Reason: {}", userId, reason);
