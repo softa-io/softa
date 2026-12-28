@@ -23,7 +23,11 @@ import io.softa.starter.message.sms.dto.SmsSupportedRegionDTO;
 @Component
 public class SmsSupportedRegionCache {
 
-    static final String KEY = "sms:supported-regions";
+    /**
+     * Named for what a row holds: a list cached by a version whose rows had no templates would otherwise
+     * be read, until it expired, as every country having none.
+     */
+    static final String KEY = "sms:supported-regions:templates";
 
     private static final int TTL_SECONDS = 300;
 
