@@ -92,6 +92,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     /** The statuses whose password can be reset: frozen accounts wait for their administrator. */
     private static final Set<AccountStatus> RESETTABLE_STATUSES = Set.of(AccountStatus.ACTIVE, AccountStatus.LOCKED);
 
+    /** The order a person's accounts are listed in: the one entered most recently first, never entered ones last. */
+    private static final Comparator<UserAccount> LAST_ENTERED_FIRST = Comparator.comparing(
+            UserAccount::getLastEnteredTime, Comparator.nullsLast(Comparator.reverseOrder()));
+
     private static final String FROZEN_MESSAGE =
             "This account is frozen. Please contact your organization administrator.";
 
@@ -419,7 +423,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     /**
-     * An identifier was proven: enter the one account it opens, or hand back the accounts to choose
+     * An identifier was proven: enter the one account it can enter, or hand back the accounts to choose
      * from with the token the choice is made with.
      */
     private AuthenticationResult afterProof(Proof proof, List<UserAccount> registered) {
@@ -908,6 +912,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         }
         Set<Long> locked = credentialService.findPasswordLockedAccounts(
                 listed.stream().map(UserAccount::getId).toList());
+                .sorted(LAST_ENTERED_FIRST)
         Map<Long, LocalDateTime> enteredAt = new HashMap<>();
         listed.forEach(account -> {
             if (account.getLastEnteredTime() != null) {
@@ -929,6 +934,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     private AccountOption optionOf(UserAccount account, boolean locked, boolean lastUsed) {
         Long tenantId = account.getTenantId();
+                // Stable: within each group, the one entered last stays first.
         return new AccountOption(account.getId(), tenantId,
                 tenantInfoService == null ? null : tenantInfoService.getTenantName(tenantId),
                 tenantInfoService == null ? null : tenantInfoService.getTenantCode(tenantId),
@@ -958,16 +964,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     /**
-     * The account to enter without asking: the only one there is, or — among several — the one
-     * entered most recently.
+     * The account to enter without asking: the only one that can be entered. Among several the person
+     * chooses, whichever they entered last; ones that cannot be entered are no choice.
      */
     static Long autoEnterAccount(List<AccountOption> options) {
         List<AccountOption> enterable = options.stream().filter(AccountOption::selectable).toList();
-        if (options.size() == 1 && enterable.size() == 1) {
-            return enterable.getFirst().accountId();
-        }
-        return enterable.stream().filter(AccountOption::lastUsed)
-                .map(AccountOption::accountId).findFirst().orElse(null);
+        return enterable.size() == 1 ? enterable.getFirst().accountId() : null;
     }
 
     private static AuthenticationResult.NoEnterableReason noEnterableReason(List<UserAccount> registered,

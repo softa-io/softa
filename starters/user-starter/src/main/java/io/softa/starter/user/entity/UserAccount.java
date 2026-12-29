@@ -145,8 +145,8 @@ public class UserAccount extends AuditableModel {
     @Field
     private UserLayoutDensity density;
 
-    @Field(copyable = false, description = "When this account was last entered. Of the "
-            + "accounts a verified mobile or email opens, sign-in enters the one entered most recently")
+    @Field(copyable = false, description = "When this account was last entered. The "
+            + "accounts a verified mobile or email opens are listed with the one entered most recently first")
     private LocalDateTime lastEnteredTime;
 
     @Field(copyable = false)
