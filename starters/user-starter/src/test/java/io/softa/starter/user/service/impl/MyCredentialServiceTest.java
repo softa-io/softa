@@ -767,13 +767,42 @@ class MyCredentialServiceTest {
     // ── the first mobile, the first email ───────────────────────────
 
     @Test
-    void anAccountWithNoMobileYet_cannotAddOne_withoutProvingItIsThem() {
-        // A way in that outlives the session: an unattended session must not be able to add one.
+    void anAccountWithNoMobileYet_addsOne_withTheCodeSentToIt_alone_andItsEmailIsTold() {
         account.setMobile(null);
 
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE));
+        assertThat(account.getMobile()).isNull();
+        signedIn(() -> service.confirm(Contact.MOBILE, check.ticket(), "654321", false));
+
+        verify(codeGuard).verify(NEW_MOBILE, "654321");
+        assertThat(check.sync()).isEqualTo(MyCredentialServiceImpl.SYNC_NONE);
+        assertThat(account.getMobile()).isEqualTo(NEW_MOBILE);
+        assertThat(notices()).extracting(Sent::to).containsExactly(EMAIL);
+    }
+
+    @Test
+    void anAccountWithNoContactAndNoPassword_addsItsFirst_theSameWay() {
+        account.setMobile(null);
+        account.setEmail(null);
+        when(credentialService.hasPassword(ACCOUNT)).thenReturn(false);
+
+        NewValueCheck check = signedIn(() -> service.checkNew(Contact.EMAIL, " ", NEW_EMAIL));
+        signedIn(() -> service.confirm(Contact.EMAIL, check.ticket(), "654321", false));
+
+        assertThat(account.getEmail()).isEqualTo(NEW_EMAIL);
+    }
+
+    @Test
+    void addingWithoutATicket_countsTheNumbersNamed_likeAnyOther() {
+        account.setMobile(null);
+        for (int i = 0; i < MyCredentialServiceImpl.DAILY_NEW_VALUE_LIMIT; i++) {
+            String named = "+659000000" + i;
+            signedIn(() -> service.checkNew(Contact.MOBILE, null, named));
+        }
+
         assertThatThrownBy(() -> signedIn(() -> service.checkNew(Contact.MOBILE, null, NEW_MOBILE)))
-                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TICKET_EXPIRED));
-        assertThat(codes()).isEmpty();
+                .satisfies(e -> assertThat(errorCodeOf(e)).isEqualTo(AccountErrorCodes.TOO_MANY_REQUESTS));
+        assertThat(codes()).hasSize(MyCredentialServiceImpl.DAILY_NEW_VALUE_LIMIT);
     }
 
     @Test

@@ -232,7 +232,8 @@ public class MeController {
     }
 
     @PostMapping("/{contact}/checkNew")
-    @Operation(summary = "Name the new value; a code is sent to it. Says whether other tenants can follow")
+    @Operation(summary = "Name the new value; a code is sent to it. Says whether other tenants can follow. "
+            + "No ticket is needed to add the account's first")
     public ApiResponse<NewValueCheck> checkNew(@PathVariable String contact, @RequestBody CheckNewBody body) {
         return ApiResponse.success(credentialService.checkNew(Contact.of(contact), body.ticket(), body.newValue()));
     }

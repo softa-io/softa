@@ -68,15 +68,15 @@ public interface MyCredentialService {
     void changePassword(String ticket, String newPassword);
 
     /**
-     * Prove it is the holder before replacing or adding the mobile or the email.
+     * Prove it is the holder before replacing the mobile or the email. Adding one — the account has none
+     * yet — does not ask for this; a client that still does gets a ticket all the same.
      *
      * <p>Replacing: the code sent to the current value, or the password — which counts toward the
      * same lock as signing in, and cannot be used while that lock holds. An account with no password
      * proves with the code.
      *
-     * <p>Adding (the account has none yet): the password, or the code sent to the account's OTHER
-     * contact — adding a mobile, its email. A session alone is not enough: a contact added to it is a
-     * way in that outlives the session, so a stolen or forgotten-open one must not be able to add it.
+     * <p>Adding: the password, or the code sent to the account's OTHER contact — adding a mobile, its
+     * email.
      *
      * @param method  {@code code} or {@code password}
      * @param channel the contact the code was sent to; null means {@code contact} itself, or, when
@@ -89,7 +89,7 @@ public interface MyCredentialService {
      * Name the new mobile or email and send it a code. Refused when it is the current one, or
      * another account's in this tenant.
      *
-     * @param ticket from {@link #verifyCurrent}, adding or replacing
+     * @param ticket from {@link #verifyCurrent} when replacing; blank when adding
      * @return the ticket for the steps that follow, and whether — and how — the change can be
      *         carried to other tenants
      */

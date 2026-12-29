@@ -39,7 +39,7 @@ public final class MeCredentialRequests {
 
     /**
      * The new mobile (with its country code) or the new email, with the ticket from proving it is the
-     * holder ({@code verifyCurrent}) — adding a contact as much as replacing one.
+     * holder ({@code verifyCurrent}) when it replaces one. Adding the account's first needs no ticket.
      */
     public record CheckNewBody(String ticket, String newValue) {
     }
