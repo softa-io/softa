@@ -49,6 +49,7 @@ import io.softa.starter.file.enums.ImportStatus;
 import io.softa.starter.file.enums.ImportType;
 import io.softa.starter.file.excel.export.ExcelSheetData;
 import io.softa.starter.file.excel.export.support.ExcelUploadService;
+import io.softa.starter.file.excel.imports.ImportErrorMessage;
 import io.softa.starter.file.excel.imports.ImportFieldAccess;
 import io.softa.starter.file.excel.imports.ImportFieldPaths;
 import io.softa.starter.file.excel.imports.ImportHeaderMatcher;
@@ -245,7 +246,7 @@ public class ImportServiceImpl implements ImportService {
             return importHistory;
         } catch (RuntimeException e) {
             importHistory.setStatus(ImportStatus.FAILURE);
-            importHistory.setErrorMessage(e.getMessage());
+            importHistory.setErrorMessage(ImportErrorMessage.of(e));
             importException = e;
             throw e;
         } finally {
@@ -295,7 +296,7 @@ public class ImportServiceImpl implements ImportService {
             return importHistory;
         } catch (RuntimeException e) {
             importHistory.setStatus(ImportStatus.VALIDATION_FAILURE);
-            importHistory.setErrorMessage(e.getMessage());
+            importHistory.setErrorMessage(ImportErrorMessage.of(e));
             validateException = e;
             throw e;
         } finally {
