@@ -64,8 +64,8 @@ public interface LoginService {
      * Check a password-reset code without spending it.
      *
      * @return the accounts registered with the identifier whose password the reset can set, in every
-     * organization, most recently entered first; the person picks one, and its Org ID goes back with
-     * the new password
+     * organization, most recently entered first, then the ones it cannot — frozen, or in an organization
+     * that is not open — marked so; the person picks one, and its Org ID goes back with the new password
      */
     List<ResettableAccount> checkResetCode(String identifier, String code);
 

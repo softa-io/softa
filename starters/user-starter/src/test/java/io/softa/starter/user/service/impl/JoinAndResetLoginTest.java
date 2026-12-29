@@ -215,15 +215,15 @@ class JoinAndResetLoginTest {
         atAcme.setLastEnteredTime(LocalDateTime.of(2026, 11, 1, 9, 0));
 
         assertThat(world.service.checkResetCode(MOBILE, "123456")).containsExactly(
-                new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7", AccountStatus.ACTIVE),
-                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042", AccountStatus.ACTIVE));
+                new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7", AccountStatus.ACTIVE, null),
+                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042", AccountStatus.ACTIVE, null));
 
         verify(world.codeGuard).check(MOBILE, "123456");
         verify(world.codeGuard, never()).verify(any(), any());
     }
 
     @Test
-    void theList_leavesOutWhatNoResetOpens_codeOnly_closedOrganization_andShowsAFrozenOneLast() {
+    void theList_leavesOutWhatSignsInByCodeOnly_andShowsAFrozenOne_andAClosedOrganization_last() {
         world.tenant(3L, "INITECH");
         world.account(300L, 3L, "I1", MOBILE, null);
         when(world.tenants.isTenantActive(3L)).thenReturn(false);
@@ -237,12 +237,26 @@ class JoinAndResetLoginTest {
         List<ResettableAccount> listed = world.service.checkResetCode(MOBILE, "123456");
 
         assertThat(listed).containsExactly(
-                new ResettableAccount("HOOLI", "HOOLI Pte Ltd", "H9", AccountStatus.ACTIVE),
-                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042", AccountStatus.FROZEN));
-        // Listed so its holder learns where it went; not one to pick.
-        assertThat(listed).extracting(ResettableAccount::selectable).containsExactly(true, false);
+                new ResettableAccount("HOOLI", "HOOLI Pte Ltd", "H9", AccountStatus.ACTIVE, null),
+                new ResettableAccount("ACME", "ACME Pte Ltd", "E0042", AccountStatus.FROZEN, null),
+                new ResettableAccount("INITECH", "INITECH Pte Ltd", "I1", AccountStatus.ACTIVE, "Unavailable"));
+        // Listed so their holder learns where they went; not ones to pick.
+        assertThat(listed).extracting(ResettableAccount::selectable).containsExactly(true, false, false);
         assertThat(JsonUtils.objectToString(listed.get(1))).contains("\"selectable\":false")
                 .contains("\"status\":\"Frozen\"");
+        assertThat(JsonUtils.objectToString(listed.get(2))).contains("\"selectable\":false")
+                .contains("\"unavailableReason\":\"Unavailable\"");
+    }
+
+    @Test
+    void thePasswordOfAnAccountInAClosedOrganization_isNotReset() {
+        when(world.tenants.isTenantActive(ACME)).thenReturn(false);
+
+        assertThat(catchThrowableOfType(BusinessException.class,
+                () -> world.service.resetPasswordByCode("ACME", MOBILE, "123456", "N3w-Passw0rd!")))
+                .hasMessage("This organization is unavailable. Please contact your organization administrator.");
+
+        verify(world.credentialService, never()).setPassword(any(), any());
     }
 
     @Test
@@ -260,7 +274,7 @@ class JoinAndResetLoginTest {
         atAcme.setUsername(null);
 
         assertThat(world.service.checkResetCode(MOBILE, "123456"))
-                .containsExactly(new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7", AccountStatus.ACTIVE));
+                .containsExactly(new ResettableAccount("GLOBEX", "GLOBEX Pte Ltd", "G7", AccountStatus.ACTIVE, null));
         assertThat(catchThrowableOfType(BusinessException.class,
                 () -> world.service.resetPasswordByCode("ACME", MOBILE, "123456", "N3w-Passw0rd!")).getErrorCode())
                 .isEqualTo(AccountErrorCodes.CODE_INCORRECT);
