@@ -169,6 +169,22 @@ class RelatedConditionScopeTest {
         assertThat(asked.getValue()).isEqualTo(Filters.of("dateOfBirth", Operator.LESS_THAN, "1980-01-01"));
     }
 
+    /** The plain cascaded condition this one stands in for reads the related record enabled or not. */
+    @Test
+    @DisplayName("a row pointing at a disabled record meets the condition on it like any other")
+    void aConditionReachesTheRowsOfADisabledRelatedRecord() {
+        readEmployeesOfMyDepartments();
+        models.when(() -> ModelManager.isActiveControl("Employee")).thenReturn(true);
+
+        conditionOn("LeaveRequest", Filters.of("employeeId.dateOfBirth", Operator.LESS_THAN, "1980-01-01"));
+
+        ArgumentCaptor<Filters> asked = ArgumentCaptor.forClass(Filters.class);
+        verify(modelService).getIds(eq("Employee"), asked.capture());
+        assertThat(asked.getValue()).isEqualTo(Filters.and(
+                Filters.of("dateOfBirth", Operator.LESS_THAN, "1980-01-01"),
+                Filters.of("active", Operator.IN, List.of(true, false))));
+    }
+
     @Test
     @DisplayName("a related row the range reaches none of matches nothing")
     void noRelatedRowInRangeMatchesNothing() {

@@ -6,11 +6,13 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.base.enums.Operator;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
@@ -28,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -178,6 +181,38 @@ class AnchorlessChildScopeTest {
         when(modelService.getIds(eq("Employee"), any(Filters.class))).thenReturn(List.of(101L, 102L));
 
         assertThat(scopeOf("EmpAddress").toString()).contains("employeeId", "101", "102");
+    }
+
+    /**
+     * A disabled owner still owns its rows. A read of an active-controlled model leaves disabled rows out by
+     * itself, so the owner ids are asked for with {@code active} named: without it a closed account opened by
+     * id showed none of its entries.
+     */
+    @Test
+    void theChildrenOfADisabledOwnerAreReadThroughItToo() {
+        employeeReferences("EmpAddress", FieldType.ONE_TO_MANY, "empAddresses", "employeeId", CARRIES_EMPLOYEE_ID);
+        modelManager.when(() -> ModelManager.isActiveControl("Employee")).thenReturn(true);
+        when(modelService.getIds(eq("Employee"), any(Filters.class))).thenReturn(List.of(101L));
+
+        assertThat(scopeOf("EmpAddress").toString()).contains("employeeId", "101");
+
+        ArgumentCaptor<Filters> owners = ArgumentCaptor.forClass(Filters.class);
+        verify(modelService).getIds(eq("Employee"), owners.capture());
+        assertThat(owners.getValue()).isEqualTo(Filters.of("active", Operator.IN, List.of(true, false)));
+    }
+
+    @Test
+    void theOneToOneChildOfADisabledOwnerIsReadThroughItToo() {
+        employeeReferences("EmpTimeProfile", FieldType.ONE_TO_ONE, "empTimeProfileId", null, UNIVERSAL_ONLY);
+        modelManager.when(() -> ModelManager.isActiveControl("Employee")).thenReturn(true);
+        when(modelService.getRelatedIds(eq("Employee"), any(Filters.class), eq("empTimeProfileId")))
+                .thenReturn(List.of(7L));
+
+        assertThat(scopeOf("EmpTimeProfile").toString()).contains("id", "7");
+
+        ArgumentCaptor<Filters> owners = ArgumentCaptor.forClass(Filters.class);
+        verify(modelService).getRelatedIds(eq("Employee"), owners.capture(), eq("empTimeProfileId"));
+        assertThat(owners.getValue()).isEqualTo(Filters.of("active", Operator.IN, List.of(true, false)));
     }
 
     @Test
