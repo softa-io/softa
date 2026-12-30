@@ -66,6 +66,11 @@ public class FormPermissionService {
         return new HashMap<>(cfg.getFormPermissions());
     }
 
+    /** Whether a node lets its approver edit the field: it marks it EDITABLE or REQUIRED. */
+    public static boolean isEditable(CompiledFlowNode node, String fieldName) {
+        return isEditable(getFieldPermissions(node).get(fieldName));
+    }
+
     /** The fields a node marks REQUIRED. */
     public static List<String> requiredFields(CompiledFlowNode node) {
         return getFieldPermissions(node).entrySet().stream()

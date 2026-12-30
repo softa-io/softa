@@ -1,6 +1,7 @@
 package io.softa.framework.web.controller;
 
 import java.io.Serializable;
+import java.util.List;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -24,6 +25,7 @@ import io.softa.framework.orm.file.FileOpenKeys;
 import io.softa.framework.orm.file.FileOpenKeys.KeyCheck;
 import io.softa.framework.orm.service.FileService;
 import io.softa.framework.orm.service.PermissionService;
+import io.softa.framework.orm.service.RecordFieldEditGrant;
 import io.softa.framework.orm.utils.IdUtils;
 import io.softa.framework.web.response.ApiResponse;
 
@@ -44,6 +46,10 @@ public class FileController {
     @Autowired
     private FileOpenKeys fileOpenKeys;
 
+    /** What lets a caller write a field beyond their own permissions on the model; none registered, nothing does. */
+    @Autowired(required = false)
+    private List<RecordFieldEditGrant> fieldEditGrants = List.of();
+
     /**
      * Authorize attaching a file to an existing row — a change to that row, so it asks what a change to
      * that row asks.
@@ -61,6 +67,22 @@ public class FileController {
             throw new PermissionException("You may not attach files to " + modelName + ".");
         }
         permissionService.checkIdAccess(modelName, IdUtils.formatId(modelName, rowId), AccessType.UPDATE);
+    }
+
+    /**
+     * Authorize attaching a file to one field of an existing row: whoever may change the row
+     * ({@link #assertCanAttach}), and whoever is let write that field alone by a {@link RecordFieldEditGrant} — an
+     * approver whose step has them fill it in. The write that saves the file is authorized on its own, as every
+     * other; this only takes the file ahead of it.
+     */
+    private void assertCanAttachToField(String modelName, Serializable rowId, String fieldName) {
+        try {
+            assertCanAttach(modelName, rowId);
+        } catch (PermissionException refused) {
+            if (fieldEditGrants.stream().noneMatch(grant -> grant.grants(modelName, rowId, fieldName))) {
+                throw refused;
+            }
+        }
     }
 
     /**
@@ -157,7 +179,7 @@ public class FileController {
         Assert.notBlank(modelName, "modelName cannot be empty.");
         Assert.notTrue(file.isEmpty(), "The file to upload cannot be empty!");
         if (rowId != null) {
-            assertCanAttach(modelName, rowId);
+            assertCanAttachToField(modelName, rowId, fieldName);
         } else {
             // The create-form case: the record does not exist yet, so there is no row to check
             // against — but whether this caller may write the model at all is still answerable. What
