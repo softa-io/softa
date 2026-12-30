@@ -1028,7 +1028,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         AccountOption chosen = this.optionsOf(registered).stream()
                 .filter(option -> option.accountId().equals(accountId))
                 .findFirst()
-                .orElseThrow(() -> new BusinessException("That organization is not available for your account."));
+                // Deactivated since the list was shown, most likely: its contacts are cleared, so it is no longer
+                // found. Said the same of every id the identifier does not open, someone else's included.
+                .orElseThrow(() -> orgUnavailable("That organization is not available for your account."));
         if (!chosen.selectable()) {
             throw orgUnavailable(deniedMessage(chosen));
         }

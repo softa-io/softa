@@ -8,12 +8,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.softa.framework.base.exception.BusinessException;
+import io.softa.framework.web.session.SessionErrorCodes;
 import io.softa.framework.web.session.SessionRecord;
 import io.softa.starter.message.mail.dto.SendMailDTO;
 import io.softa.starter.user.constant.AccountErrorCodes;
 import io.softa.starter.user.dto.AuthenticationResult;
 import io.softa.starter.user.dto.AccountOption;
 import io.softa.starter.user.entity.UserAccount;
+import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.enums.LoginMethod;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,13 +39,14 @@ class SwitchTenantTest {
 
     private final LoginServiceHarness world = new LoginServiceHarness();
     private UserAccount atAcme;
+    private UserAccount atGlobex;
 
     @BeforeEach
     void setUp() {
         world.tenant(ACME, "ACME");
         world.tenant(GLOBEX, "GLOBEX");
         atAcme = world.account(100L, ACME, "E0042", MOBILE, "ada@acme.com");
-        world.account(200L, GLOBEX, "G7", MOBILE, "ada@globex.com");
+        atGlobex = world.account(200L, GLOBEX, "G7", MOBILE, "ada@globex.com");
         when(world.messageService.canSendSms(any(), any())).thenReturn(true);
     }
 
@@ -70,6 +73,36 @@ class SwitchTenantTest {
         // What was proven is carried to the session the switch opens, so it can switch again.
         assertThat(moved.proof().method()).isEqualTo(LoginMethod.SMS_CODE);
         assertThat(moved.proof().identifier()).isEqualTo(MOBILE);
+    }
+
+    @Test
+    void anAccountDeactivatedSinceTheListWasShown_isRefusedAsUnavailable_soTheClientListsAgain() {
+        assertThat(world.service.myTenants(BY_CODE)).extracting(AccountOption::accountId).contains(200L);
+        // Deactivating clears the contacts: the proven mobile no longer opens the account.
+        atGlobex.setStatus(AccountStatus.DEACTIVATED);
+        atGlobex.setMobile(null);
+        atGlobex.setEmail(null);
+
+        BusinessException refused = catchThrowableOfType(BusinessException.class,
+                () -> world.service.switchTenant(BY_CODE, 200L));
+
+        assertThat(refused.getErrorCode()).isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
+        assertThat(world.service.myTenants(BY_CODE)).extracting(AccountOption::accountId).containsExactly(100L);
+    }
+
+    @Test
+    void anotherPersonsAccount_andOneThatDoesNotExist_areRefusedAlike() {
+        world.account(900L, 9L, "X1", "+6580000000", "x@other.com");
+
+        BusinessException anothers = catchThrowableOfType(BusinessException.class,
+                () -> world.service.switchTenant(BY_CODE, 900L));
+        BusinessException nobodys = catchThrowableOfType(BusinessException.class,
+                () -> world.service.switchTenant(BY_CODE, 999L));
+
+        // Told apart, the answer would say which ids are accounts.
+        assertThat(anothers).hasMessage(nobodys.getMessage());
+        assertThat(anothers.getErrorCode()).isEqualTo(nobodys.getErrorCode())
+                .isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
     }
 
     @Test
