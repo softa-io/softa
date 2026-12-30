@@ -193,4 +193,13 @@ public class UserAccount extends AuditableModel {
             relatedModel = Role.class, joinModel = UserRoleRel.class,
             joinLeft = "userId", joinRight = "roleId")
     private List<Long> roles;
+
+    // Read-only: a link is issued, used and cancelled by UserInvitationService alone. Written through the
+    // account, a row here would be a password link nobody issued. Conditions on it that must hold of one
+    // and the same link go in one group: across groups, each may be met by a different link.
+    @Field(label = "Invitations", fieldType = FieldType.ONE_TO_MANY, relatedModel = UserInvitation.class,
+            relatedField = "userId", readonly = true, copyable = false,
+            description = "The links issued for this account: invitations, and the Reset Password links an "
+                    + "administrator created")
+    private List<UserInvitation> invitations;
 }

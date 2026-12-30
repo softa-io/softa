@@ -60,7 +60,7 @@ A session is one account's, so `Context.userId` is an account id.
 
 | Entity | Purpose | Key fields |
 |---|---|---|
-| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `closedStatus` (the status it closed with, given back when the termination is undone), `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `previousEmail`, `previousMobile`, `locked` (derived) |
+| `UserAccount` | One tenant's account | `tenantId`, `username`, `email`, `mobile`, `preferredName`, `photoId`, `language`, `timezone`, `consultantId`, `policyId`, `status`, `closedStatus` (the status it closed with, given back when the termination is undone), `activationTime`, `reopenedTime` (when a closed account was last reopened for someone taken on again; the invitations before it were the previous employment's), `previousEmail`, `previousMobile`, `locked` (derived), `invitations` (read-only: the `UserInvitation` rows issued for it) |
 | `UserCredential` | The account's password | `accountId`, `password`, `passwordSalt` (old hashes only), `passwordLockedUntil` |
 | `UserInvitation` | An issued invitation | `tenantId`, `userId`, `email`, `mobile`, `purpose`, `tokenHash`, `status`, `invitedBy` (the account that issued it; empty when the system sent it), `sentAt`, `expiresAt`, `acceptedAt`. Expiry is read off `expiresAt`: a link past it is refused and its row stays `Pending` — nothing writes `Expired`, so a list shows it by comparing the time Kept out of export and import: an invitation is found by its token hash, so a row written from a file would be a password link nobody sent. |
 | `ConsultantProfile` | A consultant: platform staff authorized into customer tenants | `fullName`, `email`, `mobile`, `active` |
@@ -207,6 +207,12 @@ app is not invited, or is frozen.
   person's account in another tenant has its own count. A verification code still signs in.
   `UserAccount.locked` is a **derived, read-only** projection of it for the account list — writes
   that carry it are silently dropped.
+- **Where an account's links stand** is asked of `UserAccount.invitations`, its `UserInvitation` rows:
+  a list reads them with a sub-query and filters on `invitations.purpose`, `invitations.status` and
+  `invitations.expiresAt` (`NOW` is the server's clock). Conditions that must hold of one and the same
+  link go in one group; across groups each may be met by a different link. A role that sees the account
+  sees its rows, with no grant on `UserInvitation`. Read-only: writes that carry it are dropped, since a
+  row written there would be a password link nobody issued.
 - **Account status** is a single six-value axis (`AccountStatus`): `PENDING`,
   `INVITED`, `ACTIVE`, `FROZEN`, `LOCKED`, `DEACTIVATED`. Freeze/Unfreeze is an
   administrator's decision about an account; the password lockout is automatic,
