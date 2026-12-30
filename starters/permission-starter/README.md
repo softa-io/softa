@@ -309,7 +309,9 @@ fixed order, and each step is there because the one before it would answer the w
    many-to-many field counts as the granted record's child, through its left key (`joinLeft`): the links
    are that record's own, and are written as the caller, so without the edge a link could be added but
    never removed. A record a many-to-many field links to is a shared reference, as a many-to-one target
-   is.
+   is. A disabled owner counts as an enabled one does: it is still opened by id, and what hangs off it is
+   read there — a closed account keeps showing its entries to whoever may read the account. The same goes
+   for a condition on a related record's field, which reads the record enabled or not.
 5. **Otherwise, closed.**
 
 Step 3 exists because steps 2 and 4 between them left a hole. `IdType` is referenced only from

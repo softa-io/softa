@@ -358,7 +358,9 @@ public class PermissionServiceImpl implements PermissionService {
      */
     private Filters guardPathLeaf(FilterUnit unit, PathTarget target, Filters where) {
         Filters onTarget = Filters.and(Filters.of(target.leaf(), unit.getOperator(), unit.getValue()), where);
-        List<?> ids = unscoped(() -> modelService.getIds(target.model(), onTarget));
+        // A row pointing at a disabled record meets the condition on it like any other: the plain cascaded
+        // condition this stands in for reads the related record enabled or not.
+        List<?> ids = unscoped(() -> modelService.getIds(target.model(), disabledToo(target.model(), onTarget)));
         return ids.isEmpty()
                 ? ScopeRuleCompiler.matchNone()
                 : Filters.of(target.relationPath(), Operator.IN, ids);
@@ -517,7 +519,9 @@ public class PermissionServiceImpl implements PermissionService {
             Filters onRelated = Filters.of(field.substring(dot + 1), unit.getOperator(), unit.getValue());
             // Read as a read of the related model, whatever action the outer read is performed for: an
             // export of the main model does not need the export of every model its conditions cross.
-            List<?> ids = AccessScope.callAs(AccessType.READ, () -> modelService.getIds(related, onRelated));
+            // Disabled records too, as the plain cascaded condition this stands in for reads them.
+            List<?> ids = AccessScope.callAs(AccessType.READ,
+                    () -> modelService.getIds(related, disabledToo(related, onRelated)));
             Filters within = ids.isEmpty()
                     ? ScopeRuleCompiler.matchNone()
                     : Filters.of(relation, Operator.IN, ids);
@@ -1196,7 +1200,9 @@ public class PermissionServiceImpl implements PermissionService {
             // The owner's rows under the SAME grant: a child is visible through the role that can see
             // its owner, not through whichever of the caller's roles happens to.
             Filters ownerScope = grantScope(g, ref.parentModel(), withinGrant);
-            Filters owners = ownerScope == null ? new Filters() : ownerScope;
+            // A disabled owner still owns its rows, and is still opened by id: a closed account's entries are
+            // read on the account. Left out, its page opened with every child list empty.
+            Filters owners = disabledToo(ref.parentModel(), ownerScope == null ? new Filters() : ownerScope);
             switch (ref.kind()) {
                 // Both callers hand over ownership edges only; a shared reference bounds nothing.
                 case SHARED -> throw new IllegalArgumentException(
@@ -1242,11 +1248,21 @@ public class PermissionServiceImpl implements PermissionService {
      * be deleted by anyone whose range is checked.
      */
     private static Filters byIds(String model, List<? extends Serializable> ids) {
-        Filters byId = Filters.of(ModelConstant.ID, Operator.IN, ids);
-        if (ModelManager.existModel(model) && ModelManager.isActiveControl(model)) {
-            return Filters.and(byId, Filters.of(ModelConstant.ACTIVE_CONTROL_FIELD, Operator.IN, List.of(true, false)));
+        return disabledToo(model, Filters.of(ModelConstant.ID, Operator.IN, ids));
+    }
+
+    /**
+     * {@code filters} on {@code model}, reaching its disabled rows as well as its enabled ones. For a read of ids
+     * that answers for other rows: which records a caller's range holds, or which children hang off them. A list
+     * of an active-controlled model leaves disabled rows out by adding {@code active = true} by itself, which is
+     * what a picker wants and not what a range is. A condition on {@code active} already in the filters still
+     * bounds them.
+     */
+    private static Filters disabledToo(String model, Filters filters) {
+        if (!ModelManager.existModel(model) || !ModelManager.isActiveControl(model)) {
+            return filters;
         }
-        return byId;
+        return Filters.and(filters, Filters.of(ModelConstant.ACTIVE_CONTROL_FIELD, Operator.IN, List.of(true, false)));
     }
 
     private static <T> T unscoped(Supplier<T> read) {
