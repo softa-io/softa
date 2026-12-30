@@ -2,6 +2,7 @@ package io.softa.starter.user.controller;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,6 +28,7 @@ import io.softa.framework.orm.service.EntitlementService;
 import io.softa.framework.orm.service.PermissionService;
 import io.softa.framework.web.response.ApiResponse;
 import io.softa.starter.user.constant.RoleConstant;
+import io.softa.starter.user.dto.HiddenUiEntries;
 import io.softa.starter.user.dto.MeCredentialRequests.ChangePasswordBody;
 import io.softa.starter.user.dto.MeCredentialRequests.ChangeResult;
 import io.softa.starter.user.dto.MeCredentialRequests.ChannelBody;
@@ -45,6 +47,7 @@ import io.softa.starter.user.dto.UiContext;
 import io.softa.starter.user.service.AccountInfoService;
 import io.softa.starter.user.service.MyCredentialService;
 import io.softa.starter.user.service.MyCredentialService.Contact;
+import io.softa.starter.user.service.UiEntrySettingsService;
 import io.softa.starter.user.service.impl.UiContextBuilder;
 import io.softa.starter.user.util.PermissionSnapshotKey;
 
@@ -87,6 +90,7 @@ public class MeController {
     private final ObjectProvider<PermissionService> permissionServiceProvider;
     private final MyCredentialService credentialService;
     private final AccountInfoService accountInfoService;
+    private final UiEntrySettingsService uiEntrySettingsService;
 
     @GetMapping("/userInfo")
     @Operation(summary = "Who the signed-in account is: name, tenant, language, timezone, photo")
@@ -138,6 +142,7 @@ public class MeController {
         appendEntitlement(info, ctx.getTenantId());
         appendEmployeeIdentity(info, ctx);
         appendHiddenFields(info);
+        withholdHiddenEntries(info);
         return ApiResponse.success(info);
     }
 
@@ -168,6 +173,34 @@ public class MeController {
     private void appendEmployeeIdentity(UiContext info, Context ctx) {
         EmpInfo empInfo = ctx == null ? null : ctx.getEmpInfo();
         info.setEmpId(empInfo == null ? null : empInfo.getEmpId());
+    }
+
+    /**
+     * Leave out the entries the tenant hides, and say which they are.
+     *
+     * <p>Done to the answer, never to the cached snapshot: the snapshot is also what the endpoints are gated by, and
+     * hiding an entry closes none of them. Everyone in the tenant is answered alike, its administrators included.
+     */
+    private void withholdHiddenEntries(UiContext info) {
+        if (info.getRoleCodes() != null && info.getRoleCodes().contains(RoleConstant.CODE_SUPER_ADMIN)) {
+            return;
+        }
+        HiddenUiEntries hidden = uiEntrySettingsService.hidden();
+        if (hidden.entryIds().isEmpty()) {
+            // Most tenants hide nothing: the answer is as it was, said to hide nothing.
+            info.setHiddenEntries(Set.of());
+            info.setHiddenNavigations(Set.of());
+            return;
+        }
+        Set<String> held = info.getNavigations() == null ? Set.of() : info.getNavigations();
+        info.setHiddenNavigations(held.stream().filter(hidden.navigationIds()::contains).collect(Collectors.toSet()));
+        info.setNavigations(without(held, hidden.navigationIds()));
+        info.setPermissions(without(info.getPermissions(), hidden.permissionIds()));
+        info.setHiddenEntries(hidden.entryIds());
+    }
+
+    private static Set<String> without(Set<String> held, Set<String> hidden) {
+        return held == null ? null : held.stream().filter(id -> !hidden.contains(id)).collect(Collectors.toSet());
     }
 
     /**

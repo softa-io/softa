@@ -17,8 +17,10 @@ import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.orm.service.EntitlementService;
 import io.softa.framework.orm.service.PermissionService;
+import io.softa.starter.user.dto.HiddenUiEntries;
 import io.softa.starter.user.dto.UiContext;
 import io.softa.starter.user.service.MyCredentialService;
+import io.softa.starter.user.service.UiEntrySettingsService;
 import io.softa.starter.user.service.impl.UiContextBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,8 +44,11 @@ class MeControllerHiddenFieldsTest {
         ObjectProvider<EntitlementService> entitlement = mock(ObjectProvider.class);
         ObjectProvider<PermissionService> permission = mock(ObjectProvider.class);
         when(permission.getIfAvailable()).thenReturn(permissionService);
+        UiEntrySettingsService entries = mock(UiEntrySettingsService.class);
+        when(entries.hidden()).thenReturn(HiddenUiEntries.NONE);
         MeController controller = new MeController(cache, mock(UiContextBuilder.class), entitlement, permission,
-                mock(MyCredentialService.class), mock(io.softa.starter.user.service.AccountInfoService.class));
+                mock(MyCredentialService.class), mock(io.softa.starter.user.service.AccountInfoService.class),
+                entries);
         Context ctx = new Context();
         ctx.setTenantId(1L);
         ctx.setUserId(2L);
