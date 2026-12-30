@@ -8,6 +8,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Orders;
@@ -19,6 +20,7 @@ import io.softa.framework.orm.meta.MetaModel;
 import io.softa.framework.orm.meta.ModelManager;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -334,6 +336,71 @@ class OrderByBuilderTest {
 
     // -- helpers --
 
+    @Test
+    void orderByAToManyRelationIsRefusedWithItsReason() {
+        try (MockedStatic<ModelManager> mm = Mockito.mockStatic(ModelManager.class)) {
+            stubMainModel(mm);
+            MetaField roles = stubField(mm, "roles", FieldType.MANY_TO_MANY);
+            ReflectionTestUtils.setField(roles, "dynamic", true);
+            ReflectionTestUtils.setField(roles, "relatedModel", RELATED_MODEL);
+
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                    () -> orderBy("roles"));
+
+            // No column to name: built anyway, it reached the database as `t.roles` and failed there.
+            assertTrue(refused.getMessage().contains("Cannot sort by 'roles' (ManyToMany)"), refused.getMessage());
+            assertTrue(refused.getMessage().contains(MAIN_MODEL), refused.getMessage());
+        }
+    }
+
+    @Test
+    void orderByAFieldWorkedOutOnReadIsRefusedWithItsReason() {
+        try (MockedStatic<ModelManager> mm = Mockito.mockStatic(ModelManager.class)) {
+            stubMainModel(mm);
+            MetaField locked = stubField(mm, "locked", FieldType.BOOLEAN);
+            ReflectionTestUtils.setField(locked, "dynamic", true);
+
+            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                    () -> orderBy("locked"));
+
+            assertTrue(refused.getMessage().contains("'locked' is not stored"), refused.getMessage());
+        }
+    }
+
+    @Test
+    void aRefusedFieldRefusesTheOrderItSharesWithGoodOnes() {
+        try (MockedStatic<ModelManager> mm = Mockito.mockStatic(ModelManager.class)) {
+            stubMainModel(mm);
+            stubStoredField(mm, MAIN_MODEL, "createdAt", "created_at");
+            MetaField roles = stubField(mm, "roles", FieldType.MANY_TO_MANY);
+            ReflectionTestUtils.setField(roles, "dynamic", true);
+            ReflectionTestUtils.setField(roles, "relatedModel", RELATED_MODEL);
+
+            SqlWrapper sqlWrapper = new SqlWrapper(MAIN_MODEL);
+            FlexQuery flexQuery = new FlexQuery();
+            flexQuery.setOrders(Orders.ofAsc("createdAt").addDesc("roles"));
+
+            assertThrows(IllegalArgumentException.class, () -> new OrderByBuilder(sqlWrapper, flexQuery).build());
+        }
+    }
+
+    private static void orderBy(String field) {
+        FlexQuery flexQuery = new FlexQuery();
+        flexQuery.setOrders(Orders.ofAsc(field));
+        new OrderByBuilder(new SqlWrapper(MAIN_MODEL), flexQuery).build();
+    }
+
+    private static MetaField stubField(MockedStatic<ModelManager> mm, String fieldName, FieldType type) {
+        MetaField field = new MetaField();
+        ReflectionTestUtils.setField(field, "modelName", MAIN_MODEL);
+        ReflectionTestUtils.setField(field, "fieldName", fieldName);
+        ReflectionTestUtils.setField(field, "fieldType", type);
+        ReflectionTestUtils.setField(field, "columnName", fieldName);
+        mm.when(() -> ModelManager.existField(MAIN_MODEL, fieldName)).thenReturn(true);
+        mm.when(() -> ModelManager.getModelField(MAIN_MODEL, fieldName)).thenReturn(field);
+        return field;
+    }
+
     private static void stubMainModel(MockedStatic<ModelManager> mm) {
         stubMainModel(mm, null);
     }
@@ -346,6 +413,7 @@ class OrderByBuilderTest {
             ReflectionTestUtils.setField(mainModel, "defaultOrder", defaultOrder);
         }
         mm.when(() -> ModelManager.getModel(MAIN_MODEL)).thenReturn(mainModel);
+        mm.when(() -> ModelManager.existModel(Mockito.anyString())).thenReturn(true);
 
         MetaModel relatedModel = new MetaModel();
         ReflectionTestUtils.setField(relatedModel, "modelName", RELATED_MODEL);
