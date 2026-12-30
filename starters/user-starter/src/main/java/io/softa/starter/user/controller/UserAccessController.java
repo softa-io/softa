@@ -81,8 +81,14 @@ import io.softa.framework.base.enums.BuiltinRole;
 @RequiredArgsConstructor
 public class UserAccessController {
 
-    /** The most accounts one call returns: the largest page, and the most ids. */
+    /** The most accounts one page returns. */
     private static final int USER_PAGE_CAP = 1000;
+
+    /**
+     * The most ids one call names. They ride in the query string, and a request line is refused past a few
+     * kilobytes before it reaches this controller: this many 19-digit ids stay well inside that.
+     */
+    private static final int USER_IDS_CAP = 200;
 
     private final ModelService<?> modelService;
     private final CacheService cacheService;
@@ -93,7 +99,7 @@ public class UserAccessController {
     // ─────────────────────── user refs (member / assign dialogs) ───────────────────────
 
     /**
-     * @param ids        the accounts to return, at most {@value #USER_PAGE_CAP}. One that is missing from the
+     * @param ids        the accounts to return, at most {@value #USER_IDS_CAP}. One that is missing from the
      *                   answer may not be given a role or is not visible to the caller. Present but empty is nobody.
      *                   The other parameters do not apply with it.
      * @param keyword    part of the name, user name, email or mobile, in any case
@@ -112,9 +118,9 @@ public class UserAccessController {
         if (ids != null && ids.isEmpty()) {
             return ApiResponse.success(List.of());
         }
-        if (ids != null && ids.size() > USER_PAGE_CAP) {
+        if (ids != null && ids.size() > USER_IDS_CAP) {
             throw new IllegalArgumentException("At most {0} ids can be asked for at a time, but got {1}.",
-                    USER_PAGE_CAP, ids.size());
+                    USER_IDS_CAP, ids.size());
         }
         int size = pageSize == null ? USER_PAGE_CAP : pageSize;
         if (size < 1 || size > USER_PAGE_CAP) {
@@ -137,7 +143,7 @@ public class UserAccessController {
                     "status", "createdTime", "updatedTime"));
             q.setFilters(rosterScope.excludeConsultants(rosterScope.scopeByTenant(wanted)));
             if (ids != null) {
-                q.setLimitSize(USER_PAGE_CAP);
+                q.setLimitSize(USER_IDS_CAP);
                 return modelService.searchList("UserAccount", q);
             }
             return modelService.searchPage("UserAccount", q, Page.ofCursorPage(pageNumber, size)).getRows();

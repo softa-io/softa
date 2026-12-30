@@ -75,7 +75,8 @@ class UserRefsPagingTest {
 
     @Test
     void moreThanOneCallReturnsIsRefusedRatherThanCutShort() {
-        assertThatThrownBy(() -> controller.listUserRefs(Collections.nCopies(1001, 1L), null, null, null, null))
+        // Ids ride in the query string, so fewer of them fit in one call than rows in one page.
+        assertThatThrownBy(() -> controller.listUserRefs(Collections.nCopies(201, 1L), null, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> controller.listUserRefs(null, null, null, 1, 1001))
                 .isInstanceOf(IllegalArgumentException.class);
