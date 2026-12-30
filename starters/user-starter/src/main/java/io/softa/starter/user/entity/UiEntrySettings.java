@@ -17,7 +17,7 @@ import io.softa.framework.orm.enums.IdStrategy;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@Model(label = "UI Entry Settings", idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true,
+@Model(label = "UI Entry Settings", idStrategy = IdStrategy.DISTRIBUTED_LONG, multiTenant = true, versionLock = true,
         description = "Which user interface entries this tenant hides")
 @Index(indexName = "uk_ui_entry_settings_tenant", fields = {"tenantId"}, unique = true)
 public class UiEntrySettings extends AuditableModel {
@@ -33,4 +33,7 @@ public class UiEntrySettings extends AuditableModel {
 
     @Field(label = "Hidden Entry IDs", description = "Entries hidden (string array of UiEntry ids)")
     private JsonNode hiddenEntryIds;
+
+    @Field(description = "Optimistic-lock version: two administrators changing the row at once do not undo each other")
+    private Long version;
 }

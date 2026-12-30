@@ -186,6 +186,12 @@ public class MeController {
             return;
         }
         HiddenUiEntries hidden = uiEntrySettingsService.hidden();
+        if (hidden.entryIds().isEmpty()) {
+            // Most tenants hide nothing: the answer is as it was, said to hide nothing.
+            info.setHiddenEntries(Set.of());
+            info.setHiddenNavigations(Set.of());
+            return;
+        }
         Set<String> held = info.getNavigations() == null ? Set.of() : info.getNavigations();
         info.setHiddenNavigations(held.stream().filter(hidden.navigationIds()::contains).collect(Collectors.toSet()));
         info.setNavigations(without(held, hidden.navigationIds()));

@@ -8,11 +8,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.base.exception.BusinessException;
+import io.softa.framework.base.exception.VersionException;
 import io.softa.framework.base.utils.JsonUtils;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.EntitlementService;
@@ -72,8 +74,8 @@ class UiEntrySettingsServiceImplTest {
     }
 
     @Test
-    void theFirstSaveCreatesTheRow() {
-        save(Set.of("trip"));
+    void theFirstChangeCreatesTheRow() {
+        set("trip", false);
 
         ArgumentCaptor<UiEntrySettings> row = ArgumentCaptor.forClass(UiEntrySettings.class);
         verify(service).createOne(row.capture());
@@ -81,41 +83,92 @@ class UiEntrySettingsServiceImplTest {
     }
 
     @Test
-    void aLaterSaveReplacesTheListAndAnEmptyOneShowsEverything() {
+    void oneEntryChangesAndTheOthersStay() {
         stored(Set.of("trip", "badge"));
 
-        save(Set.of());
+        set("trip", true);
 
-        assertThat(hiddenIn(updated())).isEmpty();
+        UiEntrySettings written = updated();
+        assertThat(hiddenIn(written)).containsExactly("badge");
+        assertThat(written.getId()).isEqualTo(9L);
+        assertThat(written.getVersion()).as("written at the version it was read at").isEqualTo(3L);
         verify(service, never()).createOne(any(UiEntrySettings.class));
     }
 
-    /** The page does not list it, so the save cannot name it; losing it would show it again after an upgrade. */
+    @Test
+    void whatAlreadyStandsIsNotWrittenAgain() {
+        stored(Set.of("trip"));
+
+        set("trip", false);
+        set("badge", true);
+
+        verify(service, never()).updateOne(any(UiEntrySettings.class));
+    }
+
+    /** The page does not list it, so nobody can name it; losing it would show it again after an upgrade. */
     @Test
     void anEntryHiddenBeforeADowngradeStaysHidden() {
         stored(Set.of("shop", "trip"));
 
-        save(Set.of("badge"));
+        set("badge", false);
 
-        assertThat(hiddenIn(updated())).containsExactlyInAnyOrder("shop", "badge");
+        assertThat(hiddenIn(updated())).containsExactlyInAnyOrder("shop", "trip", "badge");
     }
 
     @Test
     void anEntryTheCatalogueDroppedIsForgotten() {
         stored(Set.of("gone"));
 
-        save(Set.of("trip"));
+        set("trip", false);
 
         assertThat(hiddenIn(updated())).containsExactly("trip");
     }
 
     @Test
-    void anEntryNotOfferedOrNoListAtAllIsRefused() {
-        assertThatThrownBy(() -> save(Set.of("shop"))).isInstanceOf(BusinessException.class)
+    void anEntryNotOfferedOrNotNamedIsRefused() {
+        assertThatThrownBy(() -> set("shop", false)).isInstanceOf(BusinessException.class)
                 .hasMessageContaining("shop");
-        assertThatThrownBy(() -> save(Set.of("nonsense"))).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> save(null)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> set("nonsense", true)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> set(null, false)).isInstanceOf(BusinessException.class);
         verify(service, never()).createOne(any(UiEntrySettings.class));
+    }
+
+    /** Written at the version it was read at: the other administrator's change is read, and this one put on top. */
+    @Test
+    void aRowChangedMeanwhileIsReadAgainAndWrittenOnce() {
+        stored(Set.of("trip"));
+        org.mockito.Mockito.doAnswer(first -> {
+            stored(Set.of("trip", "help"));
+            doReturn(true).when(service).updateOne(any(UiEntrySettings.class));
+            throw new VersionException("changed");
+        }).when(service).updateOne(any(UiEntrySettings.class));
+
+        set("badge", false);
+
+        ArgumentCaptor<UiEntrySettings> rows = ArgumentCaptor.forClass(UiEntrySettings.class);
+        verify(service, org.mockito.Mockito.times(2)).updateOne(rows.capture());
+        assertThat(hiddenIn(rows.getValue())).containsExactlyInAnyOrder("trip", "help", "badge");
+    }
+
+    @Test
+    void aRowCreatedMeanwhileIsUpdatedInstead() {
+        org.mockito.Mockito.doAnswer(first -> {
+            stored(Set.of("help"));
+            throw new DuplicateKeyException("uk_ui_entry_settings_tenant");
+        }).when(service).createOne(any(UiEntrySettings.class));
+
+        set("trip", false);
+
+        assertThat(hiddenIn(updated())).containsExactlyInAnyOrder("help", "trip");
+    }
+
+    @Test
+    void aRowThatKeepsChangingIsGivenUpOn() {
+        stored(Set.of("trip"));
+        org.mockito.Mockito.doThrow(new VersionException("changed")).when(service).updateOne(any(UiEntrySettings.class));
+
+        assertThatThrownBy(() -> set("badge", false)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("try again");
     }
 
     @Test
@@ -137,15 +190,22 @@ class UiEntrySettingsServiceImplTest {
     }
 
     private void stored(Set<String> hidden) {
-        UiEntrySettings row = new UiEntrySettings();
-        row.setId(9L);
-        row.setHiddenEntryIds(JsonUtils.objectToJsonNode(hidden == null ? Set.of() : hidden));
-        doReturn(hidden == null ? List.of() : List.of(row)).when(service).searchList(any(Filters.class));
+        // Read afresh each time, as from the database.
+        org.mockito.Mockito.doAnswer(read -> {
+            if (hidden == null) {
+                return List.of();
+            }
+            UiEntrySettings row = new UiEntrySettings();
+            row.setId(9L);
+            row.setVersion(3L);
+            row.setHiddenEntryIds(JsonUtils.objectToJsonNode(hidden));
+            return List.of(row);
+        }).when(service).searchList(any(Filters.class));
     }
 
-    private void save(Set<String> hidden) {
+    private void set(String entryId, boolean visible) {
         inTenant(() -> {
-            service.save(hidden);
+            service.setVisible(entryId, visible);
             return null;
         });
     }

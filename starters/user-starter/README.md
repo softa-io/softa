@@ -666,7 +666,8 @@ and scheduled work goes on. To close something, use the role or the plan.
   `excludedPermissionIds`. With none of the three it is only a code, for a client whose entry asks no permission.
   The catalogue is a startup snapshot, so its seed file must be `mode: startup`, listed after the navigations and
   permissions. An application that seeds none has nothing to hide.
-- **The settings** are one `UiEntrySettings` row per tenant.
+- **The settings** are one `UiEntrySettings` row per tenant, written at its version (`versionLock`): two
+  administrators changing it at once do not undo each other. The generic model endpoints are refused for it.
 - **`/me/uiContext`** leaves the hidden navigations and permissions out of its answer, on every request, and names
   them: `hiddenEntries` (every entry the tenant hides) and `hiddenNavigations` (those this caller's roles grant, for
   a role editor to still count as theirs). The cached permission snapshot, which endpoints are gated by, is left as
@@ -675,7 +676,7 @@ and scheduled work goes on. To close something, use the role or the plan.
 | Endpoint | Body | Returns |
 | --- | --- | --- |
 | `GET /UiEntrySettings/current` | — | the entries the tenant may hide, in order: `id`, `name`, `description`, `moduleId`, `visible`. An entry of a module outside the plan is left out unless it `ignoresPlan` |
-| `POST /UiEntrySettings/save` | `hiddenEntryIds` | — ; hides exactly these. An entry not offered is refused; a hidden one the plan stopped offering stays hidden and applies again when the plan does |
+| `POST /UiEntrySettings/setVisible` | `entryId`, `visible` | — ; shows or hides that one entry and leaves the others as they are. An entry not offered is refused; a hidden one the plan stopped offering stays hidden and applies again when the plan does |
 
 ## Upgrading to 4.0.0
 

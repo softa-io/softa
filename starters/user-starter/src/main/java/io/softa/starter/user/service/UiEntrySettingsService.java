@@ -1,7 +1,6 @@
 package io.softa.starter.user.service;
 
 import java.util.List;
-import java.util.Set;
 
 import io.softa.framework.orm.service.EntityService;
 import io.softa.starter.user.dto.HiddenUiEntries;
@@ -18,10 +17,12 @@ public interface UiEntrySettingsService extends EntityService<UiEntrySettings, L
     List<UiEntryView> offered();
 
     /**
-     * Hide exactly these of the {@link #offered} entries. A hidden entry the plan no longer offers stays hidden,
-     * since whoever saves cannot see it: it applies again when the plan does.
+     * Show or hide one of the {@link #offered} entries, leaving the others as they are: those another
+     * administrator changes at the same moment, and a hidden one the plan no longer offers, which applies again
+     * when the plan does.
      *
-     * @throws io.softa.framework.base.exception.BusinessException for an entry not offered
+     * @throws io.softa.framework.base.exception.BusinessException for an entry not offered, or when the row keeps
+     *                                                              changing under the write
      */
-    void save(Set<String> hiddenEntryIds);
+    void setVisible(String entryId, boolean visible);
 }
