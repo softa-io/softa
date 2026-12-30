@@ -176,14 +176,6 @@ public class UserAccount extends AuditableModel {
     @Field(label = "Password lock", dynamic = true, readonly = true)
     private Boolean locked;
 
-    // DERIVED, not stored, like locked: where the Reset Password link an administrator created for
-    // the account stands — NotUsed while it still works, Expired once it ran out unused, and empty
-    // otherwise (none created, used, or cancelled when the account was frozen or deactivated). Read
-    // per row by the account list from the link itself; see PasswordResetLinks, which also answers a
-    // filter on it.
-    @Field(label = "Password Reset Link", dynamic = true, readonly = true)
-    private String passwordResetLink;
-
     // DERIVED, not stored, like locked: the employee record this account signs in, read per row by
     // the account list. Null when no employee record points at the account.
     @Field(label = "Employee Name", dynamic = true, readonly = true)
@@ -199,4 +191,13 @@ public class UserAccount extends AuditableModel {
             relatedModel = Role.class, joinModel = UserRoleRel.class,
             joinLeft = "userId", joinRight = "roleId")
     private List<Long> roles;
+
+    // Read-only: a link is issued, used and cancelled by UserInvitationService alone. Written through the
+    // account, a row here would be a password link nobody issued. Conditions on it that must hold of one
+    // and the same link go in one group: across groups, each may be met by a different link.
+    @Field(label = "Invitations", fieldType = FieldType.ONE_TO_MANY, relatedModel = UserInvitation.class,
+            relatedField = "userId", readonly = true, copyable = false,
+            description = "The links issued for this account: invitations, and the Reset Password links an "
+                    + "administrator created")
+    private List<UserInvitation> invitations;
 }

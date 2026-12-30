@@ -646,22 +646,6 @@ public class UserInvitationServiceImpl extends EntityServiceImpl<UserInvitation,
         revokePending(userId);
     }
 
-    @Override
-    @SkipPermissionCheck
-    public List<UserInvitation> outstandingResetLinks(Collection<Long> accountIds) {
-        if (accountIds != null && accountIds.isEmpty()) {
-            return List.of();
-        }
-        Filters filters = new Filters().eq(UserInvitation::getPurpose, InvitationPurpose.ADMIN_PASSWORD_RESET);
-        if (accountIds != null) {
-            filters.in(UserInvitation::getUserId, accountIds);
-        }
-        // Pending is read off the rows, as revokePending reads it: an account has a handful at most.
-        return this.searchList(filters).stream()
-                .filter(invitation -> invitation.getStatus() == InvitationStatus.PENDING)
-                .toList();
-    }
-
     private void revokePending(Long userId) {
         // A user has at most a handful of invitations; filter PENDING in memory to avoid an
         // enum-valued query filter.

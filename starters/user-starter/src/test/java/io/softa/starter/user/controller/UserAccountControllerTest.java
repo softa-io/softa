@@ -32,7 +32,6 @@ import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.ResetWorkContactsDTO;
 import io.softa.starter.user.dto.UnbindAndReinviteDTO;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.service.PasswordResetLinks;
 import io.softa.starter.user.service.PermissionCacheInvalidator;
 import io.softa.starter.user.service.RoleService;
 import io.softa.starter.user.service.UserAccountService;
@@ -360,47 +359,6 @@ class UserAccountControllerTest {
         // The whole page is resolved together. Per-row lookups would put one credential query on
         // the roster read for every account listed.
         verify(credentialService, times(1)).findPasswordLockedAccounts(Set.of(100L, 200L));
-    }
-
-    @Test
-    void searchList_showsWhereEachAccountsResetLinkStands_inOneRead() {
-        credentials(Set.of());
-        PasswordResetLinks resetLinks = mock(PasswordResetLinks.class);
-        when(resetLinks.rewrite(any())).thenAnswer(call -> call.getArgument(0));
-        when(resetLinks.statesOf(Set.of(100L, 200L, 300L))).thenReturn(
-                Map.of(100L, PasswordResetLinks.NOT_USED, 200L, PasswordResetLinks.EXPIRED));
-        ReflectionTestUtils.setField(controller, "resetLinks", resetLinks);
-
-        List<Map<String, Object>> rows = searchListAsHr(List.of(accountRow(100L), accountRow(200L), accountRow(300L)));
-
-        assertThat(rows.get(0)).containsEntry("passwordResetLink", "NotUsed");
-        assertThat(rows.get(1)).containsEntry("passwordResetLink", "Expired");
-        // No link to speak of: the key is there, empty, so the column reads as a dash and not as unknown.
-        assertThat(rows.get(2)).containsEntry("passwordResetLink", null);
-        verify(resetLinks, times(1)).statesOf(any());
-    }
-
-    @Test
-    void searchList_aFilterOnTheResetLinkIsSaidOnTheAccountsBeforeTheQuery() {
-        credentials(Set.of());
-        PasswordResetLinks resetLinks = mock(PasswordResetLinks.class);
-        Filters asked = new Filters().eq("passwordResetLink", "NotUsed");
-        when(resetLinks.rewrite(asked)).thenReturn(new Filters().in("id", List.of(100L)));
-        ReflectionTestUtils.setField(controller, "resetLinks", resetLinks);
-        when(modelService.searchList(eq("UserAccount"), any())).thenReturn(List.of(accountRow(100L)));
-        SearchListParams params = new SearchListParams();
-        params.setFilters(asked);
-        Context ctx = new Context();
-        ctx.setTenantId(9L);
-        ctx.setRoleCodes(Set.of("HR"));
-
-        ContextHolder.callWith(ctx, () -> controller.searchList(params));
-
-        ArgumentCaptor<FlexQuery> query = ArgumentCaptor.forClass(FlexQuery.class);
-        verify(modelService).searchList(eq("UserAccount"), query.capture());
-        // The derived column never reaches the query, which could not read it.
-        assertThat(Filters.containsField(query.getValue().getFilters(), "passwordResetLink")).isFalse();
-        assertThat(Filters.containsField(query.getValue().getFilters(), "id")).isTrue();
     }
 
     @Test
