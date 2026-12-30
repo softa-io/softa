@@ -43,7 +43,6 @@ import io.softa.framework.web.session.SessionStore;
 import io.softa.framework.web.utils.CookieUtils;
 import io.softa.starter.user.dto.*;
 import io.softa.starter.user.entity.UserAccount;
-import io.softa.starter.user.enums.AccountStatus;
 import io.softa.starter.user.service.*;
 import io.softa.starter.message.push.service.AppPushDeviceService;
 import io.softa.starter.user.service.UserCredentialService;
@@ -543,6 +542,11 @@ public class UserAccountController extends EntityController<UserAccountService, 
      * to it. It lives on the account's credential and is read here rather than copied onto the
      * account, so there are not two copies to disagree — it expires on a clock nothing writes to.
      *
+     * <p>Only columns of their own are filled. A stored one is returned as it is stored — a closed
+     * account's empty email and mobile too, though what it closed with is known ({@code previousEmail},
+     * {@code previousMobile}): the database filters and sorts by what is stored, and a list that showed
+     * something else would answer "email is not set" with rows that show an email.
+     *
      * <p>A fixed number of queries per response, not per row: the page's accounts are collected first
      * and resolved together.
      */
@@ -550,7 +554,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         if (rows == null || rows.isEmpty()) {
             return rows;
         }
-        showClosedContacts(rows);
         stampEmployee(rows);
         Set<Long> accountIds = rows.stream().map(row -> idOf(row.get(ModelConstant.ID)))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
@@ -563,13 +566,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
         return rows;
     }
 
-    /**
-     * A closed account's email and mobile columns show what it had when it closed. Closing moves
-     * both aside — the mailbox and the number go to the next hire — and keeps a copy for this list.
-     * Only rows whose read asked for the column are touched.
-     */
-    private static final String EMAIL_FIELD = "email";
-    private static final String MOBILE_FIELD = "mobile";
     /** The employee record, by model name: an HR deployment has one, others do not. */
     private static final String EMPLOYEE_MODEL = "Employee";
     private static final String EMPLOYEE_NAME_FIELD = "employeeName";
@@ -603,38 +599,6 @@ public class UserAccountController extends EntityController<UserAccountService, 
             row.put(EMPLOYEE_NAME_FIELD, employee == null ? null : employee.get("fullName"));
             row.put(EMPLOYEE_CODE_FIELD, employee == null ? null : employee.get("code"));
         }
-    }
-
-    private void showClosedContacts(List<Map<String, Object>> rows) {
-        List<Long> ids = rows.stream()
-                .filter(row -> blankOf(row, EMAIL_FIELD) || blankOf(row, MOBILE_FIELD))
-                .map(row -> idOf(row.get(ModelConstant.ID)))
-                .filter(Objects::nonNull)
-                .toList();
-        if (ids.isEmpty()) {
-            return;
-        }
-        Map<Long, UserAccount> closed = service.searchList(new Filters()
-                        .in(ModelConstant.ID, ids)
-                        .eq(UserAccount::getStatus, AccountStatus.DEACTIVATED)).stream()
-                .collect(Collectors.toMap(UserAccount::getId, account -> account));
-        for (Map<String, Object> row : rows) {
-            UserAccount account = closed.get(idOf(row.get(ModelConstant.ID)));
-            if (account == null) {
-                continue;
-            }
-            if (blankOf(row, EMAIL_FIELD) && account.getClosedEmail() != null) {
-                row.put(EMAIL_FIELD, account.getClosedEmail());
-            }
-            if (blankOf(row, MOBILE_FIELD) && account.getClosedMobile() != null) {
-                row.put(MOBILE_FIELD, account.getClosedMobile());
-            }
-        }
-    }
-
-    /** Whether the read asked for the field and it came back empty. */
-    private static boolean blankOf(Map<String, Object> row, String field) {
-        return row.containsKey(field) && row.get(field) == null;
     }
 
     private static Long idOf(Object value) {
@@ -690,7 +654,7 @@ public class UserAccountController extends EntityController<UserAccountService, 
     }
 
     /** What an account closed with, kept by off-boarding and given back when the termination is undone. */
-    private static final List<String> CLOSED_STATE_FIELDS = List.of("closedStatus", "closedEmail", "closedMobile");
+    private static final List<String> CLOSED_STATE_FIELDS = List.of("closedStatus", "previousEmail", "previousMobile");
 
     /**
      * Drop what the account closed with from an incoming write: only off-boarding writes it.

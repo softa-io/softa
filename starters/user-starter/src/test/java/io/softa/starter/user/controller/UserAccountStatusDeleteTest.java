@@ -114,7 +114,7 @@ class UserAccountStatusDeleteTest {
         // Undoing a termination gives these back: written from a form, a closed account would reopen Active
         // with nobody having joined it, or with a mobile of the editor's choosing.
         Map<String, Object> row = new HashMap<>(Map.of("id", 5L, "preferredName", "Ada",
-                "closedStatus", "Active", "closedEmail", "me@x.com", "closedMobile", "+6591234567"));
+                "closedStatus", "Active", "previousEmail", "me@x.com", "previousMobile", "+6591234567"));
         BulkUpdateParams params = new BulkUpdateParams();
         params.setFilters(Filters.of("id", Operator.IN, List.of(5L)));
         params.setValues(new HashMap<>(row));
@@ -137,7 +137,7 @@ class UserAccountStatusDeleteTest {
         }
         for (Map<String, Object> written : List.of(row, fetched, listed, listFetched, params.getValues())) {
             assertThat(written).containsEntry("preferredName", "Ada")
-                    .doesNotContainKeys("closedStatus", "closedEmail", "closedMobile");
+                    .doesNotContainKeys("closedStatus", "previousEmail", "previousMobile");
         }
         verify(modelService).updateOne(eq("UserAccount"), anyMap());
     }

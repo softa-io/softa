@@ -105,7 +105,7 @@ class InviteContactsRefusalTest {
 
     @Test
     void whatAClosedColleagueLeftWith_isFree() {
-        accounts.add(300L, ACME, AccountStatus.DEACTIVATED, row -> row.setClosedEmail(EMAIL));
+        accounts.add(300L, ACME, AccountStatus.DEACTIVATED, row -> row.setPreviousEmail(EMAIL));
 
         assertThat(accountService.inviteContactsRefusal(ACCOUNT, InviteContacts.email(EMAIL))).isNull();
     }
