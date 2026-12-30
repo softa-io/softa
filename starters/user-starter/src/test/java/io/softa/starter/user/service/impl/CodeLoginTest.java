@@ -95,24 +95,55 @@ class CodeLoginTest {
     }
 
     @Test
-    void theTenantEnteredLast_isEnteredAgainWithoutAsking() {
+    void aMobileInTwoTenants_stillAsksWhichOne_whicheverWasEnteredLast() {
         atAcme.setLastEnteredTime(LocalDateTime.now().minusDays(3));
         atGlobex.setLastEnteredTime(LocalDateTime.now().minusHours(1));
 
-        assertThat(world.service.authenticateByCode(MOBILE, "123456").userInfo().getUserId()).isEqualTo(200L);
+        AuthenticationResult result = world.service.authenticateByCode(MOBILE, "123456");
+
+        assertThat(result.isResolved()).isFalse();
+        // Nothing for a client to enter by itself either.
+        assertThat(result.autoEnterAccountId()).isNull();
+        // The one entered last comes first.
+        assertThat(result.tenants()).extracting(AccountOption::accountId).containsExactly(200L, 100L);
     }
 
     @Test
-    void aLastUsedTenantThatCanNoLongerBeEntered_isNotTheDefault() {
+    void theOnlyTenantThatCanBeEntered_isEntered_whateverElseIsFrozenOrClosed() {
         atGlobex.setLastEnteredTime(LocalDateTime.now().minusHours(1));
+        atGlobex.setStatus(AccountStatus.FROZEN);
+
+        assertThat(world.service.authenticateByCode(MOBILE, "123456").userInfo().getUserId()).isEqualTo(100L);
+
+        atGlobex.setStatus(AccountStatus.ACTIVE);
+        when(world.tenants.isTenantActive(GLOBEX)).thenReturn(false);
+
+        assertThat(world.service.authenticateByCode(MOBILE, "123456").userInfo().getUserId()).isEqualTo(100L);
+    }
+
+    @Test
+    void severalToChooseFrom_showTheFrozenOneToo() {
+        world.tenant(3L, "INITECH");
+        world.account(300L, 3L, "I1", MOBILE, null);
         atGlobex.setStatus(AccountStatus.FROZEN);
 
         AuthenticationResult result = world.service.authenticateByCode(MOBILE, "123456");
 
-        // Two listed, one of them greyed out: the person is shown why rather than dropped into the other.
-        assertThat(result.isResolved()).isFalse();
         assertThat(result.tenants()).filteredOn(AccountOption::selectable)
-                .extracting(AccountOption::accountId).containsExactly(100L);
+                .extracting(AccountOption::accountId).containsExactlyInAnyOrder(100L, 300L);
+        assertThat(result.tenants()).filteredOn(option -> !option.selectable())
+                .extracting(AccountOption::accountId).containsExactly(200L);
+    }
+
+    @Test
+    void nothingThatCanBeEntered_isStillListed() {
+        atAcme.setStatus(AccountStatus.FROZEN);
+        atGlobex.setStatus(AccountStatus.FROZEN);
+
+        AuthenticationResult result = world.service.authenticateByCode(MOBILE, "123456");
+
+        assertThat(result.isResolved()).isFalse();
+        assertThat(result.tenants()).extracting(AccountOption::selectable).containsExactly(false, false);
     }
 
     @Test
@@ -132,8 +163,10 @@ class CodeLoginTest {
 
     @Test
     void aFrozenAccountIsListed_andRefusedWhenChosen() {
-        atGlobex.setStatus(AccountStatus.FROZEN);
         String token = world.service.authenticateByCode(MOBILE, "123456").authToken();
+        atGlobex.setStatus(AccountStatus.FROZEN);
+        assertThat(world.service.listTenants(token)).extracting(AccountOption::selectable)
+                .containsExactly(true, false);
 
         BusinessException refused = catchThrowableOfType(BusinessException.class,
                 () -> world.service.selectTenant(token, 200L));

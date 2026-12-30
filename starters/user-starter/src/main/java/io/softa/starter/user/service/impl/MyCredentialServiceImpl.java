@@ -387,7 +387,11 @@ public class MyCredentialServiceImpl implements MyCredentialService {
     private NewValueCheck checkNewAsSelf(Contact contact, String ticket, String newValue) {
         UserAccount account = this.currentAccount();
         String current = current(account, contact);
-        // Adding asks for the ticket as replacing does: the holder proved it is them (verifyCurrent).
+        if (current == null && StringUtils.isBlank(ticket)) {
+            // Adding: there is no value to take over, so the code sent to the new one is all it takes.
+            // The account's other contact, when it has one, is told once the change is made.
+            return this.nameNew(contact, account, null, newValue, false);
+        }
         // A refused step — a malformed or taken value, a send refused as too soon — puts the ticket
         // back, so the holder stays on this step and can try another value.
         return this.spending(ticket, Step.NAME_NEW, contact, account,

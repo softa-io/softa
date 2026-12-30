@@ -92,8 +92,15 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     /** The statuses whose password can be reset: frozen accounts wait for their administrator. */
     private static final Set<AccountStatus> RESETTABLE_STATUSES = Set.of(AccountStatus.ACTIVE, AccountStatus.LOCKED);
 
+    /** The order a person's accounts are listed in: the one entered most recently first, never entered ones last. */
+    private static final Comparator<UserAccount> LAST_ENTERED_FIRST = Comparator.comparing(
+            UserAccount::getLastEnteredTime, Comparator.nullsLast(Comparator.reverseOrder()));
+
     private static final String FROZEN_MESSAGE =
             "This account is frozen. Please contact your organization administrator.";
+
+    private static final String ORGANIZATION_NOT_OPEN_MESSAGE =
+            "This organization is unavailable. Please contact your organization administrator.";
 
     private static final String INVITATION_PENDING_MESSAGE =
             "Your invitation has not been accepted yet. Open the link we sent you.";
@@ -419,7 +426,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     /**
-     * An identifier was proven: enter the one account it opens, or hand back the accounts to choose
+     * An identifier was proven: enter the one account it can enter, or hand back the accounts to choose
      * from with the token the choice is made with.
      */
     private AuthenticationResult afterProof(Proof proof, List<UserAccount> registered) {
@@ -595,8 +602,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
 
     /**
      * The account whose password a code-based reset sets: the one registered with the identifier in
-     * the tenant the Org ID names — one {@link #checkResetCode} listed — joined and not frozen. A frozen
-     * one is refused as such, to the holder of the code; anything else is answered as a wrong code.
+     * the tenant the Org ID names — one {@link #checkResetCode} listed — joined, not frozen, and in an
+     * organization that is open. A frozen one, or one whose organization is not open, is refused as such, to
+     * the holder of the code; anything else is answered as a wrong code.
      */
     private UserAccount resetTarget(String tenantCode, String identifier) {
         Optional<UserAccount> target;
@@ -618,6 +626,9 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (administrators.codeOnly(account)) {
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED, CODE_ONLY_MESSAGE);
         }
+        if (this.unavailableReason(account.getTenantId()) != null) {
+            throw new BusinessException(ORGANIZATION_NOT_OPEN_MESSAGE);
+        }
         return account;
     }
 
@@ -627,10 +638,10 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
      * person's. Nobody types an Org ID first — the person picks the organization here, the way they
      * pick one after logging in with a code.
      *
-     * <p>Listed: joined, signing in with a password at all, in an organization that is open. A frozen
-     * account is listed too, as one that cannot be picked: its holder learns where it went, as the list
-     * after a code sign-in shows it. The ones that can be picked come first. When none is listed, the
-     * reason is said, to the holder of the code only.
+     * <p>Listed: joined, and signing in with a password at all. A frozen account, and one whose
+     * organization is not open, are listed too, as ones that cannot be picked: their holder learns where
+     * they went, as the list after a code sign-in shows it. The ones that can be picked come first. When
+     * none is listed, the reason is said, to the holder of the code only.
      *
      * <p>A right code stays good for the reset for a while after this check, longer than it had left
      * from its sending ({@link VerificationCodeGuard#check}): the person has the new password to think
@@ -645,16 +656,20 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
         if (registered.isEmpty()) {
             throw incorrectCode();
         }
-        List<UserAccount> resettable = registered.stream()
+        List<ResettableAccount> listed = registered.stream()
                 .filter(account -> account.getStatus() == AccountStatus.FROZEN
                         || account.getStatus() != null && RESETTABLE_STATUSES.contains(account.getStatus()))
                 .filter(account -> !administrators.codeOnly(account))
                 .filter(LoginServiceImpl::hasUserName)
-                .filter(account -> this.unavailableReason(account.getTenantId()) == null)
-                .sorted(Comparator.comparing((UserAccount account) -> account.getStatus() == AccountStatus.FROZEN)
-                        .thenComparing(UserAccount::getLastEnteredTime, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(LAST_ENTERED_FIRST)
+                .map(account -> new ResettableAccount(
+                        tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
+                        tenantInfoService == null ? null : tenantInfoService.getTenantName(account.getTenantId()),
+                        account.getUsername(), account.getStatus(), this.unavailableReason(account.getTenantId())))
+                // Stable: within each group, the one entered last stays first.
+                .sorted(Comparator.comparing(ResettableAccount::selectable).reversed())
                 .toList();
-        if (resettable.isEmpty()) {
+        if (listed.isEmpty()) {
             if (registered.stream().anyMatch(administrators::codeOnly)) {
                 throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_LOGIN_NOT_ALLOWED, CODE_ONLY_MESSAGE);
             }
@@ -665,12 +680,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
             throw AccountErrorCodes.refusal(AccountErrorCodes.PASSWORD_RESET_UNAVAILABLE,
                     "Your password can't be reset here. Please contact your organization administrator.");
         }
-        return resettable.stream()
-                .map(account -> new ResettableAccount(
-                        tenantInfoService == null ? null : tenantInfoService.getTenantCode(account.getTenantId()),
-                        tenantInfoService == null ? null : tenantInfoService.getTenantName(account.getTenantId()),
-                        account.getUsername(), account.getStatus()))
-                .toList();
+        return listed;
     }
 
     @Override
@@ -902,6 +912,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 .filter(account -> account.getConsultantId() != null
                         ? account.getStatus() == AccountStatus.ACTIVE && this.consultantMayEnter(account)
                         : account.getStatus() != null && LISTED_STATUSES.contains(account.getStatus()))
+                .sorted(LAST_ENTERED_FIRST)
                 .toList();
         if (listed.isEmpty()) {
             return List.of();
@@ -923,6 +934,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
                 .max(Comparator.comparing(enteredAt::get)).orElse(null);
         return options.stream()
                 .map(option -> Objects.equals(option.accountId(), lastUsed) ? asLastUsed(option) : option)
+                // Stable: within each group, the one entered last stays first.
                 .sorted(Comparator.comparing(AccountOption::selectable).reversed())
                 .toList();
     }
@@ -958,16 +970,12 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     /**
-     * The account to enter without asking: the only one there is, or — among several — the one
-     * entered most recently.
+     * The account to enter without asking: the only one that can be entered. Among several the person
+     * chooses, whichever they entered last; ones that cannot be entered are no choice.
      */
     static Long autoEnterAccount(List<AccountOption> options) {
         List<AccountOption> enterable = options.stream().filter(AccountOption::selectable).toList();
-        if (options.size() == 1 && enterable.size() == 1) {
-            return enterable.getFirst().accountId();
-        }
-        return enterable.stream().filter(AccountOption::lastUsed)
-                .map(AccountOption::accountId).findFirst().orElse(null);
+        return enterable.size() == 1 ? enterable.getFirst().accountId() : null;
     }
 
     private static AuthenticationResult.NoEnterableReason noEnterableReason(List<UserAccount> registered,
