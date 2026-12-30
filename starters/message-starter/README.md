@@ -1232,9 +1232,20 @@ of variables for the code, so the write validator refuses a row naming a differe
 variable set from another country's row of the same code. A country without a row for a
 code cannot be sent it: the record fails at its first attempt with
 `TEMPLATE_NOT_RESOLVABLE` ("No SMS template 'user.invitation' for country MY."), and
-adding the row and retrying the record recovers it. `requireSmsRoute` and `canSendSms`
-look at the routes only, so for a code sent with no mail to fall back on — a sign-in code
-— give a country its rows before its route. To add a country, duplicate an existing row,
+adding the row and retrying the record recovers it. `requireSmsRoute` and
+`canSendSms(phoneNumber)` look at the routes only; a sender that needs to know before it
+promises anything asks about the template too:
+
+- `canSendSms(phoneNumber, templateCode)` — routed, and the number's country has an active
+  row of that code.
+- `smsCarries(phoneNumber, templateCode, variable)` — that, and the row's text has the
+  `{{variable}}` placeholder. For a message that is only worth sending with something in it:
+  an invitation texted to Malaysia arrives without its link, because the row is written
+  without one, and whether it does is read off the row instead of being stated a second
+  time somewhere that could disagree with what is sent.
+
+For a code sent with no mail to fall back on — a sign-in code — give a country its rows
+before its route. To add a country, duplicate an existing row,
 change the country and the text, and save.
 
 There is one tier, and the send's `MessageScope` changes nothing for SMS beyond being
@@ -1311,7 +1322,7 @@ shared calling codes, whose new ranges cannot be placed in a country until it kn
 A country without an SMS route is not refused at acceptance: that is configuration, and the record
 fails at its first attempt (`CONFIG_NOT_RESOLVABLE`), where adding the route and retrying recovers
 it. A screen about to text a code to a number the person just typed asks
-`MessageService.canSendSms(phoneNumber)` first, so it can say so before sending.
+`MessageService.canSendSms(phoneNumber, templateCode)` first, so it can say so before sending.
 
 ### Send Modes
 
@@ -1395,15 +1406,19 @@ country of a number.
 
 **Which countries can be texted**: `GET /SmsProviderRegion/listSupportedRegions`
 returns one row per country with an enabled route to an enabled provider —
-`code` (ISO alpha-2, the same value `/CountryRegion/listDialCodes` calls `code`)
-and `dialCode`, nothing about providers. It is for dial-code pickers, so a
-screen can say "we cannot text a code there" before the person asks for one.
+`code` (ISO alpha-2, the same value `/CountryRegion/listDialCodes` calls `code`),
+`dialCode`, and `templates`: the country's active templates, each code with the
+variables its text carries (`{"user.invitation": ["companyName", "link", "expiryDays"]}`)
+— never a text or a value, and nothing about providers. It is for dial-code pickers, so a
+screen can say "we cannot text a code there" before the person asks for one — a country
+with a route and no verification-code row is one of those — and for a screen about to
+offer a text that has to carry a link, which a country's row may be written without.
 It runs without a session (the login screen needs it); an application whose
 gateway only lets listed paths through must add it to its anonymous paths,
 next to `/CountryRegion/listDialCodes`. The list is cached under one Redis
-key (5 minutes) and dropped when a route or provider is saved. It is a hint:
-code that sends still asks `MessageService.canSendSms` or `requireSmsRoute`,
-which read the routes themselves.
+key (5 minutes) and dropped when a route, provider or template is saved. It is a
+hint: code that sends still asks `MessageService.canSendSms`, `smsCarries` or
+`requireSmsRoute`, which read the routes and the template themselves.
 
 #### Configuration model
 

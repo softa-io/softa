@@ -2,6 +2,7 @@ package io.softa.starter.message.sms.service.impl;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import tools.jackson.core.type.TypeReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,10 +14,14 @@ import io.softa.framework.orm.service.CacheService;
 import io.softa.starter.message.sms.dto.SmsSupportedRegionDTO;
 import io.softa.starter.message.sms.entity.SmsProviderConfig;
 import io.softa.starter.message.sms.entity.SmsProviderRegion;
+import io.softa.starter.message.sms.entity.SmsTemplate;
 import io.softa.starter.message.sms.service.SmsProviderConfigService;
+import io.softa.starter.message.sms.service.SmsTemplateService;
 import io.softa.starter.message.sms.support.SmsSupportedRegionCache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -36,6 +41,7 @@ class SmsSupportedRegionsTest {
 
     private final CacheService cacheService = mock(CacheService.class);
     private final SmsProviderConfigService configService = mock(SmsProviderConfigService.class);
+    private final SmsTemplateService templateService = mock(SmsTemplateService.class);
     private final SmsSupportedRegionCache cache = new SmsSupportedRegionCache();
     private SmsProviderRegionServiceImpl service;
 
@@ -45,6 +51,15 @@ class SmsSupportedRegionsTest {
         service = spy(new SmsProviderRegionServiceImpl());
         ReflectionTestUtils.setField(service, "configService", configService);
         ReflectionTestUtils.setField(service, "supportedRegionCache", cache);
+        ReflectionTestUtils.setField(service, "templateService", templateService);
+    }
+
+    private static SmsTemplate template(String code, String country, String content) {
+        SmsTemplate template = new SmsTemplate();
+        template.setCode(code);
+        template.setRegionCode(country);
+        template.setContent(content);
+        return template;
     }
 
     private static SmsProviderRegion route(long provider, String country, String dialCode) {
@@ -77,6 +92,38 @@ class SmsSupportedRegionsTest {
                 service.listSupportedRegions());
     }
 
+    /**
+     * A route alone sends nothing: each country lists its own active templates and what their text carries,
+     * so a screen can tell a country a code can be texted to from one that has only a route, and a
+     * country whose invitation has its link from one whose carriers block links.
+     */
+    @Test
+    void aCountryListsItsOwnTemplates_andTheVariablesTheirTextCarries() {
+        stored(List.of(provider(1L)),
+                List.of(route(1L, "SG", "65"), route(1L, "MY", "60"), route(1L, "CN", "86")));
+        when(templateService.searchList()).thenReturn(List.of(
+                template("user.invitation", "SG", "{{companyName}} invited you: {{ link }} ({{expiryDays}} days)"),
+                template("user.verification-code", "SG", "Your code is {{code}}"),
+                template("user.invitation", "MY", "{{companyName}} invited you. Check your email."),
+                template("user.invitation", "NZ", "{{link}}")));
+
+        List<SmsSupportedRegionDTO> regions = service.listSupportedRegions();
+
+        assertEquals(List.of("CN", "MY", "SG"), regions.stream().map(SmsSupportedRegionDTO::code).toList());
+        SmsSupportedRegionDTO china = regions.get(0);
+        SmsSupportedRegionDTO malaysia = regions.get(1);
+        SmsSupportedRegionDTO singapore = regions.get(2);
+        // Routed, with no template: nothing can be texted there.
+        assertEquals(Map.of(), china.templates());
+        assertFalse(china.has("user.verification-code"));
+        assertEquals(Map.of("user.invitation", List.of("companyName")), malaysia.templates());
+        assertTrue(malaysia.has("user.invitation"));
+        assertFalse(malaysia.carries("user.invitation", "link"));
+        assertEquals(List.of("companyName", "link", "expiryDays"), singapore.templates().get("user.invitation"));
+        assertTrue(singapore.carries("user.invitation", "link"));
+        assertTrue(singapore.has("user.verification-code"));
+    }
+
     @Test
     void aCountryWithTwoProvidersIsListedOnce() {
         stored(List.of(provider(1L), provider(2L)), List.of(route(1L, "SG", "65"), route(2L, "SG", "65")));
@@ -103,7 +150,7 @@ class SmsSupportedRegionsTest {
         assertEquals(List.of(), service.listSupportedRegions());
 
         ArgumentCaptor<Object> saved = ArgumentCaptor.forClass(Object.class);
-        verify(cacheService).save(eq("sms:supported-regions"), saved.capture(), anyInt());
+        verify(cacheService).save(eq("sms:supported-regions:templates"), saved.capture(), anyInt());
         assertEquals(new ArrayList<>(), new ArrayList<>((List<?>) saved.getValue()));
     }
 

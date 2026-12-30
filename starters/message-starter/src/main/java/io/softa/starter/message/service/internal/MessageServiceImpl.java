@@ -90,6 +90,17 @@ public class MessageServiceImpl implements MessageService {
     }
 
     @Override
+    public boolean canSendSms(String phoneNumber, String templateCode) {
+        return smsHandler.placeholdersOf(phoneNumber, templateCode) != null;
+    }
+
+    @Override
+    public boolean smsCarries(String phoneNumber, String templateCode, String variable) {
+        List<String> placeholders = smsHandler.placeholdersOf(phoneNumber, templateCode);
+        return placeholders != null && placeholders.contains(variable);
+    }
+
+    @Override
     public Long sendInbox(SendInboxDTO message) {
         return inboxHandler.send(requireMessage("inbox", message));
     }

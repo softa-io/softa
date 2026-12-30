@@ -579,7 +579,7 @@ public class MyCredentialServiceImpl implements MyCredentialService {
                         SendMailDTO.ofTemplate(List.of(previous), TEMPLATE_LOGIN_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));
             }
             String mobile = tellOther ? StringUtils.trimToNull(account.getMobile()) : null;
-            if (mobile != null && messageService.canSendSms(mobile)) {
+            if (mobile != null && messageService.canSendSms(mobile, TEMPLATE_LOGIN_EMAIL_CHANGED)) {
                 channels.add("sms");
                 notices.add(() -> ContextUtils.inTenantContext(tenantId, () -> messageService.sendSms(
                         SendSmsDTO.ofTemplate(mobile, TEMPLATE_LOGIN_EMAIL_CHANGED, vars, MessageScope.PLATFORM))));

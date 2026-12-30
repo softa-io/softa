@@ -17,6 +17,7 @@ import io.softa.starter.message.sms.entity.SmsProviderConfig;
 import io.softa.starter.message.sms.entity.SmsSendRecord;
 import io.softa.starter.message.sms.enums.SmsSendStatus;
 import io.softa.starter.message.sms.service.SmsSendRecordService;
+import io.softa.starter.message.sms.entity.SmsTemplate;
 import io.softa.starter.message.sms.service.SmsTemplateService;
 import io.softa.starter.message.sms.support.SmsProviderDispatcher;
 
@@ -153,6 +154,42 @@ class SmsMessageHandlerTest {
         handler.send(dto);
 
         assertEquals("MY", capturedRecord().getRegionCode());
+    }
+
+    /**
+     * A route alone sends nothing: a template goes to a country from that country's own row, so what a
+     * text would carry is read off it — and a routed country without the row is texted nothing.
+     */
+    @Test
+    void whatATemplateCarries_isReadOffTheCountrysOwnTemplate() {
+        when(providerDispatcher.resolveProviders(any())).thenReturn(List.of(new SmsProviderConfig()));
+        when(providerDispatcher.resolveRegion("+6591234567")).thenReturn("SG");
+        when(providerDispatcher.resolveRegion("+60123456789")).thenReturn("MY");
+        when(providerDispatcher.resolveRegion("+8613800138000")).thenReturn("CN");
+        SmsTemplate withLink = new SmsTemplate();
+        withLink.setContent("{{companyName}} invited you: {{link}}");
+        SmsTemplate withoutLink = new SmsTemplate();
+        withoutLink.setContent("{{companyName}} invited you. Check your email.");
+        when(templateService.resolve("user.invitation", "SG")).thenReturn(withLink);
+        when(templateService.resolve("user.invitation", "MY")).thenReturn(withoutLink);
+        when(templateService.resolve("user.invitation", "CN"))
+                .thenThrow(new BusinessException("No SMS template 'user.invitation' for country CN."));
+
+        assertEquals(List.of("companyName", "link"), handler.placeholdersOf("+65 9123 4567", "user.invitation"));
+        assertEquals(List.of("companyName"), handler.placeholdersOf("+60123456789", "user.invitation"));
+        // Routed, with no template of its own: nothing can be texted from it.
+        assertNull(handler.placeholdersOf("+8613800138000", "user.invitation"));
+        assertNull(handler.placeholdersOf("+6591234567", " "));
+    }
+
+    @Test
+    void aTemplateCannotBeTextedWhereNothingIsRouted() {
+        when(providerDispatcher.resolveProviders("+60123456789"))
+                .thenThrow(new BusinessException("No SMS provider serves region MY"));
+
+        assertNull(handler.placeholdersOf("+60123456789", "user.invitation"));
+        assertNull(handler.placeholdersOf("91234567", "user.invitation"));
+        verify(templateService, never()).resolve(any(), any());
     }
 
     @Test

@@ -31,6 +31,7 @@ import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
@@ -186,12 +187,12 @@ class ResetLinkTest {
         // So does a mobile in a country texts go to.
         account.setEmail(null);
         account.setMobile("+6591234567");
-        when(messageService.canSendSms("+6591234567")).thenReturn(true);
+        when(messageService.canSendSms(eq("+6591234567"), anyString())).thenReturn(true);
         assertThatThrownBy(() -> service.acceptToken(LINK, "N3w-Passw0rd!")).isInstanceOf(BusinessException.class);
         assertThat(service.inspectToken(LINK).isValid()).isFalse();
 
         // A mobile no text reaches is no way to reset: the link still holds.
-        when(messageService.canSendSms("+6591234567")).thenReturn(false);
+        when(messageService.canSendSms(eq("+6591234567"), anyString())).thenReturn(false);
         assertThat(service.inspectToken(LINK).isValid()).isTrue();
         service.acceptToken(LINK, "N3w-Passw0rd!");
 

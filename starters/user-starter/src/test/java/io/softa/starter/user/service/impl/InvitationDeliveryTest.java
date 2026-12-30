@@ -32,6 +32,7 @@ import static io.softa.starter.user.TestSystemConfigs.siteAt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
@@ -79,6 +80,8 @@ class InvitationDeliveryTest {
         when(accountService.noticeNameOf(account)).thenReturn("Ada Lovelace");
         when(tenants.getTenantName(TENANT)).thenReturn("Acme Pte Ltd");
         when(tenants.getTenantCode(TENANT)).thenReturn("ACME");
+        // Singapore's invitation carries its link, as its template is written.
+        when(messageService.smsCarries(eq("+6591234567"), eq("user.invitation"), eq("link"))).thenReturn(true);
     }
 
     private void invite() {
@@ -158,6 +161,99 @@ class InvitationDeliveryTest {
                 .when(messageService).requireSmsRoute(anyString());
 
         assertThatThrownBy(this::invite).hasMessage("Failed to send. Please try again.");
+    }
+
+    // ── a text that would not get them in ──
+
+    /** Malaysia's invitation is written without the link: carriers there block a text that has one. */
+    private void aMalaysianMobileAlone() {
+        account.setEmail(null);
+        account.setMobile("+60123456789");
+        when(messageService.canSendSms("+60123456789", "user.invitation")).thenReturn(true);
+    }
+
+    @Test
+    void aMobileAlone_whoseInvitationCarriesNoLink_isRefused_andNothingIsSent() {
+        aMalaysianMobileAlone();
+
+        assertThatThrownBy(this::invite).isInstanceOf(BusinessException.class).hasMessage(
+                "Texts to +60 numbers can't include links, and there's no email to send the invitation to. "
+                        + "Copy the invitation link instead.");
+        verify(messageService, never()).sendSms(any());
+        verify(service, never()).createOne(any(UserInvitation.class));
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
+        assertThat(service.invitationReaches(account)).isFalse();
+    }
+
+    /** A routed country with no invitation template is sent nothing: the record would only fail. */
+    @Test
+    void aMobileAlone_inACountryTheInvitationCannotBeTextedTo_isRefused() {
+        account.setEmail(null);
+        account.setMobile("+8613800138000");
+
+        assertThatThrownBy(this::invite).hasMessage(
+                "Texts can't be sent to +86 numbers, and there's no email to send the invitation to. "
+                        + "Copy the invitation link instead.");
+        verify(messageService, never()).sendSms(any());
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
+    }
+
+    @Test
+    void besideAnEmail_theTextWithoutALinkStillGoesOut_andTheMailCarriesTheInvitation() {
+        aMalaysianMobileAlone();
+        account.setEmail("ada@acme.com");
+
+        invite();
+
+        verify(messageService).sendMail(any());
+        verify(messageService).sendSms(any());
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+        assertThat(service.invitationReaches(account)).isTrue();
+    }
+
+    /** Texts go to the country, and none of them is the invitation: its record could only fail. */
+    @Test
+    void besideAnEmail_noTextGoesToACountryWithNoInvitationTemplate_andTheMailStillDoes() {
+        account.setMobile("+8613800138000");
+        when(messageService.canSendSms("+8613800138000")).thenReturn(true);
+
+        invite();
+
+        verify(messageService).sendMail(any());
+        verify(messageService, never()).sendSms(any());
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.INVITED);
+    }
+
+    /** The mail could not go, and the text has no link: nothing carried the invitation. */
+    @Test
+    void aTextWithoutALink_doesNotCountAsCarryingTheInvitation() {
+        aMalaysianMobileAlone();
+        account.setEmail("ada@acme.com");
+        doThrow(new BusinessException("No send server is configured")).when(messageService).requireMailRoute(any());
+
+        assertThatThrownBy(this::invite).hasMessage("Failed to send. Please try again.");
+    }
+
+    @Test
+    void provisioning_sendsNoTextThatCarriesNoLink_toAnAccountWithNoEmail() {
+        aMalaysianMobileAlone();
+        Context ctx = new Context();
+        ctx.setTenantId(TENANT);
+
+        assertThatCode(() -> ContextHolder.runWith(ctx, () -> service.inviteWithoutDeliveryCheck(USER_ID, null)))
+                .doesNotThrowAnyException();
+        verify(messageService, never()).sendSms(any());
+        verify(service).createOne(any(UserInvitation.class));
+    }
+
+    @Test
+    void anInvitationReaches_anEmail_orAMobileItsLinkCanBeTextedTo() {
+        assertThat(service.invitationReaches(account)).isTrue();
+        account.setEmail(null);
+        assertThat(service.invitationReaches(account)).isTrue();
+        account.setMobile(null);
+        assertThat(service.invitationReaches(account)).isFalse();
+        assertThat(service.invitationReaches(null)).isFalse();
     }
 
     @Test
@@ -270,7 +366,7 @@ class InvitationDeliveryTest {
     @Test
     void aMobileACodeCanReach_isEnough_withoutAnEmail() {
         noContactACodeReaches();
-        when(messageService.canSendSms("+60123456789")).thenReturn(true);
+        when(messageService.canSendSms(eq("+60123456789"), anyString())).thenReturn(true);
 
         assertThat(service.invitationLink(USER_ID, 7L).setsPassword()).isFalse();
     }
@@ -362,7 +458,7 @@ class InvitationDeliveryTest {
 
         // No email, but a mobile in a country texts go to.
         account.setEmail(null);
-        when(messageService.canSendSms("+6591234567")).thenReturn(true);
+        when(messageService.canSendSms(eq("+6591234567"), anyString())).thenReturn(true);
         assertThatThrownBy(() -> service.resetPasswordLink(USER_ID, 7L)).hasMessage(
                 "They can reset it themselves: Forgot password on the login page sends a code to their login mobile.");
 

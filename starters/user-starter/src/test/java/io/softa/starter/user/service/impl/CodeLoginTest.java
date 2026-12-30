@@ -231,7 +231,7 @@ class CodeLoginTest {
 
     @Test
     void aFailedSend_isNotToldToTheCaller() {
-        when(world.messageService.canSendSms(any())).thenReturn(true);
+        when(world.messageService.canSendSms(any(), any())).thenReturn(true);
         when(world.messageService.sendSms(any(SendSmsDTO.class))).thenThrow(new IllegalStateException("provider down"));
 
         assertThatCode(() -> world.service.sendMobileCode(MOBILE)).doesNotThrowAnyException();

@@ -18,6 +18,7 @@ import io.softa.starter.user.enums.LoginMethod;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -43,7 +44,7 @@ class SwitchTenantTest {
         world.tenant(GLOBEX, "GLOBEX");
         atAcme = world.account(100L, ACME, "E0042", MOBILE, "ada@acme.com");
         world.account(200L, GLOBEX, "G7", MOBILE, "ada@globex.com");
-        when(world.messageService.canSendSms(any())).thenReturn(true);
+        when(world.messageService.canSendSms(any(), any())).thenReturn(true);
     }
 
     @AfterEach

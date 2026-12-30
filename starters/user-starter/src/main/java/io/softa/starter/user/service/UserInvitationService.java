@@ -4,6 +4,7 @@ import io.softa.framework.orm.service.EntityService;
 import io.softa.starter.user.dto.AccountLinkResult;
 import io.softa.starter.user.dto.InvitationInfo;
 import io.softa.starter.user.dto.JoinEntry;
+import io.softa.starter.user.entity.UserAccount;
 import io.softa.starter.user.entity.UserInvitation;
 
 /**
@@ -87,6 +88,15 @@ public interface UserInvitationService extends EntityService<UserInvitation, Lon
      * channel can carry it yet, and the link is sent again with an ordinary invite once one can.
      */
     void inviteWithoutDeliveryCheck(Long userId, Long invitedBy);
+
+    /**
+     * Whether an invitation sent to the account gets them in: it has an email, or a mobile the
+     * invitation can be texted to with its link in it. Not every text does: a country with no SMS route
+     * or no invitation template is sent nothing, and one whose carriers block links has an invitation
+     * written without the link. Such an account is handed its link ({@link #invitationLink}) instead.
+     * Read from what is configured now; nothing is sent.
+     */
+    boolean invitationReaches(UserAccount account);
 
     /**
      * A fresh link to a pending or invited account's invitation, for the administrator to pass on
