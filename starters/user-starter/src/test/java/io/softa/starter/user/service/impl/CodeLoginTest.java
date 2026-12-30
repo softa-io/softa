@@ -151,9 +151,10 @@ class CodeLoginTest {
         AuthenticationResult result = world.service.authenticateByCode(MOBILE, "123456");
         UserAccount stranger = world.account(900L, 9L, "X1", "+6580000000", "x@other.com");
 
-        assertThat(catchThrowableOfType(BusinessException.class,
-                () -> world.service.selectTenant(result.authToken(), stranger.getId())))
-                .hasMessage("That organization is not available for your account.");
+        BusinessException refused = catchThrowableOfType(BusinessException.class,
+                () -> world.service.selectTenant(result.authToken(), stranger.getId()));
+        assertThat(refused).hasMessage("That organization is not available for your account.");
+        assertThat(refused.getErrorCode()).isEqualTo(SessionErrorCodes.ORG_UNAVAILABLE);
 
         // The refusal did not cost the token, and a mobile changed meanwhile drops out by itself.
         atGlobex.setMobile("+6587654321");
