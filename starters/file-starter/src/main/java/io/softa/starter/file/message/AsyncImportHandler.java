@@ -12,6 +12,7 @@ import io.softa.framework.orm.service.FileService;
 import io.softa.starter.file.dto.ImportTemplateDTO;
 import io.softa.starter.file.entity.ImportHistory;
 import io.softa.starter.file.enums.ImportStatus;
+import io.softa.starter.file.excel.imports.ImportErrorMessage;
 import io.softa.starter.file.service.ImportHistoryService;
 import io.softa.starter.file.service.ImportService;
 
@@ -60,7 +61,7 @@ public class AsyncImportHandler {
             return;
         }
         importHistory.setStatus(ImportStatus.FAILURE);
-        importHistory.setErrorMessage(cause.getMessage());
+        importHistory.setErrorMessage(ImportErrorMessage.of(cause));
         try {
             importHistoryService.updateOne(importHistory);
         } catch (RuntimeException updateException) {

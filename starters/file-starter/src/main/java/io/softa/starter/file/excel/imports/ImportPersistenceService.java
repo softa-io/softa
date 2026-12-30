@@ -360,7 +360,8 @@ public class ImportPersistenceService {
      * which need not be the sheet's column header. It is reworded to the message the importer's own
      * check gives, naming the column, so the reason reads the same whichever layer caught it. Only a
      * refusal we can be sure is that one is reworded: the field is required on the model and the row
-     * carried no value for it. Anything else keeps the ORM's message.
+     * carried no value for it. Anything else keeps the ORM's message, unless it is the database's own (see
+     * {@link ImportErrorMessage}).
      */
     static String failureReason(ImportTemplateDTO importTemplateDTO, Map<String, Object> row, RuntimeException ex) {
         WriteValidationException writeError = findWriteValidationError(ex);
@@ -379,7 +380,7 @@ public class ImportPersistenceService {
                 }
             }
         }
-        return ex.getMessage();
+        return ImportErrorMessage.of(ex);
     }
 
     private static WriteValidationException findWriteValidationError(Throwable ex) {
