@@ -65,10 +65,10 @@ class IdentifierUniquenessTest {
 
     @Test
     void whatAClosedAccountLeftWith_isOutsideEveryUniqueIndex() {
-        // closedEmail / closedMobile: kept for display, and for a re-hire to fall back on. Were they
+        // previousEmail / previousMobile: kept for display, and for a re-hire to fall back on. Were they
         // indexed, the next hire given the mailbox or the number would be refused.
         assertThat(indexesOf(UserAccount.class)).filteredOn(Index::unique)
-                .noneMatch(index -> Arrays.asList(index.fields()).contains("closedEmail")
-                        || Arrays.asList(index.fields()).contains("closedMobile"));
+                .noneMatch(index -> Arrays.asList(index.fields()).contains("previousEmail")
+                        || Arrays.asList(index.fields()).contains("previousMobile"));
     }
 }

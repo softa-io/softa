@@ -88,8 +88,8 @@ class OffBoardAndReviveTest {
         return accounts.add(ACCOUNT, ACME, AccountStatus.DEACTIVATED, account -> {
             account.setUsername("E001");
             account.setPreferredName("Alice");
-            account.setClosedEmail(EMAIL);
-            account.setClosedMobile(MOBILE);
+            account.setPreviousEmail(EMAIL);
+            account.setPreviousMobile(MOBILE);
             account.setActivationTime(LocalDateTime.now());
         });
     }
@@ -108,8 +108,8 @@ class OffBoardAndReviveTest {
         assertThat(account.getEmail()).isNull();
         assertThat(account.getMobile()).isNull();
         // What the account list shows for a closed account, and what a re-hire falls back on.
-        assertThat(account.getClosedEmail()).isEqualTo(EMAIL);
-        assertThat(account.getClosedMobile()).isEqualTo(MOBILE);
+        assertThat(account.getPreviousEmail()).isEqualTo(EMAIL);
+        assertThat(account.getPreviousMobile()).isEqualTo(MOBILE);
         // The user name stays: it is the employee record's.
         assertThat(account.getUsername()).isEqualTo("E001");
         // Written with nulls kept — the default overload would drop the cleared columns.
@@ -188,8 +188,8 @@ class OffBoardAndReviveTest {
 
         // An HR workflow may fire twice; the second time changes nothing — above all it does not
         // overwrite what the account closed with by the nulls it holds now.
-        assertThat(account.getClosedEmail()).isEqualTo(EMAIL);
-        assertThat(account.getClosedMobile()).isEqualTo(MOBILE);
+        assertThat(account.getPreviousEmail()).isEqualTo(EMAIL);
+        assertThat(account.getPreviousMobile()).isEqualTo(MOBILE);
         verify(accountService, never()).updateOne(any(UserAccount.class), anyBoolean());
         verify(credentialService, never()).clearPassword(any());
     }
@@ -253,8 +253,8 @@ class OffBoardAndReviveTest {
         assertThat(account.getUsername()).isEqualTo("E001");
         assertThat(account.getActivationTime()).isEqualTo(joined);
         assertThat(account.getRoles()).containsExactly(9L);
-        assertThat(account.getClosedEmail()).isNull();
-        assertThat(account.getClosedMobile()).isNull();
+        assertThat(account.getPreviousEmail()).isNull();
+        assertThat(account.getPreviousMobile()).isNull();
         assertThat(account.getClosedStatus()).isNull();
         verify(credentialService, never()).clearPassword(any());
         verify(roleRelService, never()).deleteByFilters(any(Filters.class));
@@ -305,13 +305,13 @@ class OffBoardAndReviveTest {
         assertThat(account.getMobile()).isNull();
         assertThat(account.getEmail()).isEqualTo(EMAIL);
         // Not kept for another time: a later close without a mobile would otherwise restore this one.
-        assertThat(account.getClosedMobile()).isNull();
+        assertThat(account.getPreviousMobile()).isNull();
     }
 
     @Test
     void undone_aMobileNoCodeCanBeSentTo_isLeftBehind_ratherThanRefusingTheWrite() {
         UserAccount account = closedWith(AccountStatus.ACTIVE);
-        account.setClosedMobile("13800138000");
+        account.setPreviousMobile("13800138000");
 
         assertThat(accountService.reinstate(ACCOUNT)).isTrue();
 
@@ -427,8 +427,8 @@ class OffBoardAndReviveTest {
         assertThat(account.getStatus()).isEqualTo(AccountStatus.PENDING);
         assertThat(account.getEmail()).isEqualTo(EMAIL);
         assertThat(account.getMobile()).isEqualTo(MOBILE);
-        assertThat(account.getClosedEmail()).isNull();
-        assertThat(account.getClosedMobile()).isNull();
+        assertThat(account.getPreviousEmail()).isNull();
+        assertThat(account.getPreviousMobile()).isNull();
         // The previous stint's activation is gone: they accept a new invitation.
         assertThat(account.getActivationTime()).isNull();
         // And this stint starts now: the earlier one's invitations are told apart by it.

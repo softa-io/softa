@@ -105,7 +105,10 @@ class ImportTemplateSaysTheFixedRuleTest {
         when(templates.searchList(any(FlexQuery.class))).thenReturn(List.of(stored));
         ImportFieldAccess access = mock(ImportFieldAccess.class);
         when(access.withheld(anyString(), any(), anyList())).thenReturn(Set.of());
+        PermissionService permissions = mock(PermissionService.class);
+        when(permissions.hasModelImportGrant(anyString())).thenReturn(true);
         ImportTemplateController controller = new ImportTemplateController();
+        ReflectionTestUtils.setField(controller, "permissionService", permissions);
         ReflectionTestUtils.setField(controller, "service", templates);
         ReflectionTestUtils.setField(controller, "importFieldAccess", access);
         ReflectionTestUtils.setField(controller, "importRowProcessors", CREATES_ONLY);
