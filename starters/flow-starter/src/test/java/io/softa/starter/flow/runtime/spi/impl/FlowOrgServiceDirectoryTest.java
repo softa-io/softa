@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Orders;
 import io.softa.framework.orm.domain.Page;
@@ -49,22 +50,37 @@ class FlowOrgServiceDirectoryTest {
             permissionChecksSkipped.add(ContextHolder.existContext() && ContextHolder.getContext().isSkipPermissionCheck());
             return answers.getOrDefault(model, List.of());
         });
+        when(modelService.getIds(anyString(), any(Filters.class))).thenAnswer(invocation -> {
+            String model = invocation.getArgument(0);
+            models.add(model);
+            permissionChecksSkipped.add(ContextHolder.existContext() && ContextHolder.getContext().isSkipPermissionCheck());
+            assertEquals("[\"status\",\"IN\",[\"Active\"]]", invocation.getArgument(1).toString());
+            return answers.getOrDefault(model, List.of()).stream()
+                    .filter(account -> "Active".equals(account.get("status")))
+                    .map(account -> (Long) account.get("id"))
+                    .toList();
+        });
     }
 
     @Test
-    void aSearchFindsEmployeesWhoseAccountSignsInByCodeOrNameInOneRead() {
+    void aSearchFindsEmployeesWhoseAccountSignsInByCodeOrName() {
         answers.put("Employee", List.of(employee(1001L, "Alice Tan", "E001", "Finance", "Accountant")));
+        answers.put("UserAccount", List.of(Map.of("id", 1001L, "status", "Active"),
+                Map.of("id", 1002L, "status", "Pending")));
 
         List<DirectoryPerson> people = withModels(true, true, () -> org.searchPeople(" ali ", 20));
 
         assertEquals(List.of(new DirectoryPerson(1001L, "Alice Tan", "E001", "Finance", "Accountant", true)), people);
-        assertEquals(List.of("Employee"), models, "whether the account signs in is a condition of the read");
-        assertEquals(List.of(false), permissionChecksSkipped, "read with the caller's own permissions");
+        assertEquals(List.of("UserAccount", "Employee"), models);
+        assertEquals(List.of(true, false), permissionChecksSkipped,
+                "which accounts sign in past the caller's permissions, the directory with them");
         FlexQuery query = queries.getFirst();
         String filters = query.getFilters().toString();
         assertTrue(filters.contains("[\"userId\",\"IS SET\","), filters);
         assertTrue(filters.contains("[\"searchName\",\"CONTAINS\",\"ali\"]"), filters);
-        assertTrue(filters.contains("[\"userId.status\",\"IN\","), filters);
+        assertTrue(filters.contains("[\"userId\",\"IN\",[1001]]"), filters);
+        assertFalse(filters.contains("userId.status"),
+                "a condition on the account is answered within the caller's range on accounts: " + filters);
         assertEquals(ConvertType.REFERENCE, query.getConvertType());
         assertEquals(20, query.getLimitSize());
         // By name, then id: asked again for more, two people of one name keep their places.
@@ -73,9 +89,19 @@ class FlowOrgServiceDirectoryTest {
     }
 
     @Test
+    void aSearchWhereNoAccountSignsInFindsNobody() {
+        answers.put("Employee", List.of(employee(1001L, "Alice Tan", "E001", null, null)));
+        answers.put("UserAccount", List.of(Map.of("id", 1001L, "status", "Frozen")));
+
+        assertEquals(List.of(), withModels(true, true, () -> org.searchPeople(null, 20)));
+        assertEquals(List.of("UserAccount"), models);
+    }
+
+    @Test
     void theDirectoryModelIsWhatThePickersReadAndApproverRulesDoNot() {
         org = new FlowOrgService(modelService, "EmployeeDirectory");
         answers.put("EmployeeDirectory", List.of(employee(1001L, "Alice Tan", "E001", "Finance", null)));
+        answers.put("UserAccount", List.of(Map.of("id", 1001L, "status", "Active")));
 
         withModels(true, true, () -> {
             org.searchPeople("ali", 20);
@@ -84,11 +110,13 @@ class FlowOrgServiceDirectoryTest {
         });
 
         // The search and the names of picked people read the directory; finding approvers by rule reads employees.
-        assertEquals("EmployeeDirectory", models.get(0));
+        assertEquals("UserAccount", models.get(0), "which accounts sign in");
         assertEquals("EmployeeDirectory", models.get(1));
+        assertEquals("EmployeeDirectory", models.get(2));
         assertTrue(models.contains("Employee"), models.toString());
-        assertEquals(false, permissionChecksSkipped.get(0), "the search, as the caller");
-        assertEquals(true, permissionChecksSkipped.get(1), "the names, past their permissions");
+        assertEquals(true, permissionChecksSkipped.get(0), "the accounts, past their permissions");
+        assertEquals(false, permissionChecksSkipped.get(1), "the search, as the caller");
+        assertEquals(true, permissionChecksSkipped.get(2), "the names, past their permissions");
     }
 
     @Test

@@ -306,13 +306,24 @@ public class FlowOrgService implements OrganizationService {
     /**
      * People with a login account that signs in, matched through the directory model's search fields
      * ({@code searchName}), by name — read with the caller's own row scope: the scope each role holds on the directory
-     * model decides whom its holders may pick. Whether the account signs in is a condition of the read, so a page holds
-     * that many people who can act, not fewer; department and position come back named as references — labels, read
-     * past the row scope of their own models — so a search is one read and its references.
+     * model decides whom its holders may pick. Department and position come back named as references — labels, read
+     * past the row scope of their own models.
+     *
+     * <p>Which accounts sign in is asked first, past the caller's permissions, not as a condition on the account: the
+     * caller's own range on accounts would answer that one, and someone who manages no account would find nobody.
      */
     @Override
     public List<DirectoryPerson> searchPeople(String keyword, int limit) {
-        return toPeople(modelService.searchList(directoryModel, peopleQuery(keyword, true, limit)), false);
+        FlexQuery query = peopleQuery(keyword, false, limit);
+        if (ModelManager.existModel(ACCOUNT_MODEL)) {
+            List<Long> signingIn = read(() -> modelService.getIds(ACCOUNT_MODEL,
+                    Filters.of(ACCOUNT_STATUS_FIELD, Operator.IN, ACTIVE_ACCOUNT_STATUSES)));
+            if (signingIn.isEmpty()) {
+                return List.of();
+            }
+            query.setFilters(Filters.and(query.getFilters(), Filters.of(ACCOUNT_ID_FIELD, Operator.IN, signingIn)));
+        }
+        return toPeople(modelService.searchList(directoryModel, query), false);
     }
 
     /**
@@ -360,7 +371,8 @@ public class FlowOrgService implements OrganizationService {
 
     /**
      * The directory's read of people: those with a login account, matched on {@code keyword} through the search fields,
-     * by name; with {@code signingIn}, only those whose account signs in.
+     * by name, at most {@code limit}; with {@code signingIn}, only those whose account signs in — for a read
+     * past the caller's permissions only (see {@link #searchPeople}).
      */
     private FlexQuery peopleQuery(String keyword, boolean signingIn, int limit) {
         Filters filters = Filters.of(ACCOUNT_ID_FIELD, Operator.IS_SET, null);
