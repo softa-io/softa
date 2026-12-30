@@ -9,8 +9,7 @@ import lombok.Data;
 
 /**
  * Typed {@code GET /me/uiContext} response — exactly the permission-snapshot fields the frontend
- * reads, plus {@code entitledModules} appended by {@code MeController}. Normalizes the TWO sources
- * to one shape: a cache hit (the engine's serialized {@code PermissionInfo} JSON, read via
+ * reads, plus what {@code MeController} appends per request. Normalizes the TWO sources to one shape: a cache hit (the engine's serialized {@code PermissionInfo} JSON, read via
  * {@code CacheService}) and the cold-cache fallback ({@code UiContextBuilder}).
  *
  * <p>Deliberately a SUBSET of the engine's {@code PermissionInfo}:
@@ -66,4 +65,14 @@ public class UiContext {
      *  FE applies no version gating (treats every module as entitled). */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Set<String> entitledModules;
+
+    /** The entries the tenant hides, for a client whose entry asks no permission. Appended per request; omitted for
+     *  the platform administrator, from whom nothing is hidden. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Set<String> hiddenEntries;
+
+    /** The navigations left out of {@link #navigations} because the tenant hides them: the caller's roles still
+     *  grant them, so a role editor counts them as the caller's own. Omitted when {@link #hiddenEntries} is. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Set<String> hiddenNavigations;
 }

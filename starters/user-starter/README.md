@@ -70,6 +70,8 @@ A session is one account's, so `Context.userId` is an account id.
 | `UserLoginHistory` | Login audit, per account | `userId`, `event`, `loginMethod`, `ipAddress`, `userAgent`, `location`, `status` |
 | `UserSecurityLog` | Changes to how an account is signed in to and to its status, per account | `accountId`, `action`, `source`, `operatorId`, `reason`, `oldValue`, `newValue` (masked) |
 | `UserAuthFailure` | Failed-auth audit | `userId`, `failureReason`, `ipAddress`, `userAgent` |
+| `UiEntry` | An entry of the interface a tenant may hide; seeded by the application (see [Hidden entries](#hidden-entries)) | `id`, `name`, `description`, `moduleId`, `ignoresPlan`, `navigationIds`, `permissionIds`, `excludedPermissionIds`, `sortOrder` |
+| `UiEntrySettings` | Which entries a tenant hides, one row per tenant | `tenantId`, `hiddenEntryIds` |
 | `UserListViewPreference` | One account's arrangement of one list (see [List arrangements](#list-arrangements)) | `userId`, `viewStateKey`, `modelName`, `columns`, `exportFields`, `exportObjectFields`, `viewSettings` |
 
 Wherever another row references an account or a picker lists accounts, the account
@@ -418,10 +420,10 @@ account ids are consultants, for a tenant's audit trail). See *Consultants*.
 codes, visible navigations, granted permission ids, the granted sensitive-field-set ids per model
 (`modelSensitiveFieldSetsMap`), `modelHiddenFieldsMap` (per model, the sensitive fields none of the
 caller's roles grants — empty for a caller with full data access, models with nothing hidden omitted;
-only field names, never the set catalogue), the caller's `empId`, and `entitledModules` when
-entitlement is installed. `modelHiddenFieldsMap` and `empId` are computed per request, not read from
-the cached snapshot. A field hidden only on some records is not in `modelHiddenFieldsMap`; ask
-`POST /{model}/getRecordAccess` for those. The same fields are left out of what
+only field names, never the set catalogue), the caller's `empId`, `entitledModules` when
+entitlement is installed, and `hiddenEntries` / `hiddenNavigations` (see [Hidden entries](#hidden-entries)).
+All but the first four are computed per request, not read from the cached snapshot. A field hidden
+only on some records is not in `modelHiddenFieldsMap`; ask `POST /{model}/getRecordAccess` for those. The same fields are left out of what
 `GET /metadata/getMetaModel` serves this caller (metadata-starter README).
 
 The same controller lets the holder of the signed-in account change its password, its mobile and
@@ -652,6 +654,28 @@ after the nearest one it followed, so it returns to its place when they can see 
 the columns of one page save at once, and writing the whole row back would undo the other's save.
 
 Limits: 500 names per list (columns included), 128 characters per name, 4000 characters of `viewSettings`.
+
+## Hidden entries
+
+A tenant can take entries it does not use out of the interface, for everyone in it, its administrators included.
+It is presentation, not access control: roles keep their grants, the endpoints stay open to whoever holds them,
+and scheduled work goes on. To close something, use the role or the plan.
+
+- **The catalogue** is `UiEntry`, seeded by the application. An entry hides its `navigationIds` (pages and tabs; the
+  groups above them stay) and the permissions registered under those, plus `permissionIds`, less
+  `excludedPermissionIds`. With none of the three it is only a code, for a client whose entry asks no permission.
+  The catalogue is a startup snapshot, so its seed file must be `mode: startup`, listed after the navigations and
+  permissions. An application that seeds none has nothing to hide.
+- **The settings** are one `UiEntrySettings` row per tenant.
+- **`/me/uiContext`** leaves the hidden navigations and permissions out of its answer, on every request, and names
+  them: `hiddenEntries` (every entry the tenant hides) and `hiddenNavigations` (those this caller's roles grant, for
+  a role editor to still count as theirs). The cached permission snapshot, which endpoints are gated by, is left as
+  it is. Nothing is hidden from the platform administrator.
+
+| Endpoint | Body | Returns |
+| --- | --- | --- |
+| `GET /UiEntrySettings/current` | — | the entries the tenant may hide, in order: `id`, `name`, `description`, `moduleId`, `visible`. An entry of a module outside the plan is left out unless it `ignoresPlan` |
+| `POST /UiEntrySettings/save` | `hiddenEntryIds` | — ; hides exactly these. An entry not offered is refused; a hidden one the plan stopped offering stays hidden and applies again when the plan does |
 
 ## Upgrading to 4.0.0
 
