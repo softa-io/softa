@@ -260,7 +260,7 @@ public class LoginServiceImpl implements LoginService, ReentryTokenIssuer {
     }
 
     static BusinessException wrongPassword(long failures) {
-        return wrongPassword("Incorrect account or password.", failures);
+        return wrongPassword("The organization ID, employee ID or password is incorrect.", failures);
     }
 
     /**
