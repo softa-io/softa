@@ -276,7 +276,9 @@ public class XToOneGroupProcessor extends BaseProcessor {
 
     /**
      * The related ids the updated rows point at now, by main row id. Read past the row range: the main
-     * rows have passed their own update check, and only the link is compared.
+     * rows have passed their own update check, and only the link is compared. Read past the active and
+     * soft-delete defaults too: an update reaches an inactive row as well — edited, or put back in use —
+     * and one left out here would read as pointing at nothing.
      */
     private Map<Serializable, Object> storedLinks(List<Map<String, Object>> rows) {
         List<Serializable> ids = rows.stream()
@@ -290,6 +292,7 @@ public class XToOneGroupProcessor extends BaseProcessor {
         FlexQuery query = new FlexQuery(List.of(ModelConstant.ID, fieldName), Filters.of(ModelConstant.ID, Operator.IN, ids));
         // The stored key itself, not a reference built from it.
         query.setConvertType(ConvertType.TYPE_CAST);
+        query.setFilterControl(FilterControl.bypassAll());
         Map<Serializable, Object> links = new HashMap<>();
         ReflectTool.searchListIgnoringRowScope(modelName, query)
                 .forEach(stored -> links.put(IdUtils.formatId(modelName, (Serializable) stored.get(ModelConstant.ID)),
