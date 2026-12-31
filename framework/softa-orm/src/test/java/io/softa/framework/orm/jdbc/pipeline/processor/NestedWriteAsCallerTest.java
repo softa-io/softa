@@ -17,6 +17,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
 import io.softa.framework.orm.aspect.PermissionAspect;
+import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.enums.AccessType;
 import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
@@ -24,6 +25,7 @@ import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.utils.ReflectTool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -174,6 +176,24 @@ class NestedWriteAsCallerTest {
                 "processNestedOneToOneRows", employeeWith("profileId", child(55L)))))
                 .hasRootCauseInstanceOf(io.softa.framework.base.exception.PermissionException.class);
         assertThat(skippedAtWrite).isEmpty();
+    }
+
+    @Test
+    void aNestedOneToOneRowIsChangedThroughAnInactiveRecordToo() {
+        // The employee was deactivated and still points at profile 55. A lookup under the active and
+        // soft-delete defaults leaves such a record out; only one reading past them finds its link.
+        reflect.when(() -> ReflectTool.searchListIgnoringRowScope(Mockito.eq("Employee"),
+                        Mockito.argThat((FlexQuery query) -> query != null
+                                && query.getFilterControl().isSkipActiveControl()
+                                && query.getFilterControl().isSkipSoftDelete())))
+                .thenReturn(List.of(new HashMap<>(Map.of("id", 1L, "profileId", 55L))));
+        XToOneGroupProcessor processor = new XToOneGroupProcessor(
+                field("profileId", FieldType.ONE_TO_ONE, "EmployeeProfile", "id"), AccessType.UPDATE, null);
+
+        assertThatCode(() -> insideTheJdbcWrite(false, () -> ReflectionTestUtils.invokeMethod(processor,
+                "processNestedOneToOneRows", employeeWith("profileId", child(55L)))))
+                .doesNotThrowAnyException();
+        assertThat(skippedAtWrite).containsExactly(false, false);
     }
 
     @Test
