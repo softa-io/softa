@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import io.softa.framework.base.context.Context;
 import io.softa.framework.base.context.ContextHolder;
@@ -61,6 +62,7 @@ import io.softa.starter.flow.runtime.engine.PendingApprovalFactory;
 import io.softa.starter.flow.runtime.exception.FlowAuthorizationException;
 import io.softa.starter.flow.runtime.spi.ApproverInfo;
 import io.softa.starter.flow.runtime.spi.OrganizationService;
+import io.softa.starter.flow.runtime.spi.RecordApprovalViewer;
 import io.softa.starter.flow.runtime.state.ApprovalActionAuditEntry;
 import io.softa.starter.flow.runtime.state.ApprovalActionType;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
@@ -273,6 +275,16 @@ class FlowRecordApprovalsTest {
     }
 
     @Test
+    void aRecordWithoutAnApprovalIsShownWithoutTheSensitiveFieldsTheViewerMaySeeNowhere() {
+        when(permissions.getHiddenSensitiveFields()).thenReturn(Map.of(MODEL, Set.of("salary")));
+        when(modelService.getById(eq(MODEL), any(), anyList(), any(), eq(ConvertType.REFERENCE))).thenReturn(Optional.of(
+                new LinkedHashMap<>(Map.of("id", 7L, "salary", 9000, "note", "raise"))));
+
+        assertEquals(Map.of("id", 7L, "note", "raise"),
+                service.recordWithoutApproval(MODEL, "7").orElseThrow().record());
+    }
+
+    @Test
     void whatAStepHidesStaysHiddenFromOthersButNotFromTheInitiator() {
         CompiledFlowDefinition approval = publishService.publish("claims",
                 flow("Claims", Map.of("bankAccount", "Hidden")));
@@ -449,7 +461,8 @@ class FlowRecordApprovalsTest {
     @Test
     void theRecordsApprovalIsShownToParticipantsReadersAndWhoeverReadsOneOfItsInstances() {
         FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(service,
-                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService);
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
+                new StaticListableBeanFactory().getBeanProvider(RecordApprovalViewer.class));
         // The approval it was built from: Alice submitted it, Bob approved it.
         List<FlowInstanceService.RecordApproval> approvals = List.of(new FlowInstanceService.RecordApproval(
                 FlowExecutionState.builder().instanceId("i1").initiatorId("1001").pendingApprovals(List.of()).build(),
@@ -717,7 +730,8 @@ class FlowRecordApprovalsTest {
 
     /** The record page's read, over this service and the access guard as Spring wires them. */
     private FlowInstanceController recordPage() {
-        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(service, new ApprovalAuditReader(ledger), modelService);
+        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(service, new ApprovalAuditReader(ledger), modelService,
+                new StaticListableBeanFactory().getBeanProvider(RecordApprovalViewer.class));
         return new FlowInstanceController(null, null, service, null, guard, null, null, null, null, null, null, null);
     }
 

@@ -14,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import io.softa.framework.base.exception.BusinessException;
 import io.softa.framework.orm.domain.Filters;
@@ -55,6 +56,7 @@ import io.softa.starter.flow.runtime.spi.ApprovalSubmission;
 import io.softa.starter.flow.runtime.spi.ApproverInfo;
 import io.softa.starter.flow.runtime.spi.ModelApprovalHandler;
 import io.softa.starter.flow.runtime.spi.OrganizationService;
+import io.softa.starter.flow.runtime.spi.RecordApprovalViewer;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
 import io.softa.starter.flow.runtime.state.FlowExecutionStatus;
 import io.softa.starter.flow.runtime.state.PendingApproval;
@@ -153,7 +155,8 @@ class FlowApprovalPreviewTest {
                 // No status writer: a preview writes nothing.
                 ModelApprovalHandlerRegistry.of(List.of(handler)), null, new DefaultFlowTriggerRegistry(bundleRegistry),
                 instanceService, modelService, previewer,
-                new FlowInstanceAccessGuard(instanceService, auditReader, modelService),
+                new FlowInstanceAccessGuard(instanceService, auditReader, modelService,
+                        new StaticListableBeanFactory().getBeanProvider(RecordApprovalViewer.class)),
                 new FlowUserNames(organizationProvider, modelService));
     }
 

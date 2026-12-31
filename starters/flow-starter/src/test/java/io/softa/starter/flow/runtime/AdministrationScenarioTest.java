@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import io.softa.starter.flow.compiler.DefaultFlowCompiler;
 import io.softa.starter.flow.design.DesignFlowDefinition;
@@ -28,6 +29,7 @@ import io.softa.starter.flow.runtime.exception.FlowAuthorizationException;
 import io.softa.starter.flow.runtime.handler.ApprovalNodeExecutionHandler;
 import io.softa.starter.flow.runtime.handler.DefaultNodeHandlerRegistry;
 import io.softa.starter.flow.runtime.handler.PassThroughNodeExecutionHandler;
+import io.softa.starter.flow.runtime.spi.RecordApprovalViewer;
 import io.softa.starter.flow.runtime.state.ApprovalActionAuditEntry;
 import io.softa.starter.flow.runtime.state.ApprovalActionType;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
@@ -139,7 +141,8 @@ class AdministrationScenarioTest {
         // ...but the task the approval gave her stays, and she still sees it; the administrator was given none.
         assertEquals(Set.of(ALICE), taskHolders.get(started.getInstanceId()));
         FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(mock(FlowInstanceService.class),
-                new ApprovalAuditReader(new NoopApprovalActionLedger()), TestFlowRuntimeFactory.taskRows(taskHolders));
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), TestFlowRuntimeFactory.taskRows(taskHolders),
+                new StaticListableBeanFactory().getBeanProvider(RecordApprovalViewer.class));
         assertDoesNotThrow(() -> guard.requireInstanceViewer(state, ALICE));
         assertEquals("You do not have access to this request.", assertThrows(FlowAuthorizationException.class,
                 () -> guard.requireInstanceViewer(state, ADMIN)).getMessage());

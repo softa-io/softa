@@ -9,8 +9,11 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatcher;
 import org.mockito.MockedStatic;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import io.softa.framework.base.context.ContextHolder;
+import io.softa.framework.base.exception.PermissionException;
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.meta.ModelManager;
@@ -21,6 +24,7 @@ import io.softa.starter.flow.runtime.NoopApprovalActionLedger;
 import io.softa.starter.flow.runtime.engine.ApprovalAuditReader;
 import io.softa.starter.flow.entity.FlowInstance;
 import io.softa.starter.flow.runtime.exception.FlowAuthorizationException;
+import io.softa.starter.flow.runtime.spi.RecordApprovalViewer;
 import io.softa.starter.flow.runtime.state.ApprovalActionAuditEntry;
 import io.softa.starter.flow.runtime.state.ApprovalActionType;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
@@ -66,7 +70,15 @@ class FlowInstanceAccessGuardTest {
     @SuppressWarnings("unchecked")
     private final ModelService<Serializable> modelService = mock(ModelService.class);
     private final FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
-            new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService);
+            new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService, viewers());
+
+    private static ObjectProvider<RecordApprovalViewer> viewers(RecordApprovalViewer... viewers) {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        for (int i = 0; i < viewers.length; i++) {
+            beans.addBean("viewer" + i, viewers[i]);
+        }
+        return beans.getBeanProvider(RecordApprovalViewer.class);
+    }
 
     private FlowInstance instanceInitiatedBy(String initiatorId) {
         FlowInstance instance = new FlowInstance();
@@ -394,7 +406,7 @@ class FlowInstanceAccessGuardTest {
     void aRecordIsReadThroughTheNewestOfItsApprovalsTheCallerTookPartIn() {
         ApprovalActionLedger ledger = mock(ApprovalActionLedger.class);
         FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService, new ApprovalAuditReader(ledger),
-                modelService);
+                modelService, viewers());
         // The second submission waits on its approver; another approver returned the first.
         FlowExecutionState second = approvalOf("i2", PendingApproval.builder().approvers(List.of("approver2")).build());
         FlowExecutionState first = approvalOf("i1", null);
@@ -450,7 +462,7 @@ class FlowInstanceAccessGuardTest {
     void aRecordIsLentByTheNewestApprovalThatGaveTheCallerATaskAskedInOneQuery() {
         ApprovalActionLedger ledger = mock(ApprovalActionLedger.class);
         FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService, new ApprovalAuditReader(ledger),
-                modelService);
+                modelService, viewers());
         // The second submission was terminated while it waited on approver1 and approver2, neither of whom acted on
         // it; approver1 had approved the first.
         FlowExecutionState second = approvalOf("i2", null);
@@ -503,6 +515,81 @@ class FlowInstanceAccessGuardTest {
                 .rowId("7")
                 .pendingApprovals(step == null ? List.of() : List.of(step))
                 .build();
+    }
+
+    // ---- whom the application lets view a record's approval ----
+
+    @Test
+    void whomTheApplicationLetsInSeesTheApprovalAndTheRecordAndTakesNoPart() {
+        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
+                viewers((model, id) -> false, (model, id) -> "ExpenseClaim".equals(model) && "7".equals(id)));
+        FlowExecutionState second = approvalOf("i2", null);
+        FlowExecutionState first = approvalOf("i1", null);
+        when(instanceService.recordApprovalStates("ExpenseClaim", "7")).thenReturn(List.of(second, first));
+        FlowInstance row = instanceInitiatedBy("initiator");
+        row.setRecordApproval(true);
+        row.setModelName("ExpenseClaim");
+        row.setRowId("7");
+        when(instanceService.findByInstanceId("i2")).thenReturn(Optional.of(row));
+
+        assertDoesNotThrow(() -> guard.authorizeRecordApprovals("ExpenseClaim", "7",
+                List.of(new FlowInstanceService.RecordApproval(second, List.of())), "viewer"));
+        assertDoesNotThrow(() -> guard.requireInstanceViewer(second, "viewer"));
+        assertDoesNotThrow(() -> guard.requireInstanceViewer("i2", "viewer", false));
+        assertEquals(RecordAccess.GRANTED, guard.requireRecordAccess(second, "viewer"));
+        assertEquals(new RecordAdmission(RecordAccess.GRANTED, second),
+                guard.requireRecordAccess("ExpenseClaim", "7", "viewer"));
+
+        // Viewing only: commenting asks for a participant, and a preview is about submitting the record.
+        assertFalse(guard.isParticipant(second, "viewer"));
+        assertThrows(FlowAuthorizationException.class,
+                () -> guard.requirePreviewer("ExpenseClaim", "7", () -> second, "viewer"));
+        assertThrows(FlowAuthorizationException.class, () -> guard.requireInstanceAdministrator("i2", "viewer"));
+    }
+
+    @Test
+    void aRecordWithoutAnApprovalIsAskedAboutTooAndLentByNone() {
+        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
+                viewers((model, id) -> "8".equals(id)));
+        when(instanceService.recordApprovalStates(anyString(), anyString())).thenReturn(List.of());
+
+        assertDoesNotThrow(() -> guard.authorizeRecordApprovals("ExpenseClaim", "8", List.of(), "viewer"));
+        assertEquals(new RecordAdmission(RecordAccess.GRANTED, null),
+                guard.requireRecordAccess("ExpenseClaim", "8", "viewer"));
+        assertThrows(FlowAuthorizationException.class,
+                () -> guard.authorizeRecordApprovals("ExpenseClaim", "9", List.of(), "viewer"));
+        assertThrows(FlowAuthorizationException.class,
+                () -> guard.requireRecordAccess("ExpenseClaim", "9", "viewer"));
+    }
+
+    @Test
+    void theApplicationIsAskedOnlyAboutRecordsAndOnlyOfAKnownCaller() {
+        List<String> asked = new ArrayList<>();
+        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
+                viewers((model, id) -> asked.add(model + id)));
+        FlowExecutionState automation = FlowExecutionState.builder().instanceId("i3").initiatorId("initiator")
+                .modelName("ExpenseClaim").rowId("7").build();
+
+        assertThrows(FlowAuthorizationException.class, () -> guard.requireInstanceViewer(automation, "viewer"));
+        assertThrows(FlowAuthorizationException.class, () -> guard.requireRecordAccess(automation, "viewer"));
+        assertThrows(FlowAuthorizationException.class, () -> guard.requireInstanceViewer(approvalOf("i1", null), null));
+        // Nor for who is let in anyway.
+        assertDoesNotThrow(() -> guard.requireInstanceViewer(approvalOf("i1", null), "initiator"));
+        assertEquals(List.of(), asked);
+    }
+
+    @Test
+    void anApplicationWithoutAccessToWhatItAsksLetsNobodyIn() {
+        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
+                viewers((model, id) -> {
+                    throw new PermissionException("no access");
+                }));
+        assertThrows(FlowAuthorizationException.class,
+                () -> guard.requireInstanceViewer(approvalOf("i1", null), "viewer"));
     }
 
     @Test
