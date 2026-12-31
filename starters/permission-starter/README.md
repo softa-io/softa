@@ -414,7 +414,9 @@ union until it expires.
 
 **Department grant conditions and exemptions.** Besides departments named once for everyone, the grant may
 hold conditions worked out for the holder: `OWN_DEPARTMENT` and `MANAGED_DEPARTMENTS`, read from the request's
-employee and each taken with everything under it, and `DIRECT_REPORTS`, a row whose manager is the holder. A
+employee and each taken with everything under it; `REPORTS_MANAGED_DEPARTMENTS`, the departments managed by anyone
+below the holder on the reporting line — every level, whatever their status — each with everything under it, worked
+out by `ReportManagedDepartmentResolver` once per request; and `DIRECT_REPORTS`, a row whose manager is the holder. A
 record has to meet any one of the rules in the grant. They are kept by name on the snapshot
 (`RoleGrant.departmentConditions`) and resolved per request; without an employee they contribute nothing.
 `DIRECT_REPORTS` applies where the type does (below); a model it does not apply to is judged by the rest.

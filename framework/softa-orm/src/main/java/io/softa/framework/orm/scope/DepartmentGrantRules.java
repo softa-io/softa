@@ -32,6 +32,8 @@ public final class DepartmentGrantRules {
     public static final String TYPE_SUBTREE = "DEPT_SUBTREE";
     public static final String TYPE_OWN_DEPARTMENT = "OWN_DEPARTMENT";
     public static final String TYPE_MANAGED_DEPARTMENTS = "MANAGED_DEPARTMENTS";
+    /** The departments managed by anyone below the holder on the reporting line; see {@link ReportManagedDepartments}. */
+    public static final String TYPE_REPORTS_MANAGED_DEPARTMENTS = "REPORTS_MANAGED_DEPARTMENTS";
     public static final String TYPE_DIRECT_REPORTS = "DIRECT_REPORTS";
 
     /** The key of a subtree rule's fixed root. */
@@ -39,7 +41,8 @@ public final class DepartmentGrantRules {
 
     /** The conditions worked out for the holder, as opposed to departments named once for everyone. */
     public static final Set<String> HOLDER_CONDITIONS =
-            Set.of(TYPE_OWN_DEPARTMENT, TYPE_MANAGED_DEPARTMENTS, TYPE_DIRECT_REPORTS);
+            Set.of(TYPE_OWN_DEPARTMENT, TYPE_MANAGED_DEPARTMENTS, TYPE_REPORTS_MANAGED_DEPARTMENTS,
+                    TYPE_DIRECT_REPORTS);
 
     /** The materialized-path field of the department model. */
     public static final String ID_PATH = "idPath";

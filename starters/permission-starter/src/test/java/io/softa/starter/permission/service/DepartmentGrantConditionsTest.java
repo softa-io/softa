@@ -30,6 +30,7 @@ import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.MetaModel;
 import io.softa.framework.orm.meta.ModelManager;
+import io.softa.framework.orm.scope.ReportManagedDepartments;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.permission.index.EndpointIndex;
 import io.softa.starter.permission.scope.DepartmentIdPathResolver;
@@ -297,6 +298,55 @@ class DepartmentGrantConditionsTest {
             RequestContextHolder.resetRequestAttributes();
         }
         org.mockito.Mockito.verify(paths, org.mockito.Mockito.times(1)).idPathsOf(anyCollection());
+    }
+
+    @Test
+    @DisplayName("the departments my reports manage join the departments named, asked for the caller's own employee")
+    void theReportsDepartmentsJoinTheNamedOnes() {
+        employee.setEmpId(100L);
+
+        String read = holderAxis(Set.of("1/10"), Set.of("REPORTS_MANAGED_DEPARTMENTS"),
+                holder -> holder == 100L ? Set.of(9L) : Set.of()).toString();
+
+        assertThat(read).contains("\"1/10\"", "\"1/9\"").doesNotContain("\"1/7\"", "\"1/8\"");
+    }
+
+    @Test
+    @DisplayName("the reporting line is not walked for a role without the condition on it")
+    void theReportsAreAskedOnlyWhereTheConditionIsHeld() {
+        String read = holderAxis(Set.of(), Set.of("MANAGED_DEPARTMENTS"), holder -> {
+            throw new AssertionError("asked for the reports' departments");
+        }).toString();
+
+        assertThat(read).contains("\"1/8\"");
+    }
+
+    @Test
+    @DisplayName("reports who manage nothing leave a role of only that condition reaching nothing")
+    void reportsManagingNothingReachNothing() {
+        employee.setEmpId(100L);
+
+        assertThat(holderAxis(Set.of(), Set.of("REPORTS_MANAGED_DEPARTMENTS"), holder -> Set.of()))
+                .hasToString(ScopeRuleCompiler.matchNone().toString());
+        assertThat(holderAxis(Set.of(), Set.of("REPORTS_MANAGED_DEPARTMENTS"), null))
+                .as("no reporting line in this application").hasToString(ScopeRuleCompiler.matchNone().toString());
+    }
+
+    /** The grant's bound on a ticket being changed, for the holder {@link #employee}. */
+    @SuppressWarnings("unchecked")
+    private Filters holderAxis(Set<String> paths, Set<String> conditions, ReportManagedDepartments reports) {
+        DepartmentIdPathResolver resolver = mock(DepartmentIdPathResolver.class);
+        when(resolver.idPathsOf(anyCollection())).thenAnswer(inv ->
+                inv.<java.util.Collection<Long>>getArgument(0).stream().map(id -> "1/" + id).toList());
+        PermissionServiceImpl service = new PermissionServiceImpl(null, mock(ScopeRuleCompiler.class), null,
+                (ModelService<Long>) mock(ModelService.class), mock(ScopeApplicabilityResolver.class), () -> null,
+                () -> null, () -> null, () -> resolver, () -> reports);
+        Context ctx = new Context();
+        ctx.setTenantId(1L);
+        ctx.setUserId(2L);
+        ctx.setEmpInfo(employee);
+        return ContextHolder.callWith(ctx,
+                () -> service.departmentAxis(TICKET, role(paths, conditions, Set.of()), AccessType.UPDATE));
     }
 
     // ---- a department picker on a record being written ---------------------------------------------

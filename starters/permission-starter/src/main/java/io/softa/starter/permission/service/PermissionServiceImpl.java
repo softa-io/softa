@@ -23,6 +23,7 @@ import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.MetaModel;
 import io.softa.framework.orm.meta.ModelManager;
 import io.softa.framework.orm.scope.DepartmentGrantRules;
+import io.softa.framework.orm.scope.ReportManagedDepartments;
 import io.softa.framework.orm.service.AccessScope;
 import io.softa.framework.orm.service.ImportScope;
 import io.softa.framework.orm.service.ModelService;
@@ -109,6 +110,10 @@ public class PermissionServiceImpl implements PermissionService {
      *  for it) leaves those conditions contributing nothing. */
     private final Supplier<DepartmentIdPathResolver> departmentPathsSupplier;
 
+    /** Which departments the caller's reports manage, for the condition naming them. Supplied lazily for the
+     *  same reason; a null supplier leaves that condition contributing nothing. */
+    private final Supplier<? extends ReportManagedDepartments> reportDepartmentsSupplier;
+
     public PermissionServiceImpl(PermissionSnapshotProvider snapshotProvider,
             ScopeRuleCompiler scopeCompiler,
             SensitiveFieldSetCache sfsCache,
@@ -159,7 +164,23 @@ public class PermissionServiceImpl implements PermissionService {
             Supplier<SubtreeFilterRewriter> subtreeRewriterSupplier,
             Supplier<ModelDefaultScopeRegistry> defaultScopeSupplier,
             Supplier<DepartmentIdPathResolver> departmentPathsSupplier) {
+        this(snapshotProvider, scopeCompiler, sfsCache, modelService, applicability,
+                endpointIndexSupplier, subtreeRewriterSupplier, defaultScopeSupplier, departmentPathsSupplier,
+                () -> null);
+    }
+
+    public PermissionServiceImpl(PermissionSnapshotProvider snapshotProvider,
+            ScopeRuleCompiler scopeCompiler,
+            SensitiveFieldSetCache sfsCache,
+            ModelService<?> modelService,
+            ScopeApplicabilityResolver applicability,
+            Supplier<EndpointIndex> endpointIndexSupplier,
+            Supplier<SubtreeFilterRewriter> subtreeRewriterSupplier,
+            Supplier<ModelDefaultScopeRegistry> defaultScopeSupplier,
+            Supplier<DepartmentIdPathResolver> departmentPathsSupplier,
+            Supplier<? extends ReportManagedDepartments> reportDepartmentsSupplier) {
         this.departmentPathsSupplier = departmentPathsSupplier;
+        this.reportDepartmentsSupplier = reportDepartmentsSupplier == null ? () -> null : reportDepartmentsSupplier;
         this.snapshotProvider = snapshotProvider;
         this.scopeCompiler = scopeCompiler;
         this.sfsCache = sfsCache;
@@ -799,10 +820,13 @@ public class PermissionServiceImpl implements PermissionService {
 
     private static final String CONDITION_OWN_DEPARTMENT = "OWN_DEPARTMENT";
     private static final String CONDITION_MANAGED_DEPARTMENTS = "MANAGED_DEPARTMENTS";
+    private static final String CONDITION_REPORTS_MANAGED_DEPARTMENTS =
+            DepartmentGrantRules.TYPE_REPORTS_MANAGED_DEPARTMENTS;
     private static final String CONDITION_DIRECT_REPORTS = "DIRECT_REPORTS";
 
     /**
-     * The paths of the departments the conditions name for the caller, read from the request's employee.
+     * The paths of the departments the conditions name for the caller, read from the request's employee and,
+     * for the departments their reports manage, from the reporting line below that employee.
      * Remembered for the request, past the writes that forget a grant's rows: a batch write asks once per check,
      * and each asking reads the tenant's whole tree out of the cache.
      */
@@ -821,14 +845,20 @@ public class PermissionServiceImpl implements PermissionService {
         return memo.holderPaths(key, () -> resolveHolderDepartmentPaths(employee, conditions, resolver));
     }
 
-    private static Set<String> resolveHolderDepartmentPaths(EmpInfo employee, Set<String> conditions,
-                                                            DepartmentIdPathResolver resolver) {
+    private Set<String> resolveHolderDepartmentPaths(EmpInfo employee, Set<String> conditions,
+                                                     DepartmentIdPathResolver resolver) {
         List<Long> departments = new ArrayList<>();
         if (conditions.contains(CONDITION_OWN_DEPARTMENT) && employee.getDeptId() != null) {
             departments.add(employee.getDeptId());
         }
         if (conditions.contains(CONDITION_MANAGED_DEPARTMENTS) && employee.getManagedDeptIds() != null) {
             departments.addAll(employee.getManagedDeptIds());
+        }
+        if (conditions.contains(CONDITION_REPORTS_MANAGED_DEPARTMENTS)) {
+            ReportManagedDepartments reportDepartments = reportDepartmentsSupplier.get();
+            if (reportDepartments != null) {
+                departments.addAll(reportDepartments.managedByReportsOf(employee.getEmpId()));
+            }
         }
         return departments.isEmpty() ? Set.of() : new HashSet<>(resolver.idPathsOf(departments));
     }

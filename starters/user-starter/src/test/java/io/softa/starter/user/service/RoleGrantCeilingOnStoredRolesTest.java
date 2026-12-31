@@ -4,12 +4,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -24,6 +26,7 @@ import io.softa.framework.orm.enums.FieldType;
 import io.softa.framework.orm.meta.MetaField;
 import io.softa.framework.orm.meta.MetaModel;
 import io.softa.framework.orm.meta.ModelManager;
+import io.softa.framework.orm.scope.ReportManagedDepartments;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.RoleDataScope;
@@ -34,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -54,8 +58,11 @@ class RoleGrantCeilingOnStoredRolesTest {
     private final UserRoleRelService relService = mock(UserRoleRelService.class);
     @SuppressWarnings("rawtypes")
     private final ModelService modelService = mock(ModelService.class);
+    private final ReportManagedDepartments reports = mock(ReportManagedDepartments.class);
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<ReportManagedDepartments> reportDepartments = mock(ObjectProvider.class);
     private final RoleGrantCeiling ceiling = new RoleGrantCeiling(roleService, mock(RoleNavigationService.class),
-            scopeService, mock(RoleSensitiveFieldSetService.class), relService, modelService);
+            scopeService, mock(RoleSensitiveFieldSetService.class), relService, modelService, reportDepartments);
 
     private MockedStatic<ModelManager> modelManager;
     private Context context;
@@ -97,6 +104,7 @@ class RoleGrantCeilingOnStoredRolesTest {
         context.setUserId(100L);
         context.setRoleCodes(Set.of("HR"));
         EmpInfo employee = new EmpInfo();
+        employee.setEmpId(200L);
         employee.setDeptId(CALLER_DEPARTMENT);
         context.setEmpInfo(employee);
     }
@@ -125,6 +133,29 @@ class RoleGrantCeilingOnStoredRolesTest {
         context.setEmpInfo(null);
 
         assertThat(assignment()).isPresent();
+    }
+
+    @Test
+    void theDepartmentsACallersReportsManageAreWithinTheirReach() {
+        callerRole.setDepartmentGrant(json("[{\"scopeType\":\"REPORTS_MANAGED_DEPARTMENTS\"}]"));
+        assertThat(assignment()).as("no reporting line in this application").isPresent();
+
+        doAnswer(call -> {
+            call.<Consumer<ReportManagedDepartments>>getArgument(0).accept(reports);
+            return null;
+        }).when(reportDepartments).ifAvailable(any());
+        assertThat(assignment()).as("the reports manage nothing").isPresent();
+
+        when(reports.managedByReportsOf(200L)).thenReturn(Set.of(5L));
+        assertThat(assignment()).isEmpty();
+    }
+
+    @Test
+    void theReportsConditionIsNotGrantedByACallerBoundedByDepartment() {
+        callerRole.setDepartmentGrant(json("[{\"scopeType\":\"REPORTS_MANAGED_DEPARTMENTS\"}]"));
+        targetRole.setDepartmentGrant(json("[{\"scopeType\":\"REPORTS_MANAGED_DEPARTMENTS\"}]"));
+
+        assertThatThrownBy(() -> save(null)).isInstanceOf(BusinessException.class);
     }
 
     @Test

@@ -75,8 +75,8 @@ public class RoleGrant implements Serializable {
 
     /**
      * What the department grant adds for whoever holds the role, beside {@link #grantedDepartmentPaths}: any of
-     * {@code OWN_DEPARTMENT}, {@code MANAGED_DEPARTMENTS} and {@code DIRECT_REPORTS}. Kept by name rather than
-     * resolved, because it differs per holder and changes with them; the data plane reads it against the
+     * {@code OWN_DEPARTMENT}, {@code MANAGED_DEPARTMENTS}, {@code REPORTS_MANAGED_DEPARTMENTS} and
+     * {@code DIRECT_REPORTS}. Kept by name rather than resolved, because it differs per holder and changes with them; the data plane reads it against the
      * request's employee. Only read where the grant is configured, so {@link #grantedDepartmentPaths} is not
      * {@code null}. A record has to meet any one of the two.
      */

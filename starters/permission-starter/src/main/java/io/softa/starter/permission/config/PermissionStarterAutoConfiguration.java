@@ -12,6 +12,7 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Lazy;
 
+import io.softa.framework.orm.scope.ReportManagedDepartments;
 import io.softa.framework.orm.service.CacheService;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.framework.orm.service.PermissionService;
@@ -84,10 +85,14 @@ public class PermissionStarterAutoConfiguration {
             ObjectProvider<ModelDefaultScopeRegistry> defaultScopes,
             // Same lazy treatment: it reads the department tree. Absent it, the department grant's conditions
             // worked out for the holder contribute nothing.
-            ObjectProvider<DepartmentIdPathResolver> departmentPaths) {
+            ObjectProvider<DepartmentIdPathResolver> departmentPaths,
+            // Same lazy treatment: it reads the reporting line and the departments. Absent it, the departments
+            // the holder's reports manage contribute nothing.
+            ObjectProvider<ReportManagedDepartments> reportDepartments) {
         return new PermissionServiceImpl(snapshotProvider, scopeCompiler, sfsCache, modelService, applicability,
                 endpointIndex::getIfAvailable, subtreeRewriter::getIfAvailable,
-                defaultScopes::getIfAvailable, departmentPaths::getIfAvailable);
+                defaultScopes::getIfAvailable, departmentPaths::getIfAvailable,
+                reportDepartments::getIfAvailable);
     }
 
     /**

@@ -26,9 +26,9 @@ import io.softa.framework.orm.service.ModelService;
  *   <li>{@code [{"scopeType":"ALL"}]} — every department, also unbounded;</li>
  *   <li>{@code [{"scopeType":"DEPT_SUBTREE","scopeExpr":{"deptId":"5"}}, …]} — those departments, each
  *       with everything under it;</li>
- *   <li>{@code [{"scopeType":"OWN_DEPARTMENT"}]}, {@code MANAGED_DEPARTMENTS}, {@code DIRECT_REPORTS} —
- *       worked out for whoever holds the role, and combinable with the above: a record has to meet any
- *       one of them;</li>
+ *   <li>{@code [{"scopeType":"OWN_DEPARTMENT"}]}, {@code MANAGED_DEPARTMENTS},
+ *       {@code REPORTS_MANAGED_DEPARTMENTS}, {@code DIRECT_REPORTS} — worked out for whoever
+ *       holds the role, and combinable with the above: a record has to meet any one of them;</li>
  *   <li>{@code []} — configured to reach no department.</li>
  * </ul>
  */
@@ -42,6 +42,7 @@ public final class DepartmentGrants {
     static final String ROOT_KEY = DepartmentGrantRules.ROOT_KEY;
     static final String TYPE_OWN_DEPARTMENT = DepartmentGrantRules.TYPE_OWN_DEPARTMENT;
     static final String TYPE_MANAGED_DEPARTMENTS = DepartmentGrantRules.TYPE_MANAGED_DEPARTMENTS;
+    static final String TYPE_REPORTS_MANAGED_DEPARTMENTS = DepartmentGrantRules.TYPE_REPORTS_MANAGED_DEPARTMENTS;
     static final String TYPE_DIRECT_REPORTS = DepartmentGrantRules.TYPE_DIRECT_REPORTS;
 
     /** What separates the segments of the department model's materialized path. */
