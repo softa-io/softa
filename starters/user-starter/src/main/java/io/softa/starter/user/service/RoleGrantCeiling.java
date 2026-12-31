@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -32,6 +33,7 @@ import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.enums.FilterType;
 import io.softa.framework.orm.enums.LogicOperator;
 import io.softa.framework.orm.meta.ModelManager;
+import io.softa.framework.orm.scope.ReportManagedDepartments;
 import io.softa.framework.orm.service.ModelService;
 import io.softa.starter.user.entity.Role;
 import io.softa.starter.user.entity.RoleDataScope;
@@ -100,19 +102,23 @@ public class RoleGrantCeiling {
     private final RoleSensitiveFieldSetService roleSensitiveFieldSetService;
     private final UserRoleRelService userRoleRelService;
     private final ModelService<?> modelService;
+    /** Absent where no reporting line is resolved, the condition resting on it then names nothing. */
+    private final ObjectProvider<ReportManagedDepartments> reportDepartments;
 
     public RoleGrantCeiling(@Lazy RoleService roleService,
                             @Lazy RoleNavigationService roleNavigationService,
                             @Lazy RoleDataScopeService roleDataScopeService,
                             @Lazy RoleSensitiveFieldSetService roleSensitiveFieldSetService,
                             @Lazy UserRoleRelService userRoleRelService,
-                            ModelService<?> modelService) {
+                            ModelService<?> modelService,
+                            ObjectProvider<ReportManagedDepartments> reportDepartments) {
         this.roleService = roleService;
         this.roleNavigationService = roleNavigationService;
         this.roleDataScopeService = roleDataScopeService;
         this.roleSensitiveFieldSetService = roleSensitiveFieldSetService;
         this.userRoleRelService = userRoleRelService;
         this.modelService = modelService;
+        this.reportDepartments = reportDepartments;
     }
 
     /** Whether the current caller is held to the ceiling at all. */
@@ -744,7 +750,7 @@ public class RoleGrantCeiling {
      * What the conditions name for this employee: a caller whose own reach is worked out this way grants
      * within what it comes to now. Without an employee, nothing.
      */
-    private static Set<Long> departmentsOf(@Nullable EmpInfo employee, Set<String> conditions) {
+    private Set<Long> departmentsOf(@Nullable EmpInfo employee, Set<String> conditions) {
         Set<Long> departments = new HashSet<>();
         if (employee == null) {
             return departments;
@@ -754,6 +760,10 @@ public class RoleGrantCeiling {
         }
         if (conditions.contains(DepartmentGrants.TYPE_MANAGED_DEPARTMENTS) && employee.getManagedDeptIds() != null) {
             departments.addAll(employee.getManagedDeptIds());
+        }
+        if (conditions.contains(DepartmentGrants.TYPE_REPORTS_MANAGED_DEPARTMENTS)) {
+            reportDepartments.ifAvailable(
+                    reports -> departments.addAll(reports.managedByReportsOf(employee.getEmpId())));
         }
         return departments;
     }

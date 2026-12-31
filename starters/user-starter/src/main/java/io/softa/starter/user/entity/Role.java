@@ -78,10 +78,11 @@ public class Role extends AuditableModel {
      * form: {@code {"scopeType":"ALL"}}, or any of
      * {@code {"scopeType":"DEPT_SUBTREE","scopeExpr":{"deptId":"<id>"}}} (that department and everything
      * under it) and the conditions worked out for the holder: {@code OWN_DEPARTMENT},
-     * {@code MANAGED_DEPARTMENTS} and {@code DIRECT_REPORTS}. A record has to meet any one of them.
+     * {@code MANAGED_DEPARTMENTS}, {@code REPORTS_MANAGED_DEPARTMENTS} and {@code DIRECT_REPORTS}.
+     * A record has to meet any one of them.
      * {@code null} = not configured, unrestricted; {@code []} = no department.
      */
-    @Field(description = "Department grant (JSON rules: ALL, or DEPT_SUBTREE with a fixed deptId, OWN_DEPARTMENT, MANAGED_DEPARTMENTS, DIRECT_REPORTS). NULL = unrestricted, [] = none")
+    @Field(description = "Department grant (JSON rules: ALL, or DEPT_SUBTREE with a fixed deptId, OWN_DEPARTMENT, MANAGED_DEPARTMENTS, REPORTS_MANAGED_DEPARTMENTS, DIRECT_REPORTS). NULL = unrestricted, [] = none")
     private JsonNode departmentGrant;
 
     // Reverse relations (mirror live sys_field). Dynamic (not stored) — loaded only when requested.
