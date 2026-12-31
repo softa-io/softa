@@ -49,7 +49,7 @@ Under `io.softa.starter.flow`:
 | `runtime/handler`, `runtime/task` (`builtin`), `runtime/nodeconfig` | Node execution handlers; the `TaskExecutor` SPI and the bundled executors; typed node configs and `TaskConfigTypes` |
 | `runtime/bundle`, `runtime/store`, `runtime/state` | Compiled revisions and `OrmFlowBundleRegistry`; `OrmFlowInstanceStore` and the approval ledger; `FlowExecutionState` and its parts |
 | `runtime/trigger` | `DefaultFlowTriggerRegistry` — which flows an event or a submission starts — and `FlowAutomationService` |
-| `runtime/spi` (`impl`) | `ModelApprovalHandler`, `OrganizationService`, `ApprovalNotificationService` and their defaults |
+| `runtime/spi` (`impl`) | `ModelApprovalHandler`, `OrganizationService`, `ApprovalNotificationService` and their defaults; `RecordApprovalViewer`, which has none |
 | `runtime/api`, `runtime/exception`, `runtime/context`, `runtime/descriptor` | Action requests; exceptions; the variable context and `RecordVariables`; the node descriptors (`FlowNodeDescriptorRegistry`) |
 | `message` | Pulsar producers and consumers, `CronFlowJobProvider`, `FlowMaintenanceCronConsumer` |
 | `event` | `SeedFlowPublisher`; `TransactionListenerForFlow`, which runs sync Automation flows before a write commits |
@@ -127,6 +127,12 @@ default, `MessageApprovalNotificationService`, writes the inbox message and the 
 transaction of its own, except `FlowFailed`, told at once because the failed attempt's transaction rolls back; a
 replacement owns that timing. A bean of the application's replaces both channels; to add one, declare a bean that calls
 a `MessageApprovalNotificationService` first, then sends yours.
+
+**`RecordApprovalViewer`** (`runtime/spi`) — lets someone view a record's approval, and the record through it, who
+neither takes part in it nor reads the record: the readers of a register of approved requests, say. Any number of beans,
+none by default; asked last, as the caller, and only about records that were submitted. Whoever is let in sees what a
+participant without a step sees and stays none: no comment, no action, no preview, and the record's own API still
+refuses them.
 
 **`TaskExecutor`** (`runtime/task`) — one per `FlowNodeType`: two for one type, or a type without a typed config in
 `TaskConfigTypes`, fail the boot (`DefaultTaskExecutorRegistry`). `getConfigSchema` and `getDefaultConfig` feed the
@@ -230,7 +236,7 @@ A change keeps these; each names the class that holds it.
   one sees them all, with their steps (`GET /flow/instances/byRecord`): whoever took part in any of them, reads the
   record, or whose roles read any of their `FlowInstance` rows. The instance endpoints admit the same people
   (`FlowInstanceAccessGuard`). Reading the record itself through an approval stays narrower: its participants and
-  its readers.
+  its readers. An application's `RecordApprovalViewer` adds whom it lets view both.
 - **Stored codes are data.** Enum codes and option items stored by the flow models — in columns and inside
   `FlowDesign.designJson`, `FlowBundle.designJson` / `compiledJson` and an instance's state — are read strictly: an
   unknown code throws. Renaming or removing one, or renaming a JSON key, ships a migration SQL in the same change, for

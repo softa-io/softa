@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import io.softa.framework.orm.domain.Filters;
 import io.softa.framework.orm.service.ModelService;
@@ -17,6 +18,7 @@ import io.softa.starter.flow.runtime.handler.ApprovalNodeExecutionHandler;
 import io.softa.starter.flow.runtime.handler.DefaultNodeHandlerRegistry;
 import io.softa.starter.flow.runtime.spi.ApprovalNotificationService;
 import io.softa.starter.flow.runtime.spi.OrganizationService;
+import io.softa.starter.flow.runtime.spi.RecordApprovalViewer;
 import io.softa.starter.flow.runtime.spi.impl.DefaultApprovalNotificationService;
 import io.softa.starter.flow.runtime.store.FlowInstanceStore;
 import io.softa.starter.flow.service.FlowInstanceService;
@@ -196,7 +198,8 @@ public final class TestFlowRuntimeFactory {
                 bundleRegistry, nodeHandlerRegistry, contextService, auditService, pendingApprovalFactory, notificationService,
                 gatewayRouter, approverDedupService, autoCcService);
         FlowInstanceService instanceService = Mockito.mock(FlowInstanceService.class);
-        FlowInstanceAccessGuard accessGuard = new FlowInstanceAccessGuard(instanceService, auditReader, recordModelService);
+        FlowInstanceAccessGuard accessGuard = new FlowInstanceAccessGuard(instanceService, auditReader, recordModelService,
+                new StaticListableBeanFactory().getBeanProvider(RecordApprovalViewer.class));
 
         return new FlowRuntimeFacade(contextService, orchestrator, instanceStore, autoCcService,
                 new ApproveActionHandler(contextService, actorValidator, lifecycleService, auditService, orchestrator,

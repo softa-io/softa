@@ -4,6 +4,7 @@ import java.io.Serializable;
 import java.util.*;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -21,6 +22,7 @@ import io.softa.starter.flow.entity.FlowInstance;
 import io.softa.starter.flow.runtime.engine.ApprovalAuditReader;
 import io.softa.starter.flow.runtime.engine.FlowParticipants;
 import io.softa.starter.flow.runtime.exception.FlowAuthorizationException;
+import io.softa.starter.flow.runtime.spi.RecordApprovalViewer;
 import io.softa.starter.flow.runtime.state.FlowExecutionState;
 import io.softa.starter.flow.service.FlowInstanceService;
 
@@ -57,6 +59,9 @@ import io.softa.starter.flow.service.FlowInstanceService;
  * newest of its approvals the caller took part in, whichever is current
  * ({@link #requireRecordAccess(String, String, String)}).
  *
+ * <p>Last, an application may let someone else view a record's approval ({@link RecordApprovalViewer}). They see it,
+ * and the record through it, as a participant without a step does, and are no participant.
+ *
  * <p>Every refusal is a {@link FlowAuthorizationException} (HTTP 403), said to the person refused: it names neither
  * the instance nor the record, which {@code FlowExceptionHandler} logs with the request.
  */
@@ -77,12 +82,15 @@ public class FlowInstanceAccessGuard {
 
     private final ModelService<Serializable> modelService;
 
+    private final ObjectProvider<RecordApprovalViewer> viewers;
+
     @SuppressWarnings("unchecked")
     public FlowInstanceAccessGuard(FlowInstanceService instanceService, ApprovalAuditReader auditReader,
-                                   ModelService<?> modelService) {
+                                   ModelService<?> modelService, ObjectProvider<RecordApprovalViewer> viewers) {
         this.instanceService = instanceService;
         this.auditReader = auditReader;
         this.modelService = (ModelService<Serializable>) modelService;
+        this.viewers = viewers;
     }
 
     /**
@@ -91,8 +99,9 @@ public class FlowInstanceAccessGuard {
      * <p>They see it when they take part in one of its submissions — submitted it, wait to approve it, acted on it
      * other than as an administrator, were its target ({@link FlowParticipants}), or hold a task of it, an approver it
      * closed without them included — when they can read the record with their own permissions, as anyone who sees a
-     * record also sees its approval, or when their own permissions read the {@code FlowInstance} row of one of its
-     * submissions, as the monitoring console's administrators do. The submissions and their histories come as they
+     * record also sees its approval, when their own permissions read the {@code FlowInstance} row of one of its
+     * submissions, as the monitoring console's administrators do, or when the application lets them view it
+     * ({@link RecordApprovalViewer}). The submissions and their histories come as they
      * were read for the record's approval; the record, the tasks and the instance rows are asked once each at most,
      * however many submissions, and none once a cheaper check passed.
      *
@@ -111,7 +120,8 @@ public class FlowInstanceAccessGuard {
             return;
         }
         List<String> ids = presentIds(approvals.stream().map(approval -> approval.state().getInstanceId()).toList());
-        if (!instancesGivingTaskTo(ids, requesterId).isEmpty() || !administrableInstanceIds(ids).isEmpty()) {
+        if (!instancesGivingTaskTo(ids, requesterId).isEmpty() || !administrableInstanceIds(ids).isEmpty()
+                || (!ids.isEmpty() && letInByApplication(modelName, rowId))) {
             return;
         }
         throw new FlowAuthorizationException("You do not have access to this record's approval.");
@@ -178,8 +188,9 @@ public class FlowInstanceAccessGuard {
                 || permittedByRoles(instanceId, instance.get().getRecordApproval(),
                         instance.get().getModelName(), instance.get().getRowId())
                 || (Boolean.TRUE.equals(instance.get().getRecordApproval())
-                        && seesThroughAnotherSubmission(instance.get().getModelName(), instance.get().getRowId(),
-                        instanceId, requesterId)))) {
+                        && (seesThroughAnotherSubmission(instance.get().getModelName(), instance.get().getRowId(),
+                        instanceId, requesterId)
+                        || letInByApplication(instance.get().getModelName(), instance.get().getRowId()))))) {
             return;
         }
         throw new FlowAuthorizationException("You do not have access to this request.");
@@ -196,8 +207,9 @@ public class FlowInstanceAccessGuard {
         if (state != null && (isParticipant(state, requesterId)
                 || permittedByRoles(instanceId, state.isRecordApproval(), state.getModelName(), state.getRowId())
                 || (state.isRecordApproval()
-                        && seesThroughAnotherSubmission(state.getModelName(), state.getRowId(), instanceId,
-                        requesterId)))) {
+                        && (seesThroughAnotherSubmission(state.getModelName(), state.getRowId(), instanceId,
+                        requesterId)
+                        || letInByApplication(state.getModelName(), state.getRowId()))))) {
             return;
         }
         throw new FlowAuthorizationException("You do not have access to this request.");
@@ -228,8 +240,8 @@ public class FlowInstanceAccessGuard {
     public enum RecordAccess {
 
         /**
-         * A participant — the initiator or a task holder: past their own row permissions, as the approval's steps
-         * show it.
+         * A participant — the initiator or a task holder — or whom the application lets view the approval
+         * ({@link RecordApprovalViewer}): past their own row permissions, as the approval's steps show it.
          */
         GRANTED,
 
@@ -242,7 +254,8 @@ public class FlowInstanceAccessGuard {
      * people the instance gives or gave a task to — its participants ({@link #isParticipant}) — read it past
      * their own row permissions ({@link RecordAccess#GRANTED}).
      * Anyone else who can read the record with their own permissions reads it through them
-     * ({@link RecordAccess#OWN_PERMISSIONS}) — the instance lends them nothing.
+     * ({@link RecordAccess#OWN_PERMISSIONS}) — the instance lends them nothing. Whom the application lets view the
+     * approval ({@link RecordApprovalViewer}) reads it as a participant without a step does.
      *
      * <p>Only a record's approval lends its record: its record was submitted, checked with the submitter's
      * own permissions; any other start names its record freely, and must not become a way to read past row
@@ -265,6 +278,9 @@ public class FlowInstanceAccessGuard {
         if (state != null && canReadRecord(state.getModelName(), state.getRowId())) {
             return RecordAccess.OWN_PERMISSIONS;
         }
+        if (state != null && letInByApplication(state.getModelName(), state.getRowId())) {
+            return RecordAccess.GRANTED;
+        }
         throw new FlowAuthorizationException("Only the submitter, the people this request gives a task to and those "
                 + "who can read the record can see the record through it.");
     }
@@ -286,7 +302,8 @@ public class FlowInstanceAccessGuard {
      * ({@link RecordAccess#GRANTED}): an approver it waits on reads the record as their step shows it, someone who took
      * part only in an earlier submission as that one shows it to a participant with no waiting step. Anyone else who
      * can read the record with their own permissions reads it through them ({@link RecordAccess#OWN_PERMISSIONS}) —
-     * the only way a record never submitted is read here.
+     * the only way a record never submitted is read here. Whom the application lets view the approval
+     * ({@link RecordApprovalViewer}) reads it through the newest one, as a participant without a step does.
      *
      * <p>The approvals are read past the caller's permissions, as every lookup here is: who may read what is decided
      * by the rule above, not by the caller's grants on {@code FlowInstance}. Their states and histories are asked
@@ -298,7 +315,8 @@ public class FlowInstanceAccessGuard {
      * @param rowId       the record
      * @param requesterId the authenticated caller's user id
      * @return how the caller reads the record, and through which approval
-     * @throws FlowAuthorizationException if the caller took part in none of its approvals and cannot read it
+     * @throws FlowAuthorizationException if the caller took part in none of its approvals, cannot read it and is not
+     *                                    let in by the application
      */
     public RecordAdmission requireRecordAccess(String modelName, String rowId, String requesterId) {
         requireAuthenticated(requesterId);
@@ -312,6 +330,9 @@ public class FlowInstanceAccessGuard {
         }
         if (canReadRecord(modelName, rowId)) {
             return new RecordAdmission(RecordAccess.OWN_PERMISSIONS, null);
+        }
+        if (!approvals.isEmpty() && letInByApplication(modelName, rowId)) {
+            return new RecordAdmission(RecordAccess.GRANTED, approvals.getFirst());
         }
         throw new FlowAuthorizationException("Only those who took part in an approval of this record and those who "
                 + "can read it can see it through its approvals.");
@@ -455,6 +476,18 @@ public class FlowInstanceAccessGuard {
         }
         try {
             return modelService.count(FLOW_INSTANCE_MODEL, new Filters().eq(FlowInstance::getInstanceId, instanceId)) > 0;
+        } catch (PermissionException e) {
+            return false;
+        }
+    }
+
+    /** Whether the application lets the caller view the approval of this record: asked once every other rule refused. */
+    private boolean letInByApplication(String modelName, String rowId) {
+        if (!StringUtils.hasText(modelName) || !StringUtils.hasText(rowId)) {
+            return false;
+        }
+        try {
+            return viewers.orderedStream().anyMatch(viewer -> viewer.mayView(modelName, rowId));
         } catch (PermissionException e) {
             return false;
         }

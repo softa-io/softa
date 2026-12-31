@@ -162,7 +162,8 @@ public class FlowInstanceController {
                     + "and — for the submission in progress — the steps still ahead with the approvers expected; "
                     + "then how it ended. Every user named. For every page that shows the record's approval. "
                     + "Allowed to whoever took part in any of its submissions, can read the record, or whose roles "
-                    + "read the FlowInstance row of any of its submissions.")
+                    + "read the FlowInstance row of any of its submissions, and to whom the application lets view "
+                    + "it (RecordApprovalViewer).")
     public ApiResponse<FlowRecordApprovalsView> getRecordApprovals(@RequestParam String modelName,
                                                                   @RequestParam String rowId) {
         String requesterId = currentUserId();
@@ -230,8 +231,9 @@ public class FlowInstanceController {
                     + "would: an approver it waits on sees the record as their step shows it, someone who took part "
                     + "only in an earlier submission as that one shows it to a participant with no waiting step. "
                     + "Anyone else who can read the record with their own permissions gets it through the model's "
-                    + "ordinary read, with no fields — the only way a record never submitted is read here; everyone "
-                    + "else is refused. A model that does not exist is not found, and so is a record deleted under "
+                    + "ordinary read, with no fields — the only way a record never submitted is read here. Whom the "
+                    + "application lets view the approval (RecordApprovalViewer) reads it as someone with no "
+                    + "waiting step does; everyone else is refused. A model that does not exist is not found, and so is a record deleted under "
                     + "someone who took part in its approvals; to anyone else, a missing record is refused like one "
                     + "they cannot read. A record deleted softly — kept, flagged — is deleted here too: not found to "
                     + "whoever is let in. Relations and options come as references, and masked fields are masked as on "
