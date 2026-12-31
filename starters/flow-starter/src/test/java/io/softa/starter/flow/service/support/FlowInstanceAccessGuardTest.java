@@ -549,21 +549,32 @@ class FlowInstanceAccessGuardTest {
     }
 
     @Test
-    void theApplicationIsAskedOnlyAboutRecordsSubmittedForApprovalAndOnlyOfAKnownCaller() {
+    void aRecordWithoutAnApprovalIsAskedAboutTooAndLentByNone() {
+        FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
+                new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
+                viewers((model, id) -> "8".equals(id)));
+        when(instanceService.recordApprovalStates(anyString(), anyString())).thenReturn(List.of());
+
+        assertDoesNotThrow(() -> guard.authorizeRecordApprovals("ExpenseClaim", "8", List.of(), "viewer"));
+        assertEquals(new RecordAdmission(RecordAccess.GRANTED, null),
+                guard.requireRecordAccess("ExpenseClaim", "8", "viewer"));
+        assertThrows(FlowAuthorizationException.class,
+                () -> guard.authorizeRecordApprovals("ExpenseClaim", "9", List.of(), "viewer"));
+        assertThrows(FlowAuthorizationException.class,
+                () -> guard.requireRecordAccess("ExpenseClaim", "9", "viewer"));
+    }
+
+    @Test
+    void theApplicationIsAskedOnlyAboutRecordsAndOnlyOfAKnownCaller() {
         List<String> asked = new ArrayList<>();
         FlowInstanceAccessGuard guard = new FlowInstanceAccessGuard(instanceService,
                 new ApprovalAuditReader(new NoopApprovalActionLedger()), modelService,
                 viewers((model, id) -> asked.add(model + id)));
         FlowExecutionState automation = FlowExecutionState.builder().instanceId("i3").initiatorId("initiator")
                 .modelName("ExpenseClaim").rowId("7").build();
-        when(instanceService.recordApprovalStates("ExpenseClaim", "8")).thenReturn(List.of());
 
         assertThrows(FlowAuthorizationException.class, () -> guard.requireInstanceViewer(automation, "viewer"));
         assertThrows(FlowAuthorizationException.class, () -> guard.requireRecordAccess(automation, "viewer"));
-        assertThrows(FlowAuthorizationException.class,
-                () -> guard.requireRecordAccess("ExpenseClaim", "8", "viewer"));
-        assertThrows(FlowAuthorizationException.class,
-                () -> guard.authorizeRecordApprovals("ExpenseClaim", "8", List.of(), "viewer"));
         assertThrows(FlowAuthorizationException.class, () -> guard.requireInstanceViewer(approvalOf("i1", null), null));
         // Nor for who is let in anyway.
         assertDoesNotThrow(() -> guard.requireInstanceViewer(approvalOf("i1", null), "initiator"));

@@ -121,7 +121,7 @@ public class FlowInstanceAccessGuard {
         }
         List<String> ids = presentIds(approvals.stream().map(approval -> approval.state().getInstanceId()).toList());
         if (!instancesGivingTaskTo(ids, requesterId).isEmpty() || !administrableInstanceIds(ids).isEmpty()
-                || (!ids.isEmpty() && letInByApplication(modelName, rowId))) {
+                || letInByApplication(modelName, rowId)) {
             return;
         }
         throw new FlowAuthorizationException("You do not have access to this record's approval.");
@@ -289,7 +289,8 @@ public class FlowInstanceAccessGuard {
      * How a caller reads a business record through its approvals
      * ({@link #requireRecordAccess(String, String, String)}): {@link RecordAccess#GRANTED} through {@code approval},
      * the newest of them that lends it to them, or {@link RecordAccess#OWN_PERMISSIONS} through none
-     * ({@code approval} null).
+     * ({@code approval} null). A record without approvals that the application lets the caller view
+     * ({@link RecordApprovalViewer}) is {@link RecordAccess#GRANTED} through none.
      */
     public record RecordAdmission(RecordAccess access, FlowExecutionState approval) {
     }
@@ -302,8 +303,8 @@ public class FlowInstanceAccessGuard {
      * ({@link RecordAccess#GRANTED}): an approver it waits on reads the record as their step shows it, someone who took
      * part only in an earlier submission as that one shows it to a participant with no waiting step. Anyone else who
      * can read the record with their own permissions reads it through them ({@link RecordAccess#OWN_PERMISSIONS}) —
-     * the only way a record never submitted is read here. Whom the application lets view the approval
-     * ({@link RecordApprovalViewer}) reads it through the newest one, as a participant without a step does.
+     * the way a record never submitted is read here. Whom the application lets view it ({@link RecordApprovalViewer})
+     * reads it as a participant without a step does, through the newest approval, or through none when it has none.
      *
      * <p>The approvals are read past the caller's permissions, as every lookup here is: who may read what is decided
      * by the rule above, not by the caller's grants on {@code FlowInstance}. Their states and histories are asked
@@ -331,8 +332,8 @@ public class FlowInstanceAccessGuard {
         if (canReadRecord(modelName, rowId)) {
             return new RecordAdmission(RecordAccess.OWN_PERMISSIONS, null);
         }
-        if (!approvals.isEmpty() && letInByApplication(modelName, rowId)) {
-            return new RecordAdmission(RecordAccess.GRANTED, approvals.getFirst());
+        if (letInByApplication(modelName, rowId)) {
+            return new RecordAdmission(RecordAccess.GRANTED, approvals.isEmpty() ? null : approvals.getFirst());
         }
         throw new FlowAuthorizationException("Only those who took part in an approval of this record and those who "
                 + "can read it can see it through its approvals.");

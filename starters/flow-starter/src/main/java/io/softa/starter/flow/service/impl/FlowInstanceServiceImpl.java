@@ -3,6 +3,7 @@ package io.softa.starter.flow.service.impl;
 import java.io.Serializable;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -345,14 +346,25 @@ public class FlowInstanceServiceImpl extends EntityServiceImpl<FlowInstance, Lon
 
     @Override
     public Optional<FlowInstanceRecordView> recordOf(FlowExecutionState state, String viewerId) {
-        RecordRead read = RecordRead.of(state.getModelName(), state.getRowId());
+        return shownRecord(state.getModelName(), state.getRowId(), unseen -> recordFields(state, viewerId, unseen));
+    }
+
+    @Override
+    public Optional<FlowInstanceRecordView> recordWithoutApproval(String modelName, String rowId) {
+        return shownRecord(modelName, rowId, unseen -> new RecordFields(null, unseen, Set.of()));
+    }
+
+    /** The record past the viewer's own checks, less what {@code shows} leaves out, told the sensitive fields unseen. */
+    private Optional<FlowInstanceRecordView> shownRecord(String modelName, String rowId,
+                                                         Function<Set<String>, RecordFields> shows) {
+        RecordRead read = RecordRead.of(modelName, rowId);
         if (read == null) {
             return Optional.empty();
         }
         // Asked as the viewer, before the read below sets every permission check aside.
         Map<String, Set<String>> withheld = permissionService == null ? Map.of()
                 : permissionService.getHiddenSensitiveFields();
-        RecordFields shown = recordFields(state, viewerId, withheld.getOrDefault(read.modelName(), Set.of()));
+        RecordFields shown = shows.apply(withheld.getOrDefault(read.modelName(), Set.of()));
         return ContextUtils.withoutPermissionChecks(() -> read.fetch(records()))
                 .map(row -> shownTo(row, read, shown, withheld));
     }

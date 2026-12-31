@@ -275,6 +275,16 @@ class FlowRecordApprovalsTest {
     }
 
     @Test
+    void aRecordWithoutAnApprovalIsShownWithoutTheSensitiveFieldsTheViewerMaySeeNowhere() {
+        when(permissions.getHiddenSensitiveFields()).thenReturn(Map.of(MODEL, Set.of("salary")));
+        when(modelService.getById(eq(MODEL), any(), anyList(), any(), eq(ConvertType.REFERENCE))).thenReturn(Optional.of(
+                new LinkedHashMap<>(Map.of("id", 7L, "salary", 9000, "note", "raise"))));
+
+        assertEquals(Map.of("id", 7L, "note", "raise"),
+                service.recordWithoutApproval(MODEL, "7").orElseThrow().record());
+    }
+
+    @Test
     void whatAStepHidesStaysHiddenFromOthersButNotFromTheInitiator() {
         CompiledFlowDefinition approval = publishService.publish("claims",
                 flow("Claims", Map.of("bankAccount", "Hidden")));

@@ -130,7 +130,8 @@ a `MessageApprovalNotificationService` first, then sends yours.
 
 **`RecordApprovalViewer`** (`runtime/spi`) — lets someone view a record's approval, and the record through it, who
 neither takes part in it nor reads the record: the readers of a register of approved requests, say. Any number of beans,
-none by default; asked last, as the caller, and only about records that were submitted. Whoever is let in sees what a
+none by default; asked last, as the caller, and about a record without an approval too, so an implementation never says
+yes to a draft. Whoever is let in sees what a
 participant without a step sees and stays none: no comment, no action, no preview, and the record's own API still
 refuses them.
 

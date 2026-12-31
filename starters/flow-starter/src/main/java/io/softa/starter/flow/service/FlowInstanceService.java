@@ -167,6 +167,17 @@ public interface FlowInstanceService {
     Optional<FlowInstanceRecordView> recordOf(FlowExecutionState state, String viewerId);
 
     /**
+     * A business record without an approval, as the current caller is shown it: read past their own row and field
+     * checks — the caller checks who may — every field but the sensitive ones they may see on no row, as
+     * {@link #recordOf(FlowExecutionState, String)} shows someone with no waiting step. No step hides anything here.
+     *
+     * @param modelName the record's model
+     * @param rowId     the record
+     * @return the record, or empty when its model does not exist or there is no such row
+     */
+    Optional<FlowInstanceRecordView> recordWithoutApproval(String modelName, String rowId);
+
+    /**
      * A business record read with the caller's own permissions — the same fields as {@link #recordOf}, with
      * their row scope, field blocks and masking, as the model's read API would return it. Nothing in it is left
      * out of the caller's metadata, so the view carries no field definitions. It needs no instance: a record

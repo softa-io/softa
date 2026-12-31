@@ -152,6 +152,12 @@ class FlowInstanceApprovalPageReadsTest {
 
             assertSame(lent, as(APPROVER, () -> controller.getRecordThroughApprovals(MODEL, "7")).getData());
             assertSame(own, as(READER, () -> controller.getRecordThroughApprovals(MODEL, "7")).getData());
+            // Let in by the application to a record that has no approval: shown it past their own permissions.
+            FlowInstanceRecordView shown = new FlowInstanceRecordView(Map.of("id", 8L), Map.of());
+            when(accessGuard.requireRecordAccess(MODEL, "8", READER))
+                    .thenReturn(new RecordAdmission(RecordAccess.GRANTED, null));
+            when(instances.recordWithoutApproval(MODEL, "8")).thenReturn(Optional.of(shown));
+            assertSame(shown, as(READER, () -> controller.getRecordThroughApprovals(MODEL, "8")).getData());
             // A model there is not: not found before anyone is asked anything.
             assertEquals(ResponseCode.REQUEST_NOT_FOUND.getCode(),
                     as(OUTSIDER, () -> controller.getRecordThroughApprovals("NoSuchModel", "7")).getCode());
