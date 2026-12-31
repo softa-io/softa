@@ -87,7 +87,7 @@ class PasswordLoginTest {
         BusinessException e = refused("ACME", "E0042", "wrong");
 
         assertThat(e.getErrorCode()).isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-        assertThat(e.getMessage()).isEqualTo("Incorrect account or password.");
+        assertThat(e.getMessage()).isEqualTo("The organization ID, employee ID or password is incorrect.");
         verify(world.history).record(LoginEvent.LOGIN_FAILED, 100L, ACME, null, LoginMethod.PASSWORD,
                 AccountErrorCodes.PASSWORD_INCORRECT);
         verify(world.history, never()).record(any(), eq(200L), any(), any(), any(), any());
@@ -171,7 +171,7 @@ class PasswordLoginTest {
 
             assertThat(e.getErrorCode()).as(attempt[0] + "/" + attempt[1])
                     .isEqualTo(AccountErrorCodes.PASSWORD_INCORRECT);
-            assertThat(e.getMessage()).isEqualTo("Incorrect account or password.");
+            assertThat(e.getMessage()).isEqualTo("The organization ID, employee ID or password is incorrect.");
         }
         // Each costs the time of one hash, and is counted under the names as typed.
         verify(world.credentialService, org.mockito.Mockito.times(3)).matchesPassword(null, "whatever");
