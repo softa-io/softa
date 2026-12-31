@@ -2,11 +2,14 @@ package io.softa.framework.orm.jdbc.database.builder;
 
 import java.util.List;
 
+import io.softa.framework.base.exception.IllegalArgumentException;
 import io.softa.framework.orm.constant.ModelConstant;
 import io.softa.framework.orm.domain.FlexQuery;
 import io.softa.framework.orm.domain.Orders;
 import io.softa.framework.orm.domain.Page;
 import io.softa.framework.orm.jdbc.database.SqlWrapper;
+import io.softa.framework.orm.meta.FieldPathUse;
+import io.softa.framework.orm.meta.FieldPaths;
 import io.softa.framework.orm.meta.ModelManager;
 
 /**
@@ -70,6 +73,7 @@ public class OrderByBuilder extends BaseBuilder implements SqlClauseBuilder {
                 if (!isSortable(order.get(0))) {
                     continue;
                 }
+                requireSortable(order.get(0));
                 // Support cascade fields (e.g. deptId.managerId.name) and dynamic cascaded
                 // field aliases declared on the model (auto-expanded by parseLogicField).
                 String aliasField = this.parseLogicField(order.get(0), false);
@@ -90,6 +94,19 @@ public class OrderByBuilder extends BaseBuilder implements SqlClauseBuilder {
                     sqlWrapper.orderBy(SqlWrapper.MAIN_TABLE_ALIAS + "." + column, directionOfFirstSort(orders));
                 }
             }
+        }
+    }
+
+    /**
+     * Refuses a field no ORDER BY can name, by the rules {@link FieldPaths} states for a sort: a to-many
+     * relation, or a field worked out on read, has no column. Built anyway, the clause named a column the
+     * table does not have and the database refused the whole query as a syntax error.
+     */
+    private void requireSortable(String field) {
+        String problem = FieldPaths.problem(mainModelName, field, FieldPathUse.SORT);
+        if (problem != null) {
+            throw new IllegalArgumentException("Model {0} cannot be sorted by {1}", mainModelName,
+                    FieldPaths.named(field, problem));
         }
     }
 

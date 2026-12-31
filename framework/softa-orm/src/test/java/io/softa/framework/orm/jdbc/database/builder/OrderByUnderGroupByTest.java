@@ -158,6 +158,7 @@ class OrderByUnderGroupByTest {
         ReflectionTestUtils.setField(mainModel, "modelName", MAIN_MODEL);
         ReflectionTestUtils.setField(mainModel, "tableName", MAIN_TABLE);
         mm.when(() -> ModelManager.getModel(MAIN_MODEL)).thenReturn(mainModel);
+        mm.when(() -> ModelManager.existModel(Mockito.anyString())).thenReturn(true);
         mm.when(() -> ModelManager.isTimelineModel(Mockito.anyString())).thenReturn(false);
         mm.when(() -> ModelManager.isMultiTenantControl(Mockito.anyString())).thenReturn(false);
     }

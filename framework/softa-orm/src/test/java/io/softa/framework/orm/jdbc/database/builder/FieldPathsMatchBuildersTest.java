@@ -40,8 +40,8 @@ import static org.mockito.ArgumentMatchers.anyString;
  * and this fails first.
  *
  * <p>A builder takes a path when it builds without an exception and every column it names exists. A field worked out
- * on read has no column: here its column is a marker no query may name, since the builders do not refuse such a field
- * themselves — the database does, when the query runs.
+ * on read has no column: here its column is a marker no query may name, since the WHERE builder does not refuse such a
+ * field itself — the database does, when the query runs. The ORDER BY builder asks FieldPaths and refuses it.
  */
 class FieldPathsMatchBuildersTest {
 
